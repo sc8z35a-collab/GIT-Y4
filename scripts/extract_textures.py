@@ -142,15 +142,27 @@ SPECS = [
 ]
 
 loaded = {}
+missing_atlases = [fname for fname in ATLAS_FILES.values() if not os.path.isfile(os.path.join(UPLOAD_DIR, fname))]
+if missing_atlases:
+    raise FileNotFoundError(f"Missing atlas image(s) in {UPLOAD_DIR}: {', '.join(missing_atlases)}")
 for k, fname in ATLAS_FILES.items():
-    loaded[k] = Image.open(os.path.join(UPLOAD_DIR, fname)).convert("RGB")
+    with Image.open(os.path.join(UPLOAD_DIR, fname)) as raw_atlas:
+        loaded[k] = raw_atlas.convert("RGB")
 
 manifest = {}
 
 def trim_white_bg(img, thresh=246):
     arr = np.array(img)
-    # Non-white mask: any channel below thresh
-    mask = np.any(arr < thresh, axis=2)
+    if arr.ndim == 2:
+        # Grayscale ('L') image: keep any pixel darker than white threshold
+        mask = arr < thresh
+    elif arr.shape[2] == 4:
+        # RGBA image: ignore transparent background pixels and near-white opaque pixels
+        alpha = arr[:, :, 3]
+        mask = (alpha > 8) & np.any(arr[:, :, :3] < thresh, axis=2)
+    else:
+        # RGB image: non-white mask where any channel is below thresh
+        mask = np.any(arr[:, :, :3] < thresh, axis=2)
     coords = np.argwhere(mask)
     if coords.size == 0:
         return img
@@ -183,13 +195,11 @@ for name, atlas_key, r, c, mode, margin in SPECS:
     extracted_thumbs.append((name, crop))
 
 # Also extract just the vanity base and vanity mirror separately from furniture_vanity!
-vanity_full = Image.open(os.path.join(OUT_DIR, "furniture_vanity.png"))
-# Mirror is top ~48%, base cabinet is bottom ~42%
-arr_v = np.array(vanity_full)
-# Find horizontal split row where mirror ends (around middle white band)
-vh, vw = vanity_full.height, vanity_full.width
-vanity_mirror = trim_white_bg(vanity_full.crop((0, 0, vw, int(vh * 0.56))), thresh=245)
-vanity_base = trim_white_bg(vanity_full.crop((0, int(vh * 0.55), vw, vh)), thresh=245)
+with Image.open(os.path.join(OUT_DIR, "furniture_vanity.png")) as vanity_full:
+    # Mirror is top ~48%, base cabinet is bottom ~42%
+    vh, vw = vanity_full.height, vanity_full.width
+    vanity_mirror = trim_white_bg(vanity_full.crop((0, 0, vw, int(vh * 0.56))), thresh=245)
+    vanity_base = trim_white_bg(vanity_full.crop((0, int(vh * 0.55), vw, vh)), thresh=245)
 vanity_mirror.save(os.path.join(OUT_DIR, "furniture_vanity_mirror.png"), optimize=True)
 vanity_base.save(os.path.join(OUT_DIR, "furniture_vanity_base.png"), optimize=True)
 manifest["furniture_vanity_mirror"] = {"file": "textures/furniture_vanity_mirror.png", "width": vanity_mirror.width, "height": vanity_mirror.height}
@@ -198,8 +208,8 @@ extracted_thumbs.append(("vanity_mirror", vanity_mirror))
 extracted_thumbs.append(("vanity_base", vanity_base))
 
 # Also crop just the screen/frame of TV without legs for wall/stand mounting
-tv_full = Image.open(os.path.join(OUT_DIR, "appliance_tv.png"))
-tv_screen = tv_full.crop((0, 0, tv_full.width, int(tv_full.height * 0.87)))
+with Image.open(os.path.join(OUT_DIR, "appliance_tv.png")) as tv_full:
+    tv_screen = tv_full.crop((0, 0, tv_full.width, int(tv_full.height * 0.87)))
 tv_screen.save(os.path.join(OUT_DIR, "appliance_tv_screen.png"), optimize=True)
 manifest["appliance_tv_screen"] = {"file": "textures/appliance_tv_screen.png", "width": tv_screen.width, "height": tv_screen.height}
 

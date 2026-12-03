@@ -57,7 +57,8 @@ export const HOUSE = {
 };
 
 export function getAtticCeilingY(x) {
-  return HOUSE.atticRidgeY - HOUSE.atticSlope * Math.abs(x - HOUSE.width / 2);
+  const safeX = Number.isFinite(x) ? x : HOUSE.width / 2;
+  return Math.max(HOUSE.atticEaveY, HOUSE.atticRidgeY - HOUSE.atticSlope * Math.abs(safeX - HOUSE.width / 2));
 }
 
 // Structural Grid Axes (通り芯) shared vertically across all 6 levels
@@ -1595,8 +1596,8 @@ const ANNEX_3F = {
       id: 'WA3_MID_V', axis: 'v', x1: 2.15, z1: 0.15, x2: 2.25, z2: 4.95, kind: 'int', texA: 'wallpaper_white', texB: 'travertine',
       openings: [
         { id: 'DA3-2', type: 'door_pocket', pos: 1.32, width: 0.72, height: 1.98, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DA3-2 ゲスト室引戸' },
-        { id: 'DA3-3', type: 'door_pocket', pos: 2.58, width: 0.72, height: 1.98, sill: 0, tex: 'door_white', slideDir: -1, label: 'DA3-3 書庫ルーム引戸' },
-        { id: 'DA3-4', type: 'door_pocket', pos: 3.98, width: 0.72, height: 1.98, sill: 0, tex: 'shoji_grid', slideDir: -1, label: 'DA3-4 茶小間障子引戸' },
+        { id: 'DA3-3', type: 'door_pocket', pos: 2.28, width: 0.62, height: 1.98, sill: 0, tex: 'door_white', slideDir: 1, label: 'DA3-3 書庫ルーム引戸' },
+        { id: 'DA3-4', type: 'door_pocket', pos: 3.68, width: 0.62, height: 1.98, sill: 0, tex: 'shoji_grid', slideDir: 1, label: 'DA3-4 茶小間障子引戸' },
       ],
     },
     { id: 'WA3_E_DIV1', axis: 'h', x1: 2.25, z1: 2.15, x2: 4.85, z2: 2.25, kind: 'int', texA: 'travertine', texB: 'panel_white_vert', openings: [] },

@@ -441,10 +441,10 @@ export function buildArmorCamperAndContainer3D(ctx) {
   wheelHub.userData.propId = 'armor_drive';
   steerWheelGroup.add(wheelHub);
   wheelRing.userData.propId = 'armor_drive';
-  // Generous invisible raycast hitbox covering entire wheel diameter (matches Camper/Kei!)
+  // Generous invisible raycast hitbox covering entire wheel diameter (visible=true + opacity=0 so THREE.Raycaster intersects!)
   const driveHitMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.56, 0.56, 0.34),
-    new THREE.MeshBasicMaterial({ visible: false }),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
   );
   driveHitMesh.userData.propId = 'armor_drive';
   steerWheelGroup.add(driveHitMesh);
@@ -556,6 +556,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
   addABox(aStatic, 0.48, 0.82, 0.54, hinokiMat, 2.70, yFloor + 0.41, 8.98, false);
   addABox(aStatic, 0.30, 0.06, 0.34, copperMat, 2.68, yFloor + 0.85, 8.98, false);
   addABox(aStatic, 0.42, 0.42, 0.44, mat.ceramic, 1.90, yFloor + 0.21, 8.92, false);
+  addACol(1.68, 8.68, 2.12, 9.16);
   addACol(1.52, 9.74, 2.96, 10.54);
   addACol(2.44, 8.66, 2.96, 9.30);
 

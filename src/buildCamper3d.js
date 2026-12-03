@@ -264,7 +264,7 @@ export function buildCamper3D(ctx) {
   const lugBGeo = new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055);
 
   CAMPER.axlesZ.forEach((az, axleIdx) => {
-    [-0.04, 2.74].forEach((wx) => {
+    [-0.105, 2.805].forEach((wx) => {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(rx(wx), yGround + CAMPER.wheelRadius, rz(az));
       const spinGroup = new THREE.Group();
@@ -382,8 +382,9 @@ export function buildCamper3D(ctx) {
           }
         }
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
         if (opSill > 0.02) {
           if (isH) {
             addCWallBox(op.width, opSill, thick, opMid, baseY + opSill / 2, centerOrtho, frontTex, backTex, 'h');
@@ -392,6 +393,9 @@ export function buildCamper3D(ctx) {
             addCWallBox(thick, opSill, op.width, centerOrtho, baseY + opSill / 2, opMid, frontTex, backTex, 'v');
             addLocalCollider(level, wall.x1, op.pos, wall.x2, op.pos + op.width);
           }
+        } else if (!op.type.startsWith('door')) {
+          if (isH) addLocalCollider(level, op.pos, wall.z1, op.pos + op.width, wall.z2);
+          else addLocalCollider(level, wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
         if (opTop < wallH - 0.01) {
           const headH = wallH - opTop;
@@ -530,9 +534,9 @@ export function buildCamper3D(ctx) {
   addCBox(camperStatic, 0.24, 0.16, 0.36, steelMat, 2.44, y1 + 0.83, 1.48, false);
   addLocalCollider(1, 2.22, 1.27, 2.62, 2.03);
 
-  // --- C08: Walk-In Closet (クローゼット) ---
+  // --- C08: Walk-In Closet (クローゼット — mirror flush on North partition inside C08, strictly clear of WC_ED1 at Z=2.05..2.09!) ---
   addCBox(camperStatic, 0.36, 1.72, 0.72, makeFrontMat('folded_clothes'), 2.43, y1 + 0.87, 2.47, true);
-  addCBox(camperStatic, 0.03, 1.48, 0.46, mat.mirror, 2.20, y1 + 0.96, 2.12, false);
+  addCBox(camperStatic, 0.46, 1.48, 0.025, mat.mirror, 1.94, y1 + 0.96, 2.115, false);
   addLocalCollider(1, 2.23, 2.10, 2.62, 2.84);
 
   // --- C09: Gear & Supply Storage (保管室) ---

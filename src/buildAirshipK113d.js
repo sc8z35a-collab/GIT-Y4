@@ -550,12 +550,15 @@ export function buildAirshipK113D(ctx) {
   // Captain's Ergonomic Pilot Chair ([E] 操縦)
   const seatGroup = new THREE.Group();
   seatGroup.position.set(envCx, FY, 1.58);
-  addBox(seatGroup, 0.64, 0.44, 0.62, carbonMat, 0, 0.22, 0, false);
+  const pilotBaseMesh = addBox(seatGroup, 0.64, 0.44, 0.62, carbonMat, 0, 0.22, 0, false);
   const pilotChairMesh = addBox(seatGroup, 0.68, 0.14, 0.64, leatherMat, 0, 0.50, 0, false);
-  addBox(seatGroup, 0.64, 0.88, 0.14, leatherMat, 0, 0.96, 0.26, false);
-  addBox(seatGroup, 0.48, 0.08, 0.08, goldTrimMat, 0, 1.44, 0.26, false);
-  pilotChairMesh.userData.propId = 'k11_pilot';
+  const pilotBackMesh = addBox(seatGroup, 0.64, 0.88, 0.14, leatherMat, 0, 0.96, 0.26, false);
+  const pilotHeadMesh = addBox(seatGroup, 0.48, 0.08, 0.08, goldTrimMat, 0, 1.44, 0.26, false);
+  [pilotBaseMesh, pilotChairMesh, pilotBackMesh, pilotHeadMesh].forEach((m) => {
+    m.userData.propId = 'k11_pilot';
+  });
   dynamicGrp.add(seatGroup);
+  addLocalCol(envCx - 0.36, 1.24, envCx + 0.36, 1.94);
   interactiveProps.push({
     id: 'k11_pilot',
     floor: 1,
@@ -634,9 +637,14 @@ export function buildAirshipK113D(ctx) {
 
   // ---- K05: PRESSURIZED SHOWER & LAVATORY POD (lx: 3.00..4.65, lz: 9.70..12.30) ----
   addBox(staticGrp, 0.05, 2.25, 1.10, canopyGlassMat, 3.65, FY + 1.125, 10.30, false); // Glass shower screen
+  addLocalCol(3.60, 9.74, 3.70, 10.86);
   addBox(staticGrp, 0.55, 0.84, 0.90, creamWallMat, 4.35, FY + 0.42, 11.55, false); // Vanity
   addBox(staticGrp, 0.04, 0.80, 0.72, brushedTiMat, 4.61, FY + 1.45, 11.55, false); // Mirror
   addLocalCol(4.06, 11.08, 4.64, 12.20);
+  // Pressurized Vacuum Aviation Toilet (SW corner of K05, clear of DK11-B lz=10.50..11.35 & East vanity!)
+  addBox(staticGrp, 0.38, 0.42, 0.46, creamWallMat, 3.38, FY + 0.21, 11.95, false);
+  addBox(staticGrp, 0.36, 0.68, 0.14, brushedTiMat, 3.38, FY + 0.34, 12.17, false);
+  addLocalCol(3.16, 11.68, 3.62, 12.22);
 
   // ---- K06: TF-E11 CUSTOM ENGINE GALLERY & LIVE 100L FUEL GAUGE (lz: 12.30..15.30) ----
   // Glowing TF-E11 High-Efficiency Rotary-Turbo Hybrid Engine Core visible behind armored glass inside hollow alcove!
@@ -665,15 +673,17 @@ export function buildAirshipK113D(ctx) {
   const fuelBarMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.66, 0.20), fuelBarMat);
   fuelBarMesh.position.set(0.44, FY + 1.25, 14.70);
   dynamicGrp.add(fuelBarMesh);
+  addLocalCol(0.18, 14.48, 0.54, 14.92);
 
-  // ---- K-11 INTERIOR LIGHTING (3 Curated Warm/Cyan Cabin Lights for POCO F7 GPU Budget!) ----
+  // ---- K-11 INTERIOR LIGHTING (3 Curated Warm/Cyan Cabin Lights — initialized off for GPU budget; adaptiveEngine activates on board!) ----
   const k11Lights = [
     { name: 'K11_Bridge', pos: [envCx, CY - 0.28, 2.10], col: 0xdbeafe, int: 2.2, dist: 10 },
     { name: 'K11_Salon',  pos: [envCx, CY - 0.28, 7.20], col: 0xffe8c8, int: 2.6, dist: 12 },
     { name: 'K11_Rear',   pos: [envCx, CY - 0.28, 12.6], col: 0xe0f2fe, int: 2.2, dist: 10 },
   ];
   k11Lights.forEach((cfg) => {
-    const l = new THREE.PointLight(cfg.col, cfg.int, cfg.dist, 1.5);
+    const l = new THREE.PointLight(cfg.col, 0, cfg.dist, 1.5);
+    l.visible = false;
     l.position.set(...cfg.pos);
     l.userData.building = 'k11';
     localOrigin.add(l);
@@ -736,31 +746,41 @@ export function buildAirshipK113D(ctx) {
     windSpeedKmh: 0,
 
     syncTransform() {
+      const cx = Number.isFinite(this.pose.cx) ? this.pose.cx : NULL_EREA.originX;
+      const py = Number.isFinite(this.pose.y) ? this.pose.y : b40Y;
+      const cz = Number.isFinite(this.pose.cz) ? this.pose.cz : NULL_EREA.originZ;
+      const yaw = Number.isFinite(this.pose.yaw) ? this.pose.yaw : 0;
       this.pose.pitch = Number.isFinite(this.pitchAngle) ? this.pitchAngle : 0;
       this.pose.roll = Number.isFinite(this.rollAngle) ? this.rollAngle : 0;
-      root.position.set(this.pose.cx, this.pose.y, this.pose.cz);
-      root.rotation.y = this.pose.yaw;
+      root.position.set(cx, py, cz);
+      root.rotation.y = yaw;
       tiltGroup.rotation.x = this.pose.pitch;
       tiltGroup.rotation.z = this.pose.roll;
     },
 
     updateVisuals(dt, elapsed, info = {}) {
       const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
+      const vx = Number.isFinite(this.velX) ? this.velX : 0;
+      const vz = Number.isFinite(this.velZ) ? this.velZ : 0;
+      const safeAltAgl = Number.isFinite(this.altitudeAGL) ? this.altitudeAGL : 0;
       // 1. Vectoring Nacelles smoothly pitch from vertical (hover/VTOL) to horizontal (high-speed cruise!)
-      const spdNorm = Math.min(1.0, Math.hypot(this.velX, this.velZ) / AIRSHIP_K11.maxSpeedMs);
+      const spdNorm = Math.min(1.0, Math.hypot(vx, vz) / AIRSHIP_K11.maxSpeedMs);
       const targetNac = (1.0 - Math.min(1.0, spdNorm * 2.4)) * (Math.PI * 0.46);
+      if (!Number.isFinite(this.nacellePitch)) this.nacellePitch = targetNac;
       this.nacellePitch += (targetNac - this.nacellePitch) * Math.min(1, cdt * 4.5);
       nacelles.forEach((n) => { n.rotation.x = this.nacellePitch; });
 
       // 2. Spin Coaxial Propellers & TF-E11 Glowing Engine Core
-      const airborne = !this.dockedInSilo || this.altitudeAGL > 0.35;
+      const airborne = !this.dockedInSilo || safeAltAgl > 0.35;
       const propRate = airborne ? (10.0 + spdNorm * 34.0) : (info.isPiloted ? 4.5 : 0.4);
       propellers.forEach((p) => { p.prop.rotation.z += p.dir * propRate * cdt; });
       engineRing.rotation.z += (1.2 + spdNorm * 8.0) * cdt;
-      engineCore.material.emissiveIntensity = 1.1 + spdNorm * 1.4 + Math.sin(elapsed * 5.0) * 0.15;
+      engineCore.material.emissiveIntensity = 1.1 + spdNorm * 1.4 + Math.sin(safeElapsed * 5.0) * 0.15;
 
       // 3. Retractable Landing Skids (smoothly fold up above 6m AGL!)
-      const wantGear = (this.dockedInSilo || this.altitudeAGL < 6.0) ? 1.0 : 0.0;
+      const wantGear = (this.dockedInSilo || safeAltAgl < 6.0) ? 1.0 : 0.0;
+      if (!Number.isFinite(this.gearDeploy)) this.gearDeploy = wantGear;
       this.gearDeploy += (wantGear - this.gearDeploy) * Math.min(1, cdt * 2.6);
       landingGearGroup.position.y = (1.0 - this.gearDeploy) * 0.56;
       landingGearGroup.scale.y = 0.22 + 0.78 * this.gearDeploy;

@@ -162,7 +162,7 @@ export const ARMOR_CAMPER = {
   floorWorldY: 0.62,
   interiorClearH: 2.76,     // Tall vaulted timber secret-base headroom!
   roofTopWorldY: 3.68,      // 3.68 - (-0.32) = 4.000 m EXACT!
-  wheelRadius: 0.56,
+  wheelRadius: 0.46,
   wheelWidth: 0.36,
   // 8×8 heavy off-road military expedition axles (front 2 steer, rear 2 drive!)
   axlesZ: [2.10, 4.10, 11.40, 13.30],
@@ -344,7 +344,7 @@ export const TOW_CONTAINER = {
   interiorClearH: 2.18,
   roofTopWorldY: 2.68,
   drawbarLength: 1.25,     // Heavy steel A-frame tow tongue extending forward of container front wall
-  wheelRadius: 0.42,
+  wheelRadius: 0.36,
   wheelWidth: 0.26,
   axlesZ: [1.95, 2.95],
   gridAxes: {

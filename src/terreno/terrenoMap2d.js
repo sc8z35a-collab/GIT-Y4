@@ -9,6 +9,11 @@ import {
   evalRegionWeights,
 } from './terrenoConfig.js';
 import { VILLAGE, VILLAGE_HOUSES } from '../villageData.js';
+import { ANNEX, STORAGE, EXT_ELEVATOR } from '../planData.js';
+import { GARAGE, ARMOR_CAMPER, TOW_CONTAINER } from '../warehouseAndArmorData.js';
+import { CAMPER } from '../camperData.js';
+import { KEI } from '../keiData.js';
+import { NULL_EREA } from '../airshipData.js';
 import { createTerrenoMap2DGpu } from './terrenoMap2dGpu.js';
 
 /**
@@ -162,6 +167,18 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
   let gpuTakeoverReady = false;
   let gpuUpgradeRaf = 0;
 
+  function armGpuUpgrade() {
+    if (gpuTakeoverReady || gpuUpgradeRaf || !isVisible()) return;
+    gpuUpgradeRaf = requestAnimationFrame(() => {
+      gpuUpgradeRaf = 0;
+      if (!isVisible()) return;
+      gpuTakeoverReady = true;
+      if (lastState) {
+        render(lastState);
+      }
+    });
+  }
+
   function isVisible() {
     return Boolean(
       canvas &&
@@ -236,7 +253,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     return gpuMap;
   }
 
-  function rasterizeReliefRect(u32, rw, rh, xStart, xEnd, yStart, yEnd, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer) {
+  function rasterizeReliefRect(u32, rw, rh, xStart, xEnd, yStart, yEnd, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise = 0) {
     const W = geomorph.W;
     const H = geomorph.H;
     const heights = geomorph.heights;
@@ -263,6 +280,9 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     const subHm1 = subH - 1;
     const invRW = 1.0 / rw;
     const invRH = 1.0 / rh;
+    const pixelMeters = Math.max(0.05, Math.min(spanX * invRW, spanZ * invRH));
+    const safeFlood = Number.isFinite(floodRise) ? Math.max(0, floodRise) : 0;
+    const floodT = Math.min(1.0, safeFlood / 7.5);
 
     // Adaptive contour step matching WebGL2 shader
     const logZ = Math.min(11.6, Math.max(0.0, Math.log2(Math.max(1.0, curZoom))));
@@ -339,23 +359,32 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           continue;
         }
 
-        const natWater = basinWaterY[i00];
-        if (natWater > h) {
-          const dW = natWater - h;
+        // 2x2 max over surrounding lake cells + storm floodRise surge (matches GPU shader shoreline parity!)
+        const rawWater = Math.max(basinWaterY[i00], basinWaterY[i10], basinWaterY[i01], basinWaterY[i11]);
+        const effWater = rawWater > -1e4 ? rawWater + safeFlood * 0.55 : rawWater;
+        if (effWater > h) {
+          const dW = effWater - h;
           const wd = Math.min(1, dW * 0.032);
-          let wr = 70 - wd * 52;
-          let wg = 182 - wd * 114;
-          let wb = 208 - wd * 80;
+          let wr = (70 * (1 - floodT * 0.55) + 122 * floodT * 0.55) * (1 - wd) + (18 * (1 - floodT * 0.45) + 41 * floodT * 0.45) * wd;
+          let wg = (182 * (1 - floodT * 0.55) + 112 * floodT * 0.55) * (1 - wd) + (68 * (1 - floodT * 0.45) + 56 * floodT * 0.45) * wd;
+          let wb = (208 * (1 - floodT * 0.55) + 82 * floodT * 0.55) * (1 - wd) + (128 * (1 - floodT * 0.45) + 66 * floodT * 0.45) * wd;
           const qB = dW * 0.1 + 65536.5;
           if (Math.abs(qB - (qB | 0) - 0.5) < 0.06) { wr += 18; wg += 22; wb += 22; }
           u32[rowOff + px] = (255 << 24) | ((wb > 255 ? 255 : wb | 0) << 16) | ((wg > 255 ? 255 : wg | 0) << 8) | (wr > 255 ? 255 : wr | 0);
           continue;
         }
 
-        const o4 = i00 << 2;
-        const nx = normalRGBA[o4] * (2 / 255) - 1.0;
-        const nz = normalRGBA[o4 + 1] * (2 / 255) - 1.0;
-        const sl = normalRGBA[o4 + 2] * (1 / 114.75);
+        // Bilinearly interpolated normal & slope (eliminates 58m SE jump when WebGL2 shader takes over!)
+        const o00 = i00 << 2;
+        const o10 = i10 << 2;
+        const o01 = i01 << 2;
+        const o11 = i11 << 2;
+        const nxByte = (normalRGBA[o00] * omx + normalRGBA[o10] * fx) * omy + (normalRGBA[o01] * omx + normalRGBA[o11] * fx) * fy;
+        const nzByte = (normalRGBA[o00 + 1] * omx + normalRGBA[o10 + 1] * fx) * omy + (normalRGBA[o01 + 1] * omx + normalRGBA[o11 + 1] * fx) * fy;
+        const slByte = (normalRGBA[o00 + 2] * omx + normalRGBA[o10 + 2] * fx) * omy + (normalRGBA[o01 + 2] * omx + normalRGBA[o11 + 2] * fx) * fy;
+        const nx = nxByte * (2 / 255) - 1.0;
+        const nz = nzByte * (2 / 255) - 1.0;
+        const sl = slByte * (1 / 114.75);
         const ny = Math.sqrt(Math.max(0.02, 1.0 - nx * nx - nz * nz));
 
         const eo4 = (eRow + ((un * ecoWm1 + 0.5) | 0)) << 2;
@@ -404,22 +433,25 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           b = b * (1 - rk) + 125 * rk;
         }
 
-        const lVol = lithoRGBA[o4] * (1 / 255);
+        const lVol = lithoRGBA[o00] * (1 / 255);
         if (lVol > 0.15) { const m = lVol * 0.38; r = r * (1 - m) + 70 * m; g = g * (1 - m) + 72 * m; b = b * (1 - m) + 82 * m; }
-        const lOch = lithoRGBA[o4 + 2] * (1 / 255);
+        const lOch = lithoRGBA[o00 + 2] * (1 / 255);
         if (lOch > 0.15) { const m = lOch * 0.42; r = r * (1 - m) + 194 * m; g = g * (1 - m) + 136 * m; b = b * (1 - m) + 88 * m; }
 
         r *= shade; g *= shade; b *= shade;
 
-        // Crisp analytical contour ink lines (fast bitwise fract -> 0 float modulo!)
+        // Gradient-normalized screen-space contour ink lines (prevents solid brown blotches on flat valleys!)
+        const slopeGrad = Math.hypot(nx, nz) / Math.max(0.15, ny);
+        const majBand = Math.min(0.20, slopeGrad * pixelMeters * invMajor * 0.65);
+        const minBand = Math.min(0.14, slopeGrad * pixelMeters * invMinor * 0.42);
         const qMaj = asl * invMajor + 65536.5;
         const cmMaj = Math.abs(qMaj - (qMaj | 0) - 0.5);
-        if (cmMaj < 0.045) {
+        if (majBand > 0.002 && cmMaj < majBand) {
           r *= 0.56; g *= 0.52; b *= 0.48;
-        } else {
+        } else if (minBand > 0.002) {
           const qMin = asl * invMinor + 65536.5;
           const cmMin = Math.abs(qMin - (qMin | 0) - 0.5);
-          if (cmMin < 0.032) { r *= 0.82; g *= 0.80; b *= 0.78; }
+          if (cmMin < minBand) { r *= 0.82; g *= 0.80; b *= 0.78; }
         }
 
         const ri = r > 255 ? 255 : (r < 0 ? 0 : r | 0);
@@ -430,7 +462,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     }
   }
 
-  function renderZeroStallReliefToCtx(ctx, CW, CH, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer) {
+  function renderZeroStallReliefToCtx(ctx, CW, CH, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise = 0) {
     const rw = Math.max(180, Math.min(240, Math.round(CW * 0.25)));
     const rh = Math.max(100, Math.min(135, Math.round(CH * 0.25)));
     if (!reliefCanvas || reliefCanvas.width !== rw || reliefCanvas.height !== rh) {
@@ -448,6 +480,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     if (
       reliefCacheMeta &&
       reliefCacheMeta.subLayer === curSubLayer &&
+      Math.abs((reliefCacheMeta.floodRise || 0) - floodRise) < 0.15 &&
       Math.abs(reliefCacheMeta.zoom - curZoom) < 1e-4 &&
       Math.abs(reliefCacheMeta.spanX - spanX) < spanX * 1e-4 &&
       Math.abs(reliefCacheMeta.spanZ - spanZ) < spanZ * 1e-4
@@ -472,23 +505,23 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
             }
           }
           // Recompute ONLY newly exposed horizontal/vertical strips using the exact shifted grid origin!
-          if (dyPx > 0) rasterizeReliefRect(reliefU32, rw, rh, 0, rw, 0, dyPx, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer);
-          else if (dyPx < 0) rasterizeReliefRect(reliefU32, rw, rh, 0, rw, rh + dyPx, rh, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer);
+          if (dyPx > 0) rasterizeReliefRect(reliefU32, rw, rh, 0, rw, 0, dyPx, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise);
+          else if (dyPx < 0) rasterizeReliefRect(reliefU32, rw, rh, 0, rw, rh + dyPx, rh, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise);
           const yLo = Math.max(0, dyPx);
           const yHi = Math.min(rh, rh + dyPx);
-          if (dxPx > 0) rasterizeReliefRect(reliefU32, rw, rh, 0, dxPx, yLo, yHi, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer);
-          else if (dxPx < 0) rasterizeReliefRect(reliefU32, rw, rh, rw + dxPx, rw, yLo, yHi, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer);
+          if (dxPx > 0) rasterizeReliefRect(reliefU32, rw, rh, 0, dxPx, yLo, yHi, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise);
+          else if (dxPx < 0) rasterizeReliefRect(reliefU32, rw, rh, rw + dxPx, rw, yLo, yHi, shiftedMinX, shiftedMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise);
           reliefCtx.putImageData(reliefImg, 0, 0);
-          reliefCacheMeta = { viewMinX: shiftedMinX, viewMinZ: shiftedMinZ, spanX, spanZ, zoom: curZoom, subLayer: curSubLayer };
+          reliefCacheMeta = { viewMinX: shiftedMinX, viewMinZ: shiftedMinZ, spanX, spanZ, zoom: curZoom, subLayer: curSubLayer, floodRise };
         }
         didIncremental = true;
       }
     }
 
     if (!didIncremental) {
-      rasterizeReliefRect(reliefU32, rw, rh, 0, rw, 0, rh, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer);
+      rasterizeReliefRect(reliefU32, rw, rh, 0, rw, 0, rh, viewMinX, viewMinZ, spanX, spanZ, curZoom, curSubLayer, floodRise);
       reliefCtx.putImageData(reliefImg, 0, 0);
-      reliefCacheMeta = { viewMinX, viewMinZ, spanX, spanZ, zoom: curZoom, subLayer: curSubLayer };
+      reliefCacheMeta = { viewMinX, viewMinZ, spanX, spanZ, zoom: curZoom, subLayer: curSubLayer, floodRise };
     }
 
     ctx.imageSmoothingEnabled = true;
@@ -791,11 +824,11 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
   function getDynamicAssetCoords(state) {
     return [
-      { id: 'dyn_camper', code: 'RV', kind: 'camper', x: state?.camperPose?.cx ?? 7.75, z: state?.camperPose?.cz ?? 5.75, yaw: state?.camperPose?.yaw ?? 0, w: 2.7, l: 7.5, color: '#fb923c' },
-      { id: 'dyn_armor', code: '装甲', kind: 'armor', x: state?.armorPose?.cx ?? 15.6, z: state?.armorPose?.cz ?? 4.0, yaw: state?.armorPose?.yaw ?? 0, w: 3.1, l: 15.5, color: '#34d399' },
-      { id: 'dyn_kei', code: '軽', kind: 'kei', x: state?.keiPose?.cx ?? 3.55, z: state?.keiPose?.cz ?? -3.80, yaw: state?.keiPose?.yaw ?? 0, w: 1.48, l: 3.4, color: '#facc15' },
-      { id: 'dyn_container', code: '箱', kind: 'container', x: state?.containerPose?.cx ?? 19.85, z: state?.containerPose?.cz ?? 6.50, yaw: state?.containerPose?.yaw ?? 0, w: 2.0, l: 4.0, color: '#a3e635' },
-      { id: 'dyn_k11', code: 'K-11', kind: 'k11', x: state?.k11Pose?.cx ?? 0.0, z: state?.k11Pose?.cz ?? 29910.0, yaw: state?.k11Pose?.yaw ?? 0, w: 11.6, l: 34.0, color: '#c084fc' },
+      { id: 'dyn_camper', code: 'RV', kind: 'camper', x: state?.camperPose?.cx ?? CAMPER.initialPose.cx, z: state?.camperPose?.cz ?? CAMPER.initialPose.cz, yaw: state?.camperPose?.yaw ?? CAMPER.initialPose.yaw, w: CAMPER.width, l: CAMPER.length, color: '#fb923c' },
+      { id: 'dyn_armor', code: '装甲', kind: 'armor', x: state?.armorPose?.cx ?? ARMOR_CAMPER.initialPose.cx, z: state?.armorPose?.cz ?? ARMOR_CAMPER.initialPose.cz, yaw: state?.armorPose?.yaw ?? ARMOR_CAMPER.initialPose.yaw, w: ARMOR_CAMPER.width, l: ARMOR_CAMPER.length, color: '#34d399' },
+      { id: 'dyn_kei', code: '軽', kind: 'kei', x: state?.keiPose?.cx ?? KEI.initialPose.cx, z: state?.keiPose?.cz ?? KEI.initialPose.cz, yaw: state?.keiPose?.yaw ?? KEI.initialPose.yaw, w: KEI.width, l: KEI.length, color: '#facc15' },
+      { id: 'dyn_container', code: '箱', kind: 'container', x: state?.containerPose?.cx ?? TOW_CONTAINER.initialPose.cx, z: state?.containerPose?.cz ?? TOW_CONTAINER.initialPose.cz, yaw: state?.containerPose?.yaw ?? TOW_CONTAINER.initialPose.yaw, w: TOW_CONTAINER.width, l: TOW_CONTAINER.length, color: '#a3e635' },
+      { id: 'dyn_k11', code: 'K-11', kind: 'k11', x: state?.k11Pose?.cx ?? NULL_EREA.originX, z: state?.k11Pose?.cz ?? NULL_EREA.originZ, yaw: state?.k11Pose?.yaw ?? 0, w: 11.6, l: 34.0, color: '#c084fc' },
     ];
   }
 
@@ -855,7 +888,23 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     stopRouteBtn.setAttribute('aria-label', '自動走行停止');
     stopRouteBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (callbacks.onCancelAutopilot) callbacks.onCancelAutopilot(activeAutoVeh);
+      if (!callbacks.onCancelAutopilot) return;
+      const routesByVeh = lastState?.autopilotRoutes;
+      const predsByVeh = lastState?.autopilotPredictions;
+      const hasFor = (k) => Boolean(
+        (routesByVeh?.[k] && routesByVeh[k].length >= 2) ||
+        (predsByVeh?.[k] && ((predsByVeh[k].nearPts && predsByVeh[k].nearPts.length >= 2) || (predsByVeh[k].farPts && predsByVeh[k].farPts.length >= 2)))
+      );
+      if (hasFor(activeAutoVeh)) {
+        callbacks.onCancelAutopilot(activeAutoVeh);
+      } else {
+        const activeKeys = ['camper', 'armor', 'k11'].filter(hasFor);
+        if (activeKeys.length > 0) {
+          activeKeys.forEach((k) => callbacks.onCancelAutopilot(k));
+        } else {
+          callbacks.onCancelAutopilot(activeAutoVeh);
+        }
+      }
     });
     tlDock.appendChild(stopRouteBtn);
     wrap.appendChild(tlDock);
@@ -982,6 +1031,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         clampView();
       }
 
+      armGpuUpgrade();
       if (!hasInitialFocus && lastState) {
         hasInitialFocus = true;
         focusOnWorld(lastState.x ?? 1.5, lastState.z ?? 3.5, 22.0, true);
@@ -989,20 +1039,13 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         render(lastState);
       }
     };
+    gpuTakeoverReady = false;
     syncSize(initialW, initialH);
     resizeObserver = new ResizeObserver(() => syncSize());
     resizeObserver.observe(wrap);
 
-    // Arm Tier-2 Native-HiDPI Shared-WebGL2 GPU shader on next RAF (avoids stalling Frame 0 on 3D queue!)
-    gpuTakeoverReady = false;
-    if (gpuUpgradeRaf) cancelAnimationFrame(gpuUpgradeRaf);
-    gpuUpgradeRaf = requestAnimationFrame(() => {
-      gpuUpgradeRaf = 0;
-      gpuTakeoverReady = true;
-      if (lastState && isVisible()) {
-        render(lastState);
-      }
-    });
+    // Arm Tier-2 Native-HiDPI Shared-WebGL2 GPU shader on next visible RAF (re-armed automatically if mounted hidden!)
+    armGpuUpgrade();
 
     // Silky Multi-Touch Pinch + Inertial Pan (unlocks follow cleanly!) + Double-Tap Zoom + Tap-to-Dispatch
     const ptrs = new Map();
@@ -1292,20 +1335,25 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     }
     if (!canvas) return;
 
-    // Record player breadcrumb trail when moving
+    // Record player breadcrumb trail when moving (reset cleanly on teleport / quick-travel jumps > 400m!)
     const pxW = state?.x ?? 1.5;
     const pzW = state?.z ?? 3.5;
     if (trailPoints.length === 0) {
       trailPoints.push([pxW, pzW]);
     } else {
       const lastPt = trailPoints[trailPoints.length - 1];
-      if (Math.hypot(pxW - lastPt[0], pzW - lastPt[1]) >= 2.5) {
+      const stepDist = Math.hypot(pxW - lastPt[0], pzW - lastPt[1]);
+      if (stepDist > 400.0) {
+        trailPoints.length = 0;
+        trailPoints.push([pxW, pzW]);
+      } else if (stepDist >= 2.5) {
         trailPoints.push([pxW, pzW]);
         if (trailPoints.length > MAX_TRAIL_PTS) trailPoints.shift();
       }
     }
 
     if (!isVisible()) return;
+    armGpuUpgrade();
 
     if (!hasInitialFocus && state) {
       hasInitialFocus = true;
@@ -1359,15 +1407,16 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     const viewMaxZ = TERRENO_WORLD.minZ + ((by1 - baseRect.y) / baseRect.h) * TERRENO_WORLD.depth;
 
     const ctx = canvas.getContext('2d');
+    const curFloodRise = state?.floodRise || 0;
     let gpuOk = false;
     if (gpuTakeoverReady) {
       const gpu = ensureGpuMap();
       if (gpu && gpu.renderTo2DContext) {
-        gpuOk = gpu.renderTo2DContext(ctx, CW, CH, viewMinX, viewMinZ, viewMaxX - viewMinX, viewMaxZ - viewMinZ, zoom, subLayer, state?.floodRise || 0) !== false;
+        gpuOk = gpu.renderTo2DContext(ctx, CW, CH, viewMinX, viewMinZ, viewMaxX - viewMinX, viewMaxZ - viewMinZ, zoom, subLayer, curFloodRise) !== false;
       }
     }
     if (!gpuOk) {
-      renderZeroStallReliefToCtx(ctx, CW, CH, viewMinX, viewMinZ, viewMaxX - viewMinX, viewMaxZ - viewMinZ, zoom, subLayer);
+      renderZeroStallReliefToCtx(ctx, CW, CH, viewMinX, viewMinZ, viewMaxX - viewMinX, viewMaxZ - viewMinZ, zoom, subLayer, curFloodRise);
     }
 
     // ---- 2. CRISP TRANSPARENT VECTOR CARTOGRAPHY OVERLAY ----
@@ -1466,46 +1515,48 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
       const zStart = Math.max(TERRENO_WORLD.minZ, viewMinZ - 500);
       const zEnd = Math.min(TERRENO_WORLD.maxZ, viewMaxZ + 500);
-      const zStep = Math.max(4, Math.min(480, (zEnd - zStart) / 48));
+      if (zEnd > zStart) {
+        const zStep = Math.max(4, Math.min(480, (zEnd - zStart) / 48));
 
-      if (zoom >= 10) {
-        const leftBank = [], rightBank = [];
-        for (let z = zStart; z <= zEnd + zStep * 0.5; z += zStep) {
-          const zc = Math.min(zEnd, z);
-          const rv = evalMainRiver(zc);
-          const hw = rv.halfWidth + floodRise * 11.2;
-          leftBank.push(worldToPx(rv.x - hw, zc));
-          rightBank.push(worldToPx(rv.x + hw, zc));
-        }
-        if (leftBank.length >= 2) {
+        if (zoom >= 10) {
+          const leftBank = [], rightBank = [];
+          for (let z = zStart; z <= zEnd + zStep * 0.5; z += zStep) {
+            const zc = Math.min(zEnd, z);
+            const rv = evalMainRiver(zc);
+            const hw = rv.halfWidth + floodRise * 11.2;
+            leftBank.push(worldToPx(rv.x - hw, zc));
+            rightBank.push(worldToPx(rv.x + hw, zc));
+          }
+          if (leftBank.length >= 2) {
+            ctx.beginPath();
+            ctx.moveTo(leftBank[0].px, leftBank[0].py);
+            for (let i = 1; i < leftBank.length; i++) ctx.lineTo(leftBank[i].px, leftBank[i].py);
+            for (let i = rightBank.length - 1; i >= 0; i--) ctx.lineTo(rightBank[i].px, rightBank[i].py);
+            ctx.closePath();
+            ctx.fillStyle = floodRise > 0.35 ? 'rgba(128, 112, 74, 0.78)' : 'rgba(48, 168, 208, 0.82)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(15, 74, 104, 0.72)';
+            ctx.lineWidth = 1.2 * dpr;
+            ctx.stroke();
+          }
+        } else {
           ctx.beginPath();
-          ctx.moveTo(leftBank[0].px, leftBank[0].py);
-          for (let i = 1; i < leftBank.length; i++) ctx.lineTo(leftBank[i].px, leftBank[i].py);
-          for (let i = rightBank.length - 1; i >= 0; i--) ctx.lineTo(rightBank[i].px, rightBank[i].py);
-          ctx.closePath();
-          ctx.fillStyle = floodRise > 0.35 ? 'rgba(128, 112, 74, 0.78)' : 'rgba(48, 168, 208, 0.82)';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(15, 74, 104, 0.72)';
-          ctx.lineWidth = 1.2 * dpr;
+          let first = true;
+          for (let z = zStart; z <= zEnd + zStep * 0.5; z += zStep) {
+            const zc = Math.min(zEnd, z);
+            const rv = evalMainRiver(zc);
+            const p = worldToPx(rv.x, zc);
+            if (first) { ctx.moveTo(p.px, p.py); first = false; }
+            else ctx.lineTo(p.px, p.py);
+          }
+          const riverW = Math.max(2.0 * dpr, (54 + floodRise * 22.4) * pxPerMeter);
+          ctx.strokeStyle = 'rgba(14, 72, 102, 0.62)';
+          ctx.lineWidth = riverW + 1.8 * dpr;
+          ctx.stroke();
+          ctx.strokeStyle = floodRise > 0.35 ? 'rgba(166, 126, 70, 0.88)' : 'rgba(62, 186, 224, 0.90)';
+          ctx.lineWidth = riverW;
           ctx.stroke();
         }
-      } else {
-        ctx.beginPath();
-        let first = true;
-        for (let z = zStart; z <= zEnd + zStep * 0.5; z += zStep) {
-          const zc = Math.min(zEnd, z);
-          const rv = evalMainRiver(zc);
-          const p = worldToPx(rv.x, zc);
-          if (first) { ctx.moveTo(p.px, p.py); first = false; }
-          else ctx.lineTo(p.px, p.py);
-        }
-        const riverW = Math.max(2.0 * dpr, (54 + floodRise * 22.4) * pxPerMeter);
-        ctx.strokeStyle = 'rgba(14, 72, 102, 0.62)';
-        ctx.lineWidth = riverW + 1.8 * dpr;
-        ctx.stroke();
-        ctx.strokeStyle = floodRise > 0.35 ? 'rgba(166, 126, 70, 0.88)' : 'rgba(62, 186, 224, 0.90)';
-        ctx.lineWidth = riverW;
-        ctx.stroke();
       }
 
       // Natural Shallow Cobble Fords (dashed stone crossing markers + subtle ford names at medium/high zoom!)
@@ -1592,9 +1643,10 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       };
       drawFootprint(-9.5, -16.0, 23.0, 16.0, 'rgba(226, 222, 212, 0.30)', 'rgba(148, 163, 184, 0.42)');
       drawFootprint(0.0, 0.0, 5.0, 10.0, 'rgba(248, 250, 252, 0.92)', '#0f172a', '母屋');
-      drawFootprint(-5.5, 0.0, -1.5, 9.0, 'rgba(241, 245, 249, 0.88)', '#334155', '別館');
-      drawFootprint(-8.0, 2.0, -5.8, 7.0, 'rgba(226, 232, 240, 0.86)', '#475569');
-      drawFootprint(12.0, -6.0, 22.0, 14.0, 'rgba(203, 213, 225, 0.90)', '#1e293b', 'GARAGE', 1.12);
+      drawFootprint(EXT_ELEVATOR.shaft.minX, EXT_ELEVATOR.shaft.minZ, EXT_ELEVATOR.shaft.maxX, EXT_ELEVATOR.shaft.maxZ, 'rgba(186, 230, 253, 0.90)', '#0284c7');
+      drawFootprint(ANNEX.originX, ANNEX.originZ, ANNEX.originX + ANNEX.width, ANNEX.originZ + ANNEX.depth, 'rgba(241, 245, 249, 0.88)', '#334155', '別館');
+      drawFootprint(STORAGE.originX, STORAGE.originZ, STORAGE.originX + STORAGE.width, STORAGE.originZ + STORAGE.depth, 'rgba(226, 232, 240, 0.88)', '#475569', '倉庫');
+      drawFootprint(GARAGE.originX, GARAGE.originZ, GARAGE.originX + GARAGE.width, GARAGE.originZ + GARAGE.depth, 'rgba(203, 213, 225, 0.90)', '#1e293b', 'GARAGE', 1.12);
 
       drawFootprint(VILLAGE.lane.minX, VILLAGE.lane.minZ, VILLAGE.lane.maxX, VILLAGE.lane.maxZ, 'rgba(218, 212, 198, 0.50)', 'rgba(120, 113, 108, 0.42)');
       drawFootprint(VILLAGE.plaza.minX, VILLAGE.plaza.minZ, VILLAGE.plaza.maxX, VILLAGE.plaza.maxZ, 'rgba(228, 222, 208, 0.60)', 'rgba(120, 113, 108, 0.50)');
@@ -1602,11 +1654,11 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         const vh = VILLAGE_HOUSES[i];
         drawFootprint(vh.ox, vh.oz, vh.ox + vh.w, vh.oz + vh.d, 'rgba(250, 245, 235, 0.92)', '#451a03', vh.code);
       }
-      drawFootprint(-150, 29860, 150, 29960, 'rgba(30, 41, 59, 0.72)', 'rgba(56, 189, 248, 0.85)');
-      const siloP = worldToPx(0, 29910);
-      const siloR = Math.max(4.5 * dpr, 22.0 * pxPerMeter);
-      ctx.fillStyle = 'rgba(14, 165, 233, 0.25)'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.5 * dpr;
-      ctx.beginPath(); ctx.arc(siloP.px, siloP.py, siloR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // NULL EREA exact 96m×76m concrete apron + 20m×42m rectangular Silo-40 blast hatch + West ELV-NULL pavilion
+      const nx0 = NULL_EREA.originX, nz0 = NULL_EREA.originZ;
+      drawFootprint(nx0 - 48, nz0 - 38, nx0 + 48, nz0 + 38, 'rgba(30, 41, 59, 0.72)', 'rgba(56, 189, 248, 0.85)');
+      drawFootprint(nx0 - 10, nz0 - 21, nx0 + 10, nz0 + 21, 'rgba(14, 165, 233, 0.30)', '#38bdf8', 'SILO-40');
+      drawFootprint(nx0 - 28, nz0 - 3.2, nx0 - 22, nz0 + 3.2, 'rgba(226, 232, 240, 0.85)', '#38bdf8');
       ctx.restore();
     }
 
@@ -2128,13 +2180,23 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
         if (a.kind === 'k11') {
           ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(-a.yaw);
-          const sc = Math.max(1.0, (a.l * pxPerMeter) / (18 * dpr));
-          ctx.fillStyle = a.color; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5 * dpr;
+          const kw = Math.max(9.6 * dpr, a.w * pxPerMeter);
+          const kl = Math.max(17.0 * dpr, a.l * pxPerMeter);
+          ctx.fillStyle = a.color; ctx.strokeStyle = isSelected ? '#ffffff' : '#e2e8f0'; ctx.lineWidth = (isSelected ? 1.8 : 1.4) * dpr;
           ctx.beginPath();
-          ctx.moveTo(0, -9.0 * dpr * sc); ctx.lineTo(4.8 * dpr * sc, 2.0 * dpr * sc);
-          ctx.lineTo(0, 8.0 * dpr * sc); ctx.lineTo(-4.8 * dpr * sc, 2.0 * dpr * sc);
+          ctx.moveTo(0, -kl * 0.52);
+          ctx.lineTo(kw * 0.50, kl * 0.12);
+          ctx.lineTo(0, kl * 0.48);
+          ctx.lineTo(-kw * 0.50, kl * 0.12);
           ctx.closePath(); ctx.fill(); ctx.stroke();
           ctx.restore();
+          if (zoom >= 14) {
+            ctx.font = `700 ${Math.round(8.0 * dpr)}px sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = 'rgba(7, 12, 20, 0.88)'; ctx.fillStyle = '#ffffff';
+            ctx.strokeText(a.code, p.px, p.py + Math.max(9 * dpr, kl * 0.52 + 3 * dpr));
+            ctx.fillText(a.code, p.px, p.py + Math.max(9 * dpr, kl * 0.52 + 3 * dpr));
+          }
           continue;
         }
         if (zoom >= 65) {

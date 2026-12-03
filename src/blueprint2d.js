@@ -102,6 +102,15 @@ export class ArchitecturalBlueprint2D {
 
     const scratch = document.createElement('div');
     const sheets = [];
+    const CODE_SLUGS = {
+      '屋根裏': 'RF',
+      '隣棟1F': 'ANNEX_1F', '隣棟2F': 'ANNEX_2F', '隣棟3F': 'ANNEX_3F', '隣棟屋根裏': 'ANNEX_RF',
+      '倉庫1F': 'STORAGE_1F', '倉庫2F': 'STORAGE_2F',
+      'キャンピング1F': 'CAMPER_1F', 'キャンピング2F': 'CAMPER_2F',
+      '軽バン': 'KEI_340', '車庫': 'GARAGE_200', '装甲RV': 'ARMOR_155', 'コンテナ': 'CON_24',
+      'NULL車庫': 'NULL_SILO40',
+    };
+    const usedNames = new Set();
     try {
       this.container = scratch;
       for (let i = 0; i < BLUEPRINT_SHEETS.length; i++) {
@@ -115,7 +124,11 @@ export class ArchitecturalBlueprint2D {
         clone.setAttribute('width', String(this.curVW));
         clone.setAttribute('height', String(this.curVH));
         const fl = BLUEPRINT_SHEETS[i];
-        const safeCode = String(fl.code || `S${i}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const rawCode = String(fl.code || `S${i + 1}`);
+        const mapped = CODE_SLUGS[rawCode] || rawCode.replace(/[^a-zA-Z0-9_-]/g, '');
+        let safeCode = mapped || `SHEET_${i + 1}`;
+        if (usedNames.has(safeCode)) safeCode = `${safeCode}_${i + 1}`;
+        usedNames.add(safeCode);
         const num = String(i + 1).padStart(2, '0');
         sheets.push({
           index: i,
@@ -146,12 +159,7 @@ export class ArchitecturalBlueprint2D {
     return sheets;
   }
 
-  /**
-   * Export ALL 23 house/garage/vehicle architectural CAD sheets combined into a single standalone vector SVG
-   * (5-column × 5-row print-ready architectural portfolio with collision-free namespaced IDs).
-   */
-  exportAllSheetsCombinedSVG() {
-    const sheets = this._renderAllSheetsOffscreen();
+  _buildCombinedSVGFromSheets(sheets) {
     const cols = 5;
     const cellW = 1120;
     const cellH = 1520;
@@ -167,10 +175,11 @@ export class ArchitecturalBlueprint2D {
       const tx = pad + col * (cellW + gap);
       const ty = pad + row * (cellH + gap);
       const prefix = `s${idx}-`;
-      // Namespace every SVG id and url(#...) reference so patterns & markers never collide across sheets
+      // Namespace every SVG id, url(#...), quoted url("#..."), href="#...", and xlink:href="#..." so defs never collide across sheets
       const scoped = s.innerMarkup
         .replace(/\bid="([^"]+)"/g, (_, id) => `id="${prefix}${id}"`)
-        .replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}${id})`);
+        .replace(/url\(\s*(['"]?)#([^)'"]+)\1\s*\)/g, (_, q, id) => `url(${q}#${prefix}${id}${q})`)
+        .replace(/\b((?:xlink:)?href)=(['"])#([^'"]+)\2/g, (_, attr, q, id) => `${attr}=${q}#${prefix}${id}${q}`);
       return `<svg x="${tx}" y="${ty}" width="${cellW}" height="${cellH}" viewBox="0 0 ${s.vw} ${s.vh}" preserveAspectRatio="xMidYMid meet">${scoped}</svg>`;
     });
 
@@ -184,11 +193,21 @@ export class ArchitecturalBlueprint2D {
   }
 
   /**
-   * Export ALL 20 individual architectural CAD .svg sheets + 1 combined portfolio .svg
+   * Export ALL 25 house/garage/vehicle/airship architectural CAD sheets combined into a single standalone vector SVG
+   * (5-column × 5-row print-ready architectural portfolio with collision-free namespaced IDs).
+   */
+  exportAllSheetsCombinedSVG() {
+    const sheets = this._renderAllSheetsOffscreen();
+    return this._buildCombinedSVGFromSheets(sheets);
+  }
+
+  /**
+   * Export ALL 25 individual architectural CAD .svg sheets + 1 combined portfolio .svg
    * packaged into a valid standard ZIP Blob (zero external dependencies, IEEE 802.3 CRC-32).
    */
   exportAllSheetsZipBlob() {
     const sheets = this._renderAllSheetsOffscreen();
+    const combinedSvg = this._buildCombinedSVGFromSheets(sheets);
     const enc = new TextEncoder();
 
     // Standard IEEE CRC-32 table
@@ -204,10 +223,16 @@ export class ArchitecturalBlueprint2D {
       return (c ^ 0xffffffff) >>> 0;
     };
 
-    const entries = sheets.map((s) => ({
-      nameBytes: enc.encode(s.filename),
-      data: enc.encode(s.svgString),
-    }));
+    const entries = [
+      {
+        nameBytes: enc.encode('00_NARROW50_ALL_SHEETS_PORTFOLIO.svg'),
+        data: enc.encode(combinedSvg),
+      },
+      ...sheets.map((s) => ({
+        nameBytes: enc.encode(s.filename),
+        data: enc.encode(s.svgString),
+      })),
+    ];
 
     const localParts = [];
     const centralParts = [];
@@ -585,6 +610,8 @@ export class ArchitecturalBlueprint2D {
       defs.appendChild(m);
     });
     svg.appendChild(defs);
+    this._svgDefs = defs;
+    this._customMarkers = new Set();
 
     if (floor.isNullHangar) {
       buildNullHangarBlueprintSVG(this, svg, defs);
@@ -984,9 +1011,9 @@ export class ArchitecturalBlueprint2D {
 
     if (isAnnex) {
       if (floor.physicalFloor === 1) {
-        g.appendChild(el('rect', { x: this.px(2.85), y: this.pz(-1.10), width: 210, height: 110, fill: '#dde2db', stroke: '#8c9689', 'stroke-width': 0.9 }));
+        g.appendChild(el('rect', { x: this.px(2.85), y: this.pz(-1.10), width: 2.10 * sc, height: 1.10 * sc, fill: '#dde2db', stroke: '#8c9689', 'stroke-width': 0.9 }));
         g.appendChild(el('text', { x: this.px(3.90), y: this.pz(-0.52), 'text-anchor': 'middle', 'font-size': 9.2, fill: '#4c5749', 'font-weight': 600 }, '離れ玄関ポーチ・石灯籠'));
-        g.appendChild(el('rect', { x: this.px(5.15), y: this.pz(0.0), width: 105, height: bDepth * sc, fill: '#eef2ea', stroke: '#8fa18a', 'stroke-width': 0.9, 'stroke-dasharray': '5 3' }));
+        g.appendChild(el('rect', { x: this.px(5.15), y: this.pz(0.0), width: 1.05 * sc, height: bDepth * sc, fill: '#eef2ea', stroke: '#8fa18a', 'stroke-width': 0.9, 'stroke-dasharray': '5 3' }));
         g.appendChild(el('text', { x: this.px(5.68), y: this.pz(4.0), 'text-anchor': 'middle', 'font-size': 8.8, fill: '#3d523a', 'font-weight': 700, transform: `rotate(90 ${this.px(5.68)} ${this.pz(4.0)})` }, '東2.6m：石灯籠苔中庭 → 母屋 (5×10m 地下4層＋地上6階・全11層)'));
         g.appendChild(el('text', { x: this.px(2.50), y: this.pz(8.42), 'text-anchor': 'middle', 'font-size': 9.4, fill: '#5b6b59', 'font-weight': 600 }, '南面：老杉の森（離れカフェ南大窓ビュー）'));
       } else if (floor.hasAnnexBalconies) {
@@ -1018,7 +1045,7 @@ export class ArchitecturalBlueprint2D {
     }
 
     if (floor.isBasement) {
-      g.appendChild(el('rect', { x: this.px(0), y: this.pz(0), width: 500, height: 270, fill: 'url(#hatch-earth)', stroke: '#7c766b', 'stroke-width': 1 }));
+      g.appendChild(el('rect', { x: this.px(0), y: this.pz(0), width: 5.00 * sc, height: 2.70 * sc, fill: 'url(#hatch-earth)', stroke: '#7c766b', 'stroke-width': 1 }));
       // B1F Elevator Vestibule + ELV-1 Shaft + West ST_B2 Stair down to B2F Studio!
       g.appendChild(el('rect', { x: this.px(1.95), y: this.pz(0.85), width: 1.30 * sc, height: 1.85 * sc, fill: '#dde2e7', stroke: '#3a424a', 'stroke-width': 1.2 }));
       g.appendChild(el('text', { x: this.px(2.60), y: this.pz(1.80), 'text-anchor': 'middle', 'font-size': 7.5, 'font-weight': 700, fill: '#0f4c81' }, 'ELV前室'));
@@ -1027,7 +1054,7 @@ export class ArchitecturalBlueprint2D {
       g.appendChild(el('text', { x: this.px(-0.58), y: this.pz(7.70), 'text-anchor': 'middle', 'font-size': 7.8, 'font-weight': 700, fill: '#9c4722', transform: `rotate(-90 ${this.px(-0.58)} ${this.pz(7.70)})` }, 'ST_B2 DN B2Fスタジオへ (18段)'));
       g.appendChild(el('text', { x: this.px(2.50), y: this.pz(10.38), 'text-anchor': 'middle', 'font-size': 9.5, fill: '#4f555c', 'font-weight': 600 }, 'RC地下擁壁（灰色セメント・低天井 CH2,020・ST_B2階段＋ELV-1 5停止直通乗場）'));
     } else if (floor.sheetIndex === 4) {
-      g.appendChild(el('rect', { x: this.px(0.10), y: this.pz(-1.20), width: 210, height: 120, fill: '#dde2db', stroke: '#8c9689', 'stroke-width': 0.9 }));
+      g.appendChild(el('rect', { x: this.px(0.10), y: this.pz(-1.20), width: 2.10 * sc, height: 1.20 * sc, fill: '#dde2db', stroke: '#8c9689', 'stroke-width': 0.9 }));
       g.appendChild(el('text', { x: this.px(1.15), y: this.pz(-0.55), 'text-anchor': 'middle', 'font-size': 9.2, fill: '#4c5749', 'font-weight': 600 }, '玄関ポーチ・苔石森道'));
       // Exterior Panoramic Attic Express Elevator (ELV-EXT) on Outside West Facade!
       this._drawExtElevatorPlanSymbol(g, false);
@@ -1036,7 +1063,7 @@ export class ArchitecturalBlueprint2D {
       g.appendChild(el('text', { x: this.px(5.32), y: this.pz(5.20), 'text-anchor': 'start', 'font-size': 7.8, fill: '#9c4722', 'font-weight': 700 }, '東1.4m→巨大RV'));
       g.appendChild(el('text', { x: this.px(5.32), y: this.pz(5.65), 'text-anchor': 'start', 'font-size': 7.5, fill: '#0369a1', 'font-weight': 700 }, '東7.0m→巨大車倉庫'));
       g.appendChild(el('text', { x: this.px(5.32), y: this.pz(5.98), 'text-anchor': 'start', 'font-size': 6.9, fill: '#646c75' }, '(10×20×H4.5m)'));
-      g.appendChild(el('rect', { x: this.px(0.05), y: this.pz(10.0), width: 490, height: 120, fill: 'url(#pat-deck)', stroke: '#8d6e4a', 'stroke-width': 1 }));
+      g.appendChild(el('rect', { x: this.px(0.05), y: this.pz(10.0), width: 4.90 * sc, height: 1.20 * sc, fill: 'url(#pat-deck)', stroke: '#8d6e4a', 'stroke-width': 1 }));
       g.appendChild(el('text', { x: this.px(2.50), y: this.pz(10.68), 'text-anchor': 'middle', 'font-size': 10, fill: '#6b4f31', 'font-weight': 600 }, '南 縁側ウッドデッキ (W4,900×D1,350)  —  深い老杉の森'));
     } else if (floor.hasBalcony) {
       const bal = HOUSE.balcony4F;
@@ -1211,7 +1238,7 @@ export class ArchitecturalBlueprint2D {
     if (floor.isBasement && !floor.isDeepB2 && !floor.isDeepB3 && !floor.isDeepB4) {
       g.appendChild(el('line', { x1: this.px(0.18), y1: this.pz(9.55), x2: this.px(3.12), y2: this.pz(9.55), stroke: '#2c3e50', 'stroke-width': 1, 'stroke-dasharray': '4 3' }));
       g.appendChild(el('text', { x: this.px(1.65), y: this.pz(9.48), 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 700, fill: '#2c3e50', 'font-family': 'monospace' }, '主空間 内法 W 3,000 × D 7,000 mm'));
-      g.appendChild(el('rect', { x: this.px(2.94), y: this.pz(3.00), width: 18, height: 665, fill: '#aeb4ba', stroke: '#5c636b', 'stroke-width': 0.6 }));
+      g.appendChild(el('rect', { x: this.px(2.94), y: this.pz(3.00), width: 0.18 * sc, height: 6.65 * sc, fill: '#aeb4ba', stroke: '#5c636b', 'stroke-width': 0.6 }));
     }
 
     if (floor.isAttic && !isStorage && !isCamper && !isKei) {
@@ -1300,8 +1327,8 @@ export class ArchitecturalBlueprint2D {
             : (isKei ? KEI.gridAxes : (isCamper ? CAMPER.gridAxes : (isStorage ? STORAGE.gridAxes : (isAnnex ? ANNEX.gridAxes : GRID_AXES)))))));
     const topOff = isGarage ? -1.45 : (isArmor ? -1.00 : (isContainer ? -0.95 : (floor.isDeepB4 ? -0.75 : (isDeep ? -0.80 : (isKei ? -0.50 : (isCamper ? -0.68 : (isStorage ? -0.96 : (floor.hasAnnexBalconies ? -1.36 : -1.15))))))));
     const topLineOff = isGarage ? -0.95 : (isArmor ? -0.62 : (isContainer ? -0.62 : (floor.isDeepB4 ? -0.30 : (isDeep ? -0.40 : (isKei ? -0.36 : (isCamper ? -0.50 : (isStorage ? -0.82 : (floor.hasAnnexBalconies ? -1.18 : -0.95))))))));
-    const leftOff = isGarage ? -1.45 : (isArmor ? -1.12 : (isContainer ? -0.64 : (floor.isDeepB4 ? -1.05 : (isDeep ? -1.85 : (isKei ? -0.58 : (isCamper ? -0.82 : (isStorage ? -0.68 : (hasWestBal ? -1.68 : -1.15))))))));
-    const leftLineOff = isGarage ? -0.95 : (isArmor ? -0.70 : (isContainer ? -0.46 : (floor.isDeepB4 ? -0.62 : (isDeep ? -1.45 : (isKei ? -0.44 : (isCamper ? -0.64 : (isStorage ? -0.52 : (hasWestBal ? -1.48 : -0.95))))))));
+    const leftOff = isGarage ? -1.45 : (isArmor ? -1.12 : (isContainer ? -0.64 : (floor.isDeepB4 ? -1.05 : (floor.isDeepB3 ? -4.40 : (isDeep ? -1.85 : (isKei ? -0.58 : (isCamper ? -0.82 : (isStorage ? -0.68 : (hasWestBal ? -1.68 : -1.15)))))))));
+    const leftLineOff = isGarage ? -0.95 : (isArmor ? -0.70 : (isContainer ? -0.46 : (floor.isDeepB4 ? -0.62 : (floor.isDeepB3 ? -3.85 : (isDeep ? -1.45 : (isKei ? -0.44 : (isCamper ? -0.64 : (isStorage ? -0.52 : (hasWestBal ? -1.48 : -0.95)))))))));
     const rightEnd = isGarage ? bWidth + 0.45 : (isArmor ? bWidth + 0.35 : (isContainer ? bWidth + 0.20 : (isDeep ? bWidth + 0.35 : (isKei ? bWidth + 0.16 : (isCamper ? bWidth + 0.45 : (isStorage ? bWidth + 1.05 : bWidth + 0.85))))));
     const botEnd = isGarage ? bDepth + 0.55 : (isArmor ? bDepth + 0.38 : (isContainer ? bDepth + 0.28 : (isDeep ? bDepth + 0.30 : (isKei ? bDepth + 0.22 : (isCamper ? bDepth + 0.35 : (isStorage ? bDepth + 0.42 : (floor.hasAnnexBalconies || floor.hasBalcony6F ? bDepth + 1.18 : bDepth + 0.85)))))));
 
@@ -1390,7 +1417,7 @@ export class ArchitecturalBlueprint2D {
     };
 
     if (floor.building === 'garage') {
-      // SHEET 20: GIANT VEHICLE WAREHOUSE (10×20×4.5m) EQUIPMENT, BAY STRIPES & PARKED VEHICLE FOOTPRINTS
+      // SHEET 20: GIANT VEHICLE WAREHOUSE (10×20×4.5m) EQUIPMENT, BAY STRIPES & PARKED VEHICLE FOOTPRINTS (synced 1:1 with buildGarage3d.js)
       // Yellow safety lane divider stripes separating Bay 1 & Bay 2
       g.appendChild(el('rect', { x: this.px(5.72), y: this.pz(0.45), width: 0.14 * sc, height: 19.10 * sc, fill: '#f59e0b', opacity: 0.78 }));
       g.appendChild(el('rect', { x: this.px(5.85), y: this.pz(5.92), width: 3.85 * sc, height: 0.14 * sc, fill: '#f59e0b', opacity: 0.78 }));
@@ -1402,47 +1429,50 @@ export class ArchitecturalBlueprint2D {
       // Dashed Parking Envelope for CON-24 (2.0×4.0m) in Bay 2 (Local X = 6.85..8.85, Z = 10.50..14.50)
       g.appendChild(el('rect', { x: this.px(6.85), y: this.pz(10.50), width: 2.00 * sc, height: 4.00 * sc, rx: 3, fill: 'rgba(245,158,11,0.11)', stroke: '#b45309', 'stroke-width': 1.1, 'stroke-dasharray': '6 3' }));
       g.appendChild(el('text', { x: this.px(7.85), y: this.pz(11.65), 'text-anchor': 'middle', 'font-size': 6.6, 'font-weight': 700, fill: '#92400e' }, 'CON-24 待機'));
-      // Mechanic Workshop (NE Corner G03)
-      box(8.85, 0.55, 0.85, 3.80, '鋼製作業台', '#d9e0e7');
-      box(6.20, 0.45, 2.30, 0.72, '赤ツール箱', '#fecaca');
-      box(8.85, 4.70, 0.85, 1.10, '圧縮機', '#dbeafe');
-      // Heavy 4-tier Pallet Racks, Oil Drums & Off-Road Spare Tire Rack along East Wall
-      box(8.92, 6.40, 0.78, 3.20, '重量棚4段', '#e2e8f0');
-      box(8.92, 15.20, 0.78, 2.60, '予備タイヤ棚', '#e5e7eb');
-      [18.25, 18.85, 19.35].forEach((dz) => {
-        g.appendChild(el('circle', { cx: this.px(9.20), cy: this.pz(dz), r: 0.24 * sc, fill: '#93c5fd', stroke: '#1d4ed8', 'stroke-width': 0.9 }));
+      // Mechanic Workshop (NE Corner G03): North 4-tier rack (6.75..8.79, 0.26..0.98) + East workbench (8.86..9.71, 1.10..4.00) + Tool Chest + Compressor
+      box(6.75, 0.26, 2.04, 0.72, '重量棚4段', '#e2e8f0');
+      box(8.86, 1.10, 0.85, 2.90, '鋼製作業台', '#d9e0e7');
+      box(9.01, 4.19, 0.62, 1.12, '赤ツール箱', '#fecaca');
+      box(9.02, 5.47, 0.56, 0.56, '圧縮機', '#dbeafe');
+      // SE Off-Road Spare Tire Rack (Z=13.14..15.50) & 3 Oil/Fuel Drums (Z=16.60, 17.35, 18.10) along East Wall
+      box(9.12, 13.14, 0.46, 2.36, '予備タイヤ棚', '#e5e7eb');
+      [16.60, 17.35, 18.10].forEach((dz) => {
+        g.appendChild(el('circle', { cx: this.px(9.34), cy: this.pz(dz), r: 0.29 * sc, fill: '#93c5fd', stroke: '#1d4ed8', 'stroke-width': 0.9 }));
       });
-      g.appendChild(el('text', { x: this.px(8.42), y: this.pz(18.85), 'text-anchor': 'middle', 'font-size': 5.8, 'font-weight': 700, fill: '#1d4ed8' }, '燃料ドラム'));
+      g.appendChild(el('text', { x: this.px(8.42), y: this.pz(17.35), 'text-anchor': 'middle', 'font-size': 5.8, 'font-weight': 700, fill: '#1d4ed8' }, '燃料ドラム'));
       return;
     }
 
     if (floor.building === 'armor') {
-      // SHEET 21: ARMOR-155 (3.1×15.5m) 6 COMPLETELY ORIGINAL WARM WOODEN SECRET-BASE ZONES!
+      // SHEET 21: ARMOR-155 (3.1×15.5m) 6 COMPLETELY ORIGINAL WARM WOODEN SECRET-BASE ZONES (synced 1:1 with buildArmorCamper3d.js!)
       // ① Bridge: Nav Console, Steering Seat, Co-Pilot Autonav Terminal
       box(0.20, 0.22, 2.70, 0.58, '自律航法コンソール(A*)', '#cbd5e1');
       box(0.45, 1.02, 0.72, 0.72, '運転席[E]', '#e2d7c5');
       box(1.92, 1.02, 0.72, 0.72, '航法席', '#e2d7c5');
-      // ② Windowless Secret-Base Lounge: Cast-Iron Wood Stove + U-Pit Leather Sofa + Map Table
-      g.appendChild(el('circle', { cx: this.px(1.55), cy: this.pz(4.80), r: 0.34 * sc, fill: '#334155', stroke: '#b45309', 'stroke-width': 1.4 }));
-      g.appendChild(el('circle', { cx: this.px(1.55), cy: this.pz(4.80), r: 0.14 * sc, fill: '#fb923c' }));
-      g.appendChild(el('text', { x: this.px(1.55), y: this.pz(5.32), 'text-anchor': 'middle', 'font-size': 5.8, 'font-weight': 700, fill: '#b45309' }, '薪ストーブ'));
-      box(0.18, 2.72, 0.68, 2.65, 'U字革ソファ', '#d6b692');
-      box(2.24, 2.72, 0.68, 2.65, 'U字革ソファ', '#d6b692');
-      box(0.98, 2.95, 1.14, 1.10, '秘密地図卓', '#efe0c6');
-      // ③ Timber Galley: Walnut Butcher Block Counter + Copper Sink + Pantry & Fridge
-      box(2.14, 5.96, 0.80, 2.48, '栗調理台＆銅ｼﾝｸ', '#ebd4b0');
-      box(0.18, 6.00, 0.64, 1.25, '大型保冷庫', '#dce6ee');
-      box(0.18, 7.36, 0.64, 1.08, '杉食料棚', '#ead8be');
-      // ④ Hinoki Wet Pod (East side Z=8.60..10.60, leaving West W1,280 offset hallway!)
-      box(1.56, 8.74, 1.32, 0.96, '深型檜浴槽', '#e0cfa9');
-      box(2.22, 9.82, 0.66, 0.66, '船舶WC', '#eef2f5');
-      box(1.54, 9.88, 0.56, 0.56, '真鍮洗面', '#f1f5f9');
-      // ⑤ Vaulted King Bunk Cave (Z=10.60..13.50): Arched Cedar King Bunk + Fold-down Chart Study Desk
-      box(0.20, 11.45, 2.02, 1.88, 'アーチ木製キング寝台', '#e6d2b5');
-      box(2.34, 10.85, 0.58, 1.35, '海図書斎卓', '#efe2cd');
-      // ⑥ Rear Blast Airlock (Z=13.50..15.38): Gear Lockers + Container Hitch Switch Panel
-      box(2.32, 13.72, 0.60, 1.48, '雨具防寒棚', '#cfd7df');
-      box(0.20, 13.66, 0.44, 0.44, '連結盤', '#fde68a');
+      // ② Windowless Secret-Base Lounge: Port Gear Rack + Port Wood Stove (X=0.46, Z=4.80) + Starboard U-Pit Leather Sofa & Map Table
+      box(0.14, 2.74, 0.34, 1.42, 'ギア棚', '#e2d7c5');
+      g.appendChild(el('rect', { x: this.px(0.12), y: this.pz(4.41), width: 0.72 * sc, height: 0.78 * sc, fill: '#cbd5e1', stroke: '#475569', 'stroke-width': 0.8 }));
+      g.appendChild(el('circle', { cx: this.px(0.46), cy: this.pz(4.80), r: 0.22 * sc, fill: '#334155', stroke: '#b45309', 'stroke-width': 1.3 }));
+      g.appendChild(el('circle', { cx: this.px(0.46), cy: this.pz(4.80), r: 0.09 * sc, fill: '#fb923c' }));
+      g.appendChild(el('text', { x: this.px(0.48), y: this.pz(5.36), 'text-anchor': 'middle', 'font-size': 5.6, 'font-weight': 700, fill: '#b45309' }, '薪ストーブ'));
+      box(1.73, 2.67, 0.64, 0.56, 'U字席', '#d6b692');
+      box(2.37, 2.68, 0.58, 2.98, 'U字革ソファ', '#d6b692');
+      box(1.73, 5.10, 0.64, 0.56, 'U字席', '#d6b692');
+      box(1.61, 3.47, 0.74, 1.42, '秘密地図卓', '#efe0c6');
+      // ③ Timber Galley: Starboard Walnut Butcher Block Counter + Copper Sink + Port Pantry (N) & Cold Chest (S)
+      box(2.24, 5.94, 0.72, 2.52, '栗調理台＆銅ｼﾝｸ', '#ebd4b0');
+      box(0.14, 6.07, 0.54, 1.10, '杉食料棚', '#ead8be');
+      box(0.14, 7.29, 0.54, 0.92, '大型保冷庫', '#dce6ee');
+      // ④ Hinoki Wet Pod (Starboard Z=8.60..10.60: NW Marine Toilet, NE Brass Vanity, South Deep Hinoki Tub!)
+      box(1.69, 8.70, 0.42, 0.44, '船舶WC', '#eef2f5');
+      box(2.46, 8.71, 0.48, 0.54, '真鍮洗面', '#f1f5f9');
+      box(1.55, 9.77, 1.38, 0.74, '深型檜浴槽', '#e0cfa9');
+      // ⑤ Vaulted King Bunk Cave (Z=10.60..13.50): Starboard Arched Cedar King Bunk + Port Fold-down Chart Study Desk
+      box(1.52, 10.94, 1.44, 2.24, 'アーチ木製キング寝台', '#e6d2b5');
+      box(0.14, 11.22, 0.54, 1.32, '海図書斎卓', '#efe2cd');
+      // ⑥ Rear Blast Airlock (Z=13.50..15.38): Starboard Storm Gear Locker + Rear Container Hitch Switch Panel
+      box(2.33, 13.75, 0.62, 1.38, '雨具防寒棚', '#cfd7df');
+      box(2.04, 13.94, 0.28, 0.34, '連結盤', '#fde68a');
       return;
     }
 
@@ -1646,13 +1676,14 @@ export class ArchitecturalBlueprint2D {
 
     if (floor.building === 'camper' && floor.camperLevel === 2) {
       box(1.06, 0.18, 1.52, 1.72, 'キングサイズ寝台マット', '#f7ede0');
-      box(1.31, 0.20, 0.42, 0.26, '枕', '#fff');
-      box(1.91, 0.20, 0.42, 0.26, '枕', '#fff');
+      box(1.31, 0.19, 0.42, 0.26, '枕', '#fff');
+      box(1.91, 0.19, 0.42, 0.26, '枕', '#fff');
       box(0.13, 0.16, 0.38, 0.52, 'ギア箱', '#d8cfc0');
-      box(1.68, 5.71, 0.68, 0.48, 'ロフト座卓', '#efe2ce');
-      box(1.80, 6.23, 0.44, 0.44, '座布団', '#f2dcd6');
-      box(0.14, 5.41, 0.48, 0.48, '木箱', '#d8cfc0');
-      box(0.15, 5.97, 0.46, 0.46, '木箱', '#d8cfc0');
+      // CL02 Rear Loft synced 1:1 with buildCamper3d.js (West walkway X=0.07..1.01 100% unobstructed!)
+      box(1.90, 5.51, 0.56, 0.42, 'ロフト座卓', '#efe2ce');
+      box(1.60, 5.96, 0.44, 0.44, '座布団', '#f2dcd6');
+      box(2.16, 6.39, 0.44, 0.46, '木箱', '#d8cfc0');
+      box(2.16, 6.91, 0.44, 0.46, '木箱', '#d8cfc0');
       return;
     }
 
@@ -1773,7 +1804,9 @@ export class ArchitecturalBlueprint2D {
       box(2.42, 3.57, 0.88, 0.50, '造作洗面');
       box(2.57, 5.29, 0.62, 0.62, '洗濯機');
       box(3.64, 5.06, 1.16, 0.84, '浴槽(1317)', '#d6edf7');
-      box(2.07, 6.12, 1.62, 2.08, 'クイーンベッド', '#f4ece3');
+      box(2.53, 6.12, 1.62, 2.08, 'クイーンベッド', '#f4ece3');
+      box(2.07, 6.15, 0.42, 0.42, '卓');
+      box(4.19, 6.15, 0.42, 0.42, '卓');
       box(0.17, 6.48, 0.58, 1.95, 'W2050収納');
       box(4.38, 8.10, 0.44, 0.92, 'チェスト');
     } else if (sIdx === 6) {
@@ -1788,7 +1821,7 @@ export class ArchitecturalBlueprint2D {
       box(0.19, 6.26, 0.66, 1.18, 'アトリエ机');
     } else if (sIdx === 7) {
       box(0.20, 0.33, 0.36, 0.98, 'AV機器');
-      box(1.41, 0.26, 0.62, 1.05, 'ソファ', '#dde1e6');
+      box(1.42, 0.21, 0.60, 0.86, 'ソファ', '#dde1e6');
       box(3.57, 0.66, 1.22, 1.98, 'ローベッド', '#f4ece3');
       box(2.34, 3.00, 1.05, 0.44, '埋込収納');
       box(2.72, 3.57, 1.85, 0.42, '壁面ワードローブ');
@@ -1804,23 +1837,23 @@ export class ArchitecturalBlueprint2D {
       box(0.40, 0.18, 1.35, 0.36, '盆栽ベンチ', '#e8efe2');
       box(2.87, 0.21, 1.56, 0.74, '', '#f5eee3');
       box(3.12, 0.30, 0.92, 0.56, '製図台・青写真', '#dbe9f6');
-      g.appendChild(el('circle', { cx: this.px(3.65), cy: this.pz(1.24), r: 14, fill: '#d8e0e8', stroke: '#5c5348', 'stroke-width': 0.9 }));
+      g.appendChild(el('circle', { cx: this.px(3.65), cy: this.pz(1.24), r: 0.18 * sc, fill: '#d8e0e8', stroke: '#5c5348', 'stroke-width': 0.9 }));
       box(4.14, 1.71, 0.64, 0.82, '1/50模型台', '#e4d6c2');
       box(2.55, 2.89, 1.38, 0.54, '5段フラットファイル');
       box(4.33, 3.01, 0.42, 0.38, '筒');
       box(2.29, 4.98, 1.18, 0.40, '下段ベンチ', '#efe2ce');
       box(2.29, 5.38, 1.18, 0.52, '上段ベンチ', '#e8d5b8');
       box(2.99, 3.60, 0.42, 0.36, '炉', '#f6c8b6');
-      g.appendChild(el('circle', { cx: this.px(2.58), cy: this.pz(3.76), r: 9, fill: '#efe2ce', stroke: '#7c5a38', 'stroke-width': 0.8 }));
+      g.appendChild(el('circle', { cx: this.px(2.58), cy: this.pz(3.76), r: 0.11 * sc, fill: '#efe2ce', stroke: '#7c5a38', 'stroke-width': 0.8 }));
       box(3.63, 5.01, 1.18, 0.90, '桧縁黒御影浴槽', '#cfeaf7');
-      g.appendChild(el('circle', { cx: this.px(4.58), cy: this.pz(3.88), r: 10, fill: '#eef7fc', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+      g.appendChild(el('circle', { cx: this.px(4.58), cy: this.pz(3.88), r: 0.12 * sc, fill: '#eef7fc', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
       box(4.39, 3.67, 0.30, 0.22, '桶');
       box(2.89, 6.12, 1.78, 0.46, '3段LED植物育成ラック', '#d7e8d2');
       box(4.19, 7.22, 0.62, 1.92, 'ハーブ調合大理石台', '#f4f0e8');
       box(2.66, 8.08, 0.88, 0.64, '鉄瓶茶卓');
       box(0.67, 8.67, 0.86, 0.74, '外気浴チェア', '#d8e0e8');
-      g.appendChild(el('circle', { cx: this.px(2.02), cy: this.pz(9.12), r: 14, fill: '#efe2ce', stroke: '#5c5348', 'stroke-width': 0.85 }));
-      g.appendChild(el('circle', { cx: this.px(0.46), cy: this.pz(9.52), r: 13, fill: '#fff1cc', stroke: '#c97f2b', 'stroke-width': 1.2 }));
+      g.appendChild(el('circle', { cx: this.px(2.02), cy: this.pz(9.12), r: 0.18 * sc, fill: '#efe2ce', stroke: '#5c5348', 'stroke-width': 0.85 }));
+      g.appendChild(el('circle', { cx: this.px(0.46), cy: this.pz(9.52), r: 0.17 * sc, fill: '#fff1cc', stroke: '#c97f2b', 'stroke-width': 1.2 }));
       box(-0.84, 6.29, 0.56, 0.46, '腰掛');
       box(-0.76, 8.32, 0.36, 0.36, '灯');
     } else if (sIdx === 9) {
@@ -1834,37 +1867,38 @@ export class ArchitecturalBlueprint2D {
       box(2.61, 5.21, 0.42, 0.62, 'WC');
       box(4.46, 3.62, 0.36, 1.92, 'ワイン棚12本', '#e8dcc7');
       box(3.63, 3.59, 0.62, 0.54, 'クーラー', '#d5e2ee');
-      box(2.43, 6.08, 1.04, 0.36, 'LPターンテーブル');
-      box(2.21, 6.11, 0.22, 0.26, 'SP');
-      box(3.47, 6.11, 0.22, 0.26, 'SP');
+      // Synced 1:1 with 3D (LP Console shifted -0.22m West & Espresso Bar +0.40m South clear of D6-3!)
+      box(2.21, 6.08, 1.04, 0.36, 'LPターンテーブル');
+      box(1.99, 6.11, 0.22, 0.26, 'SP');
+      box(3.25, 6.11, 0.22, 0.26, 'SP');
       box(0.92, 7.06, 1.66, 0.72, '天空展望ソファ', '#e5e2dc');
       box(1.18, 8.14, 1.14, 0.52, '黒大理石卓', '#dedcd8');
-      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 28, fill: '#d8dadf', stroke: '#4a4f57', 'stroke-width': 0.9 }));
-      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 16, fill: '#3a3d42', stroke: '#1c1e22', 'stroke-width': 1.0 }));
-      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 7, fill: '#ff7b2e', stroke: '#b9381c', 'stroke-width': 0.8 }));
+      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 0.34 * sc, fill: '#d8dadf', stroke: '#4a4f57', 'stroke-width': 0.9 }));
+      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 0.20 * sc, fill: '#3a3d42', stroke: '#1c1e22', 'stroke-width': 1.0 }));
+      g.appendChild(el('circle', { cx: this.px(0.52), cy: this.pz(8.20), r: 0.09 * sc, fill: '#ff7b2e', stroke: '#b9381c', 'stroke-width': 0.8 }));
       g.appendChild(el('text', { x: this.px(0.52), y: this.pz(8.56), 'text-anchor': 'middle', 'font-size': 6.6, 'font-weight': 700, fill: '#b9381c' }, '吊り暖炉[E]'));
-      g.appendChild(el('circle', { cx: this.px(1.48), cy: this.pz(9.32), r: 18, fill: 'rgba(180,130,60,0.14)', stroke: '#8a5a20', 'stroke-width': 1.0, 'stroke-dasharray': '3 2' }));
+      g.appendChild(el('circle', { cx: this.px(1.48), cy: this.pz(9.32), r: 0.22 * sc, fill: 'rgba(180,130,60,0.14)', stroke: '#8a5a20', 'stroke-width': 1.0, 'stroke-dasharray': '3 2' }));
       g.appendChild(el('line', { x1: this.px(1.48), y1: this.pz(9.02), x2: this.px(1.56), y2: this.pz(9.68), stroke: '#8a5a20', 'stroke-width': 3.2 }));
       g.appendChild(el('text', { x: this.px(1.48), y: this.pz(8.94), 'text-anchor': 'middle', 'font-size': 6.5, 'font-weight': 700, fill: '#7c4e18' }, '赤道儀望遠鏡'));
       box(0.27, 9.21, 0.46, 0.34, '星図台');
-      box(4.19, 6.50, 0.62, 1.84, '伊エスプレッソBAR', '#f5efe6');
-      [6.98, 7.86].forEach((bz) => {
-        g.appendChild(el('circle', { cx: this.px(3.82), cy: this.pz(bz), r: 13, fill: '#e8d8c4', stroke: '#5c5348', 'stroke-width': 0.85 }));
+      box(4.19, 6.90, 0.62, 1.84, '伊エスプレッソBAR', '#f5efe6');
+      [7.38, 8.26].forEach((bz) => {
+        g.appendChild(el('circle', { cx: this.px(3.82), cy: this.pz(bz), r: 0.16 * sc, fill: '#e8d8c4', stroke: '#5c5348', 'stroke-width': 0.85 }));
       });
       box(0.27, 10.18, 0.42, 0.68, '植栽', '#d7e8d2');
-      g.appendChild(el('circle', { cx: this.px(1.05), cy: this.pz(10.78), r: 8, fill: '#efe2ce', stroke: '#8a5a20', 'stroke-width': 1.0 }));
-      g.appendChild(el('circle', { cx: this.px(4.22), cy: this.pz(10.52), r: 18, fill: '#fff', stroke: '#5c5348', 'stroke-width': 0.9 }));
+      g.appendChild(el('circle', { cx: this.px(1.05), cy: this.pz(10.78), r: 0.10 * sc, fill: '#efe2ce', stroke: '#8a5a20', 'stroke-width': 1.0 }));
+      g.appendChild(el('circle', { cx: this.px(4.22), cy: this.pz(10.52), r: 0.24 * sc, fill: '#fff', stroke: '#5c5348', 'stroke-width': 0.9 }));
       g.appendChild(el('text', { x: this.px(4.22), y: this.pz(10.55), 'text-anchor': 'middle', 'font-size': 6.2, fill: '#3d3832', 'font-weight': 600 }, 'ビストロ'));
       box(4.08, 10.02, 0.44, 0.34, '椅子');
     } else if (sIdx === 10) {
       box(3.94, 1.04, 0.62, 0.62, '木箱');
       box(3.89, 1.85, 0.66, 0.60, 'ロープ箱');
       box(3.95, 2.86, 0.55, 1.05, '麻袋');
-      g.appendChild(el('rect', { x: this.px(1.30), y: this.pz(6.15), width: 240, height: 260, fill: 'url(#pat-tatami)', stroke: '#8c9470', 'stroke-width': 1 }));
+      g.appendChild(el('rect', { x: this.px(1.30), y: this.pz(6.15), width: 2.40 * sc, height: 2.60 * sc, fill: 'url(#pat-tatami)', stroke: '#8c9470', 'stroke-width': 1 }));
       box(2.02, 7.13, 0.96, 0.64, '読書座卓');
       box(0.25, 6.88, 0.54, 1.15, '軒下収納');
       box(4.20, 7.02, 0.52, 1.05, 'チェスト');
-      g.appendChild(el('circle', { cx: this.px(2.50), cy: this.pz(7.45), r: 15, fill: '#fff1cc', stroke: '#c97f2b', 'stroke-width': 1.2 }));
+      g.appendChild(el('circle', { cx: this.px(2.50), cy: this.pz(7.45), r: 0.18 * sc, fill: '#fff1cc', stroke: '#c97f2b', 'stroke-width': 1.2 }));
     }
   }
 
@@ -1964,7 +1998,7 @@ export class ArchitecturalBlueprint2D {
             g.appendChild(el('path', { d: `M ${hx} ${tipY} A ${len} ${len} 0 0 ${sweep} ${hx + dir * len} ${hy}`, fill: 'none', stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
           }
         } else if (op.type === 'door_pocket' || op.type === 'door_slide_ext') {
-          const sd = op.slideDir ?? (op.type === 'door_slide_ext' ? 1 : -1);
+          const sd = op.slideDir ?? 1;
           const extFrac = op.type === 'door_slide_ext' ? 0.60 : 0.40;
           if (isH) {
             const xA = this.px(op.pos);
@@ -2042,7 +2076,22 @@ export class ArchitecturalBlueprint2D {
   _drawFlowPaths(g, floor) {
     const colorMap = { entry: ['#c25e28', 'url(#arr-entry)'], work: ['#1d7a8c', 'url(#arr-work)'], priv: ['#6b4fa1', 'url(#arr-priv)'] };
     (floor.flowPaths || []).forEach((fp) => {
-      const [stroke, marker] = fp.color ? [fp.color, 'url(#arr-entry)'] : (colorMap[fp.kind] || colorMap.entry);
+      let stroke;
+      let marker;
+      if (fp.color) {
+        stroke = fp.color;
+        const slug = String(fp.color).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'custom';
+        const markerId = `arr-c-${slug}`;
+        if (this._svgDefs && this._customMarkers && !this._customMarkers.has(markerId)) {
+          const m = el('marker', { id: markerId, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' });
+          m.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: fp.color }));
+          this._svgDefs.appendChild(m);
+          this._customMarkers.add(markerId);
+        }
+        marker = `url(#${markerId})`;
+      } else {
+        [stroke, marker] = colorMap[fp.kind] || colorMap.entry;
+      }
       const d = fp.pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${this.px(pt[0])} ${this.pz(pt[1])}`).join(' ');
       g.appendChild(el('path', { d, fill: 'none', stroke, 'stroke-width': 1.8, 'stroke-dasharray': '6 4', 'marker-end': marker, opacity: 0.78 }));
     });
@@ -2949,11 +2998,11 @@ export class ArchitecturalBlueprint2D {
     // Heavy Steel Chassis Ladder Frame Rail + Front Bullbar + Rear Tow Pintle
     g.appendChild(el('rect', { x: vx(-0.26), y: vy(1.60), width: 0.28 * scL, height: 0.72 * scV, fill: '#1e293b' }));
     g.appendChild(el('rect', { x: vx(0.40), y: vy(0.94), width: 14.80 * scL, height: 0.24 * scV, fill: '#334155' }));
-    g.appendChild(el('circle', { cx: vx(15.85), cy: vy(0.84), r: 4.5, fill: '#f59e0b', stroke: '#1c1e22', 'stroke-width': 1.0 }));
-    // 4 Axles / 8×8 Giant Off-Road Tires (Ø1,120mm -> r = 0.56m)
+    g.appendChild(el('circle', { cx: vx(15.85), cy: vy(0.70), r: 4.5, fill: '#f59e0b', stroke: '#1c1e22', 'stroke-width': 1.0 }));
+    // 4 Axles / 8×8 Heavy Off-Road Tires (Ø920mm -> r = 0.46m, clearing cabin deck +940mm!)
     ARMOR_CAMPER.axlesZ.forEach((az) => {
-      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.56), r: 0.56 * scV * 0.78, fill: '#1f2428', stroke: '#475569', 'stroke-width': 1.4 }));
-      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.56), r: 0.26 * scV * 0.78, fill: '#94a3b8' }));
+      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.46), r: 0.46 * scV * 0.85, fill: '#1f2428', stroke: '#475569', 'stroke-width': 1.4 }));
+      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.46), r: 0.22 * scV * 0.85, fill: '#94a3b8' }));
     });
     // Minimal Ballistic Slit Windows + Motorized Iron Shutter Housings (3 small slits on side!)
     [[0.70, 0.90, 1.32, 0.56], [6.75, 0.78, 1.58, 0.36], [11.45, 0.85, 1.56, 0.36]].forEach(([wz, ww, sill, wh]) => {
@@ -3002,9 +3051,9 @@ export class ArchitecturalBlueprint2D {
     const bvx = (m) => bx0 + m * scBX;
     const bvy = (m) => gl2 - m * scBY;
     g.appendChild(el('line', { x1: colX + 18, y1: gl2, x2: bx0 + 195, y2: gl2, stroke: '#5a6354', 'stroke-width': 1.3 }));
-    // Tires + Chassis + Steel Armor Outer Shell + Cedar Vaulted Timber Interior
-    g.appendChild(el('rect', { x: bvx(0.02), y: bvy(1.12), width: 0.36 * scBX, height: 1.12 * scBY, rx: 3, fill: '#1f2428' }));
-    g.appendChild(el('rect', { x: bvx(2.72), y: bvy(1.12), width: 0.36 * scBX, height: 1.12 * scBY, rx: 3, fill: '#1f2428' }));
+    // Tires + Chassis + Steel Armor Outer Shell + Cedar Vaulted Timber Interior (Ø920mm tires strictly below +940mm deck!)
+    g.appendChild(el('rect', { x: bvx(0.06), y: bvy(0.92), width: 0.36 * scBX, height: 0.92 * scBY, rx: 3, fill: '#1f2428' }));
+    g.appendChild(el('rect', { x: bvx(2.68), y: bvy(0.92), width: 0.36 * scBX, height: 0.92 * scBY, rx: 3, fill: '#1f2428' }));
     g.appendChild(el('rect', { x: bvx(0), y: bvy(4.00), width: 3.10 * scBX, height: 3.06 * scBY, rx: 4, fill: '#475569', stroke: '#0f172a', 'stroke-width': 1.8 }));
     g.appendChild(el('rect', { x: bvx(0.14), y: bvy(3.70), width: 2.82 * scBX, height: 2.76 * scBY, rx: 3, fill: '#f3e5cf', stroke: '#7c5a38', 'stroke-width': 1.2 }));
     // Arched Cedar Vault Ribs
@@ -3012,11 +3061,11 @@ export class ArchitecturalBlueprint2D {
       d: `M ${bvx(0.14)} ${bvy(3.70)} L ${bvx(2.96)} ${bvy(3.70)} L ${bvx(2.96)} ${bvy(3.05)} Q ${bvx(1.55)} ${bvy(3.62)} ${bvx(0.14)} ${bvy(3.05)} Z`,
       fill: '#d6b48c', stroke: '#7c5a38', 'stroke-width': 0.85,
     }));
-    // Left & Right Leather U-Pit Sofas + Center Map Table + Standing Protagonist
-    g.appendChild(el('rect', { x: bvx(0.18), y: bvy(1.80), width: 0.68 * scBX, height: 0.86 * scBY, fill: '#b08968', stroke: '#5c4028', 'stroke-width': 0.8 }));
-    g.appendChild(el('rect', { x: bvx(2.24), y: bvy(1.80), width: 0.68 * scBX, height: 0.86 * scBY, fill: '#b08968', stroke: '#5c4028', 'stroke-width': 0.8 }));
-    g.appendChild(el('circle', { cx: bvx(1.55), cy: bvy(2.48), r: 5.5, fill: 'rgba(156,71,34,0.18)', stroke: '#9c4722', 'stroke-width': 1.0 }));
-    g.appendChild(el('rect', { x: bvx(1.37), y: bvy(2.38), width: 0.36 * scBX, height: 0.60 * scBY, rx: 4, fill: 'rgba(156,71,34,0.15)', stroke: '#9c4722', 'stroke-width': 0.9 }));
+    // Port Wood Stove + Starboard Leather U-Pit Sofa + Standing Protagonist
+    g.appendChild(el('rect', { x: bvx(0.22), y: bvy(1.62), width: 0.48 * scBX, height: 0.68 * scBY, fill: '#334155', stroke: '#b45309', 'stroke-width': 0.9 }));
+    g.appendChild(el('rect', { x: bvx(1.74), y: bvy(1.80), width: 1.20 * scBX, height: 0.86 * scBY, fill: '#b08968', stroke: '#5c4028', 'stroke-width': 0.8 }));
+    g.appendChild(el('circle', { cx: bvx(1.22), cy: bvy(2.48), r: 5.5, fill: 'rgba(156,71,34,0.18)', stroke: '#9c4722', 'stroke-width': 1.0 }));
+    g.appendChild(el('rect', { x: bvx(1.04), y: bvy(2.38), width: 0.36 * scBX, height: 0.60 * scBY, rx: 4, fill: 'rgba(156,71,34,0.15)', stroke: '#9c4722', 'stroke-width': 0.9 }));
     g.appendChild(el('text', { x: bvx(1.55), y: gl2 + 16, 'text-anchor': 'middle', 'font-size': 6.8, 'font-family': 'monospace', 'font-weight': 700, fill: '#1c1e22' }, '全幅 W = 3,100 mm (内幅 2,820)'));
 
     // Right-Side Armor Callouts inside Panel 2
@@ -3045,8 +3094,8 @@ export class ArchitecturalBlueprint2D {
       ['車体寸法・階数', 'W 3,100 × L 15,500 × H 4,000 mm（完全1階建・天井高 CH 2,760mm）'],
       ['外装・耐衝撃性', '全周リベット鋼板装甲・極少スリット窓＋一括電動鉄シャッター'],
       ['内装・秘密基地', '6区画（操縦／無窓薪ラウンジ／栗厨房／檜浴ポッド／洞窟寝室／隔壁）'],
-      ['駆動・走破性能', '8×8 四軸駆動・Ø1,120mmオフロードタイヤ・嵐スリップ＆氾濫対応'],
-      ['コンテナけん引', '後部ピントルフックに 2×4×3m 倉庫コンテナ CON-24 を最大1台連結'],
+      ['駆動・走破性能', '8×8 四軸駆動・Ø920mmオフロードタイヤ・嵐スリップ＆氾濫対応'],
+      ['コンテナけん引', '後部ピントルフック(+700mm)に 2×4×3m 倉庫コンテナ CON-24 を連結'],
       ['内蔵A*自律航法', '2D本格地図より30地点＋自宅/軽/コンテナ/RVへ安全経路自動探索＆静粛自動運転'],
     ];
     const rowH = Math.min(34, (p3H - 26) / specs.length);
@@ -3087,20 +3136,20 @@ export class ArchitecturalBlueprint2D {
     const vy = (m) => glY - m * scS;
 
     g.appendChild(el('line', { x1: colX + 14, y1: glY, x2: colX + colW - 14, y2: glY, stroke: '#5a6354', 'stroke-width': 1.4 }));
-    // Drawbar A-frame + Lunette Ring + Retractable Jockey Leg
-    g.appendChild(el('line', { x1: vx(-1.25), y1: vy(0.82), x2: vx(0), y2: vy(0.74), stroke: '#1e293b', 'stroke-width': 2.6 }));
-    g.appendChild(el('circle', { cx: vx(-1.25), cy: vy(0.82), r: 4.5, fill: '#f59e0b', stroke: '#1c1e22', 'stroke-width': 1.1 }));
-    g.appendChild(el('line', { x1: vx(-0.62), y1: vy(0.76), x2: vx(-0.62), y2: vy(0.05), stroke: '#64748b', 'stroke-width': 2.0, 'stroke-dasharray': '3 2' }));
+    // Drawbar A-frame + Lunette Ring (+700mm above ground matching ARMOR-155 rear pintle!) + Retractable Jockey Leg
+    g.appendChild(el('line', { x1: vx(-1.25), y1: vy(0.70), x2: vx(0), y2: vy(0.70), stroke: '#1e293b', 'stroke-width': 2.6 }));
+    g.appendChild(el('circle', { cx: vx(-1.25), cy: vy(0.70), r: 4.5, fill: '#f59e0b', stroke: '#1c1e22', 'stroke-width': 1.1 }));
+    g.appendChild(el('line', { x1: vx(-0.62), y1: vy(0.70), x2: vx(-0.62), y2: vy(0.05), stroke: '#64748b', 'stroke-width': 2.0, 'stroke-dasharray': '3 2' }));
     // ISO Corrugated Container Box (y = 0.74..3.00m) + Chassis Frame
     g.appendChild(el('rect', { x: vx(0), y: vy(3.00), width: 4.00 * scS, height: 2.26 * scS, fill: '#cbd5d0', stroke: '#1e293b', 'stroke-width': 1.7 }));
     for (let cx = 0.25; cx < 4.00; cx += 0.25) {
       g.appendChild(el('line', { x1: vx(cx), y1: vy(2.94), x2: vx(cx), y2: vy(0.80), stroke: '#8c9993', 'stroke-width': 0.7 }));
     }
     g.appendChild(el('rect', { x: vx(-0.04), y: vy(0.74), width: 4.08 * scS, height: 0.16 * scS, fill: '#334155' }));
-    // Tandem Off-Road Wheels (Ø840mm)
+    // Tandem Off-Road Wheels (Ø720mm -> r = 0.36m, strictly below +740mm cargo deck!)
     TOW_CONTAINER.axlesZ.forEach((az) => {
-      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.42), r: 0.42 * scS, fill: '#1f2428', stroke: '#475569', 'stroke-width': 1.3 }));
-      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.42), r: 0.20 * scS, fill: '#94a3b8' }));
+      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.36), r: 0.36 * scS, fill: '#1f2428', stroke: '#475569', 'stroke-width': 1.3 }));
+      g.appendChild(el('circle', { cx: vx(az), cy: vy(0.36), r: 0.18 * scS, fill: '#94a3b8' }));
     });
     g.appendChild(el('text', { x: vx(2.00), y: vy(1.90), 'text-anchor': 'middle', 'font-size': 7.4, 'font-weight': 800, fill: '#1e293b', 'font-family': 'monospace' }, 'CON-24 ISO STEEL'));
     g.appendChild(el('text', { x: vx(4.12), y: vy(2.96), 'font-size': 6.0, 'font-family': 'monospace', 'font-weight': 700, fill: '#9c4722' }, '+3,000'));
@@ -3121,8 +3170,8 @@ export class ArchitecturalBlueprint2D {
     const rvx = (m) => rx0 + m * scR;
     const rvy = (m) => gl2 - m * scR;
     g.appendChild(el('line', { x1: colX + 24, y1: gl2, x2: colX + colW - 24, y2: gl2, stroke: '#5a6354', 'stroke-width': 1.3 }));
-    g.appendChild(el('rect', { x: rvx(-0.08), y: rvy(0.84), width: 0.26 * scR, height: 0.84 * scR, rx: 2, fill: '#1f2428' }));
-    g.appendChild(el('rect', { x: rvx(1.82), y: rvy(0.84), width: 0.26 * scR, height: 0.84 * scR, rx: 2, fill: '#1f2428' }));
+    g.appendChild(el('rect', { x: rvx(0.01), y: rvy(0.72), width: 0.26 * scR, height: 0.72 * scR, rx: 2, fill: '#1f2428' }));
+    g.appendChild(el('rect', { x: rvx(1.73), y: rvy(0.72), width: 0.26 * scR, height: 0.72 * scR, rx: 2, fill: '#1f2428' }));
     g.appendChild(el('rect', { x: rvx(0), y: rvy(3.00), width: 2.00 * scR, height: 2.26 * scR, fill: '#cbd5d0', stroke: '#1e293b', 'stroke-width': 1.6 }));
     g.appendChild(el('rect', { x: rvx(0.08), y: rvy(2.92), width: 1.84 * scR, height: 2.18 * scR, fill: '#f8faf8', stroke: '#475569', 'stroke-width': 0.8 }));
     // Left & Right 3-Tier Cargo Shelves
@@ -3146,8 +3195,8 @@ export class ArchitecturalBlueprint2D {
 
     const specs = [
       ['本体寸法・内法', 'W 2,000 × L 4,000 × H 3,000 mm（内法 1,840×3,840×CH 2,180）'],
-      ['けん引構造', 'ARMOR-155 後部ピントル最大1台連結・Aフレーム＋可動ジャッキ脚'],
-      ['車軸・タイヤ', 'タンデム2軸オフロードサスペンション（Ø840mm）'],
+      ['けん引構造', 'ARMOR-155 後部ピントル(+700mm)連結・Aフレーム＋可動ジャッキ脚'],
+      ['車軸・タイヤ', 'タンデム2軸オフロードサスペンション（Ø720mm）'],
       ['内装・用途', 'アピトン合板床・左右3段耐震棚・非常発電機・燃料/食料備蓄'],
       ['自律帰還目標', '山奥の任意地点に切離し配置可能・2D地図から自動帰還対象に指定可'],
     ];
@@ -3255,8 +3304,8 @@ export class ArchitecturalBlueprint2D {
       // 2. Main Tower — ALL 11 LEVELS (B4F -14.2m -> 6F -> RF +18.93m + Mast +20.42m)
       [
         { sIdx: 0, x0: 0.4, w: 3.1, y0: -14.20, y1: -10.65, txt: 'B4 極秘研', tx: 1.90 },
-        { sIdx: 1, x0: -2.0, w: 11.2, y0: -10.20, y1: -6.60, txt: 'B3F 避難/ｻｳﾅ', tx: 6.40 },
-        { sIdx: 2, x0: 0.0, w: 8.6, y0: -6.60, y1: -2.40, txt: 'B2F 10×10', tx: 6.75 },
+        { sIdx: 1, x0: -3.15, w: 14.75, y0: -10.20, y1: -6.60, txt: 'B3F 避難/書斎/ｻｳﾅ', tx: 8.20 },
+        { sIdx: 2, x0: 0.0, w: 14.15, y0: -6.60, y1: -2.40, txt: 'B2F 10×10+B202', tx: 9.50 },
         { sIdx: 3, x0: 0.0, w: 5.0, y0: -2.40, y1: 0.00, txt: 'B1F', tx: 1.70 },
         { sIdx: 4, x0: 0.0, w: 5.0, y0: 0.00, y1: 2.75, txt: '1F', tx: 1.70 },
         { sIdx: 5, x0: 0.0, w: 5.0, y0: 2.75, y1: 5.50, txt: '2F', tx: 2.50 },

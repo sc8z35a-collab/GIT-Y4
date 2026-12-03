@@ -69,12 +69,39 @@ export function batchStaticGroups(groups, excludeMeshes = new Set()) {
           const baseGeo = obj.geometry;
           const needsColor = matList.some((m) => Boolean(m && m.vertexColors)) && Boolean(baseGeo.attributes.color);
 
-          // Convert to non-indexed with guaranteed position, normal, uv (+ optional color) attributes
+          // Convert to non-indexed with guaranteed Float32 position, normal, uv (+ optional color) attributes
           const nonIdx = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo.clone();
+          const ensureFloat32Attr = (geo, name, itemSize) => {
+            const attr = geo.attributes[name];
+            if (!attr) return null;
+            if (attr.isInterleavedBufferAttribute || !(attr.array instanceof Float32Array)) {
+              const out = new Float32Array(attr.count * itemSize);
+              for (let vi = 0; vi < attr.count; vi++) {
+                out[vi * itemSize] = attr.getX(vi);
+                if (itemSize > 1) out[vi * itemSize + 1] = attr.getY(vi);
+                if (itemSize > 2) out[vi * itemSize + 2] = attr.getZ(vi);
+                if (itemSize > 3) out[vi * itemSize + 3] = attr.getW(vi);
+              }
+              const next = new THREE.BufferAttribute(out, itemSize);
+              geo.setAttribute(name, next);
+              return next;
+            }
+            return attr;
+          };
+          const posAttr = ensureFloat32Attr(nonIdx, 'position', 3);
+          if (!posAttr || posAttr.count === 0) {
+            nonIdx.dispose();
+            return;
+          }
           if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+          ensureFloat32Attr(nonIdx, 'normal', 3);
           if (!nonIdx.attributes.uv) {
-            const count = nonIdx.attributes.position.count;
-            nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+            nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+          } else {
+            ensureFloat32Attr(nonIdx, 'uv', 2);
+          }
+          if (needsColor && nonIdx.attributes.color) {
+            ensureFloat32Attr(nonIdx, 'color', nonIdx.attributes.color.itemSize);
           }
           for (const attr of Object.keys(nonIdx.attributes)) {
             if (attr !== 'position' && attr !== 'normal' && attr !== 'uv' && !(needsColor && attr === 'color')) {
@@ -89,16 +116,18 @@ export function batchStaticGroups(groups, excludeMeshes = new Set()) {
           const recv = Boolean(obj.receiveShadow);
 
           if (Array.isArray(obj.material) && nonIdx.groups && nonIdx.groups.length > 0) {
+            const totalVerts = nonIdx.attributes.position.count;
             const pos = nonIdx.attributes.position.array;
             const norm = nonIdx.attributes.normal.array;
             const uv = nonIdx.attributes.uv.array;
             const colAttr = needsColor ? nonIdx.attributes.color : null;
             for (const grp of nonIdx.groups) {
               const mat = matList[grp.materialIndex];
-              if (!mat || grp.count <= 0) continue;
+              const start = Math.max(0, Math.min(totalVerts, grp.start | 0));
+              const rawCount = Number.isFinite(grp.count) ? Math.floor(grp.count) : (totalVerts - start);
+              const cnt = Math.max(0, Math.min(totalVerts - start, rawCount));
+              if (!mat || cnt <= 0) continue;
               const sub = new THREE.BufferGeometry();
-              const start = grp.start;
-              const cnt = grp.count;
               sub.setAttribute('position', new THREE.BufferAttribute(pos.slice(start * 3, (start + cnt) * 3), 3));
               sub.setAttribute('normal', new THREE.BufferAttribute(norm.slice(start * 3, (start + cnt) * 3), 3));
               sub.setAttribute('uv', new THREE.BufferAttribute(uv.slice(start * 2, (start + cnt) * 2), 2));
@@ -186,8 +215,24 @@ export function batchStaticGroups(groups, excludeMeshes = new Set()) {
 
   for (const bucket of buckets.values()) {
     const merged = mergeGeometries(bucket.geoms, false);
+    if (!merged) {
+      // Fallback: never silently drop geometry if mergeGeometries rejects a bucket
+      for (const g of bucket.geoms) {
+        g.computeBoundingBox();
+        g.computeBoundingSphere();
+        const fallbackMesh = new THREE.Mesh(g, bucket.mat);
+        fallbackMesh.castShadow = bucket.cast;
+        fallbackMesh.receiveShadow = bucket.recv;
+        fallbackMesh.matrixAutoUpdate = false;
+        fallbackMesh.updateMatrix();
+        batchedGroup.add(fallbackMesh);
+        afterDrawCalls++;
+        totalTriangles += Math.round(g.attributes.position.count / 3);
+      }
+      continue;
+    }
     bucket.geoms.forEach((g) => g.dispose());
-    if (!merged) continue;
+    merged.computeBoundingBox();
     merged.computeBoundingSphere();
     const mesh = new THREE.Mesh(merged, bucket.mat);
     mesh.castShadow = bucket.cast;
@@ -361,6 +406,9 @@ function renderStateKey(mat) {
     (mat.alphaTest || 0).toFixed(3),
     mat.flatShading ? 1 : 0,
     mat.wireframe ? 1 : 0,
+    mat.blending ?? THREE.NormalBlending,
+    mat.colorWrite === false ? 0 : 1,
+    mat.premultipliedAlpha ? 1 : 0,
     mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0',
   ].join('|');
 }

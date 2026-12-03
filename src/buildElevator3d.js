@@ -1087,7 +1087,7 @@ export function buildElevator3D(ctx) {
   };
 
   controller.update = (dtSec) => {
-    const dt = Math.max(0, Math.min(0.05, dtSec));
+    const dt = Number.isFinite(dtSec) ? Math.max(0, Math.min(0.05, dtSec)) : 0;
     if (controller.lightCurtainAlertTimer > 0) {
       controller.lightCurtainAlertTimer = Math.max(0, controller.lightCurtainAlertTimer - dt);
     }

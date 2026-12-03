@@ -129,7 +129,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -0.16,
       pairs: 8,
       plates: 16,
-      motionJp: '油圧ロック解除→+16°チルト上昇→南北波状カスケード水平展開',
+      motionJp: '油圧ロック解除→エプロン下ポケットへ-560mm降下＋南北波状スライド退避',
     },
     {
       tier: 2,
@@ -137,7 +137,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -2.00,
       pairs: 6,
       plates: 12,
-      motionJp: '油圧シリンダ伸長連動→86°垂直跳ね上げ格納ポケット収容',
+      motionJp: '油圧シリンダ伸長連動→93°上方格納ポケット収容',
     },
     {
       tier: 3,
@@ -153,7 +153,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -6.40,
       pairs: 3,
       plates: 6,
-      motionJp: '重油圧アンラッチ→92°下方外開スイング完全開口',
+      motionJp: '重油圧アンラッチ→93°下方格納ポケット退避完全開口',
     },
   ],
   lift: {

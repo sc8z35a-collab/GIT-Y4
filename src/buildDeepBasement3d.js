@@ -144,8 +144,13 @@ export function buildDeepBasement3D(ctx) {
       const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
       const centerO = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
       const wallH = wall.wallH || defaultWallH;
-      const texFront = wall.kind.startsWith('ext') ? wall.extTex : wall.texA;
-      const texBack = wall.kind.startsWith('ext') ? wall.intTex : wall.texB;
+      const isMinSide = isH ? wall.z1 <= 4.0 : wall.x1 <= 1.5;
+      const texFront = wall.kind.startsWith('ext')
+        ? (isMinSide ? wall.extTex : wall.intTex)
+        : wall.texA;
+      const texBack = wall.kind.startsWith('ext')
+        ? (isMinSide ? wall.intTex : wall.extTex)
+        : wall.texB;
       const ops = [...(wall.openings || [])].sort((a, b) => a.pos - b.pos);
 
       let cursor = start;
@@ -162,8 +167,9 @@ export function buildDeepBasement3D(ctx) {
           }
         }
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
         if (opSill > 0.02) {
           if (isH) {
             addDWallBox(op.width, opSill, thick, opMid, baseY + opSill / 2, centerO, texFront, texBack, 'h');
@@ -172,6 +178,9 @@ export function buildDeepBasement3D(ctx) {
             addDWallBox(thick, opSill, op.width, centerO, baseY + opSill / 2, opMid, texFront, texBack, 'v');
             addCollider(floorIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
           }
+        } else if (op.type.startsWith('window')) {
+          if (isH) addCollider(floorIdx, op.pos, wall.z1, op.pos + op.width, wall.z2);
+          else addCollider(floorIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
         if (opTop < wallH - 0.01) {
           const headH = wallH - opTop;
@@ -179,7 +188,7 @@ export function buildDeepBasement3D(ctx) {
           else addDWallBox(thick, headH, op.width, centerO, baseY + opTop + headH / 2, opMid, texFront, texBack, 'v');
         }
         if (op.type.startsWith('door')) {
-          addInteractiveDoor(floorIdx, op, wall, baseY);
+          addInteractiveDoor(floorIdx, op, wall, baseY, deepStatic, deepDynamic);
         } else {
           // Double-glazed acoustic studio observation window!
           const cy = baseY + opSill + op.height / 2;
@@ -260,11 +269,15 @@ export function buildDeepBasement3D(ctx) {
     addDBox(deepStatic, 0.05, 0.14, 0.22, warmGlowMat, st.minX + 0.03, (st.topY + st.bottomY) / 2 + 1.45, (st.topZ + st.bottomZ) / 2);
 
     // Colliders for upper landing (upperFloor) & lower vestibule (lowerFloor)
+    // Seal West, East divider, and opposite end-caps on BOTH floors while leaving active floor doorways open!
     addCollider(st.upperFloor, st.minX - 0.15, zMin, st.minX, zMax);
     addCollider(st.upperFloor, st.minX - 0.15, zMin, st.maxX + 0.15, landingZ0);
+    addCollider(st.upperFloor, st.maxX, st.topZ, st.maxX + 0.15, zMax);
+    addCollider(st.upperFloor, st.minX - 0.15, lowerVestZ1, st.maxX + 0.15, zMax);
     addCollider(st.lowerFloor, st.minX - 0.15, zMin, st.minX, zMax);
+    addCollider(st.lowerFloor, st.minX - 0.15, zMin, st.maxX + 0.15, landingZ0);
+    addCollider(st.lowerFloor, st.maxX, landingZ0, st.maxX + 0.15, st.bottomZ);
     addCollider(st.lowerFloor, st.minX - 0.15, lowerVestZ1, st.maxX + 0.15, zMax);
-    addCollider(st.lowerFloor, st.maxX, st.topZ, st.maxX + 0.15, st.bottomZ);
   }
 
   // =========================================================================
@@ -1131,9 +1144,10 @@ export function buildDeepBasement3D(ctx) {
     containmentOverdrive: false,
     update(dt, elapsed) {
       const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       const spinMult = this.containmentOverdrive ? 3.4 : 1.0;
       coreCrystal.rotation.y += cdt * 1.15 * spinMult;
-      coreCrystal.rotation.x = Math.sin(elapsed * 1.4 * spinMult) * 0.35;
+      coreCrystal.rotation.x = Math.sin(safeElapsed * 1.4 * spinMult) * 0.35;
       gimbalA.rotation.y -= cdt * 0.90 * spinMult;
       gimbalA.rotation.x += cdt * 0.65 * spinMult;
       gimbalB.rotation.z += cdt * 1.10 * spinMult;
@@ -1141,7 +1155,7 @@ export function buildDeepBasement3D(ctx) {
       gimbalA.updateMatrix();
       gimbalB.updateMatrix();
       coreGroup.updateMatrixWorld(true);
-      const pulse = 1.9 + Math.sin(elapsed * (this.containmentOverdrive ? 6.5 : 2.2)) * 0.45;
+      const pulse = 1.9 + Math.sin(safeElapsed * (this.containmentOverdrive ? 6.5 : 2.2)) * 0.45;
       coreMat.emissiveIntensity = pulse;
     },
   };

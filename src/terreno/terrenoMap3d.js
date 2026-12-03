@@ -4,6 +4,10 @@ import {
   TERRENO_LANDMARKS,
 } from './terrenoConfig.js';
 import { VILLAGE, VILLAGE_HOUSES } from '../villageData.js';
+import { CAMPER } from '../camperData.js';
+import { KEI } from '../keiData.js';
+import { ARMOR_CAMPER } from '../warehouseAndArmorData.js';
+import { NULL_EREA } from '../airshipData.js';
 
 /**
  * TERRENO High-Precision Real-Time 3D Topographic Map Renderer (60 km × 60 km = 3,600 km²).
@@ -100,7 +104,10 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     vec4 c10 = texture2D(uGeoTex, p10);
     vec4 c01 = texture2D(uGeoTex, p01);
     vec4 c11 = texture2D(uGeoTex, p11);
-    return mix(mix(c00, c10, frac.x), mix(c01, c11, frac.x), frac.y);
+    vec4 bl = mix(mix(c00, c10, frac.x), mix(c01, c11, frac.x), frac.y);
+    // Preserve uncorrupted 2x2 max lake water plane in .b (smooth contour-clipped shorelines, 0 extra taps!)
+    bl.b = max(max(c00.b, c10.b), max(c01.b, c11.b));
+    return bl;
   }
 
   float evalRiverCenterX(float z) {
@@ -168,9 +175,8 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     float wetness = gC.g;
     float asl = uBaseASL + hC;
 
-    // Nearest-cell lake water plane lookup (avoids -1e6 sentinel bleed across shores)
-    vec2 nearestCell = floor(clamp(vAtlasUv, 0.0, 1.0) * (uAtlasSize - 1.0) + 0.5);
-    float natWaterY = texture2D(uGeoTex, (nearestCell + 0.5) / uAtlasSize).b;
+    // Smooth contour-clipped lake water plane from 2x2 max of surrounding cells (no 117m stairsteps!)
+    float natWaterY = gC.b;
     float inLake = step(-1e4, natWaterY) * step(0.001, natWaterY - hC);
 
     vec2 du = vec2(1.0 / (uAtlasSize.x - 1.0), 0.0);
@@ -500,6 +506,7 @@ export function createTerrenoMap3D(geomorph) {
   const routeViz = {
     camper: createRouteViz(0x38bdf8),
     armor: createRouteViz(0x34d399),
+    kei: createRouteViz(0xfacc15),
     k11: createRouteViz(0xc084fc),
   };
 
@@ -571,6 +578,20 @@ export function createTerrenoMap3D(geomorph) {
   );
   miniAnnex.position.set(-0.42, 0.32, 0.04);
   compoundMini.add(miniAnnex);
+
+  const miniStorage = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.24, 0.16),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, emissive: 0x64748b, emissiveIntensity: 0.30, roughness: 0.5 })
+  );
+  miniStorage.position.set(0.30, 0.18, -0.22);
+  compoundMini.add(miniStorage);
+
+  const miniGarage = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, 0.26, 0.78),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x0284c7, emissiveIntensity: 0.32, roughness: 0.45 })
+  );
+  miniGarage.position.set(0.68, 0.20, 0.10);
+  compoundMini.add(miniGarage);
   scene.add(compoundMini);
 
   // NULL EREA Miniature Underground Airship Launch Complex at South Edge (0, 29910)
@@ -663,6 +684,7 @@ export function createTerrenoMap3D(geomorph) {
       id: lm.id,
       x: p.x,
       y: p.y + (tall ? 2.8 : 2.1),
+      groundY: p.y,
       z: p.z,
       worldX: lm.x,
       worldZ: lm.z,
@@ -703,22 +725,32 @@ export function createTerrenoMap3D(geomorph) {
   playerMarker.add(playerCone);
   scene.add(playerMarker);
 
+  const placeAtWorld = (obj, wx, wz, yOff, yaw = 0) => {
+    const wy = geomorph.sampleGeoBilinear(wx, wz).hMacro;
+    const mp = worldToMap3D(wx, wz, wy);
+    obj.position.set(mp.x, mp.y + yOff, mp.z);
+    obj.rotation.y = yaw;
+  };
+
   const camperDot = new THREE.Mesh(
     new THREE.BoxGeometry(0.55, 0.55, 0.92),
     new THREE.MeshBasicMaterial({ color: 0xf59e0b })
   );
+  placeAtWorld(camperDot, CAMPER.initialPose.cx, CAMPER.initialPose.cz, 0.34, CAMPER.initialPose.yaw);
   scene.add(camperDot);
 
   const armorDot = new THREE.Mesh(
     new THREE.BoxGeometry(0.62, 0.62, 1.18),
     new THREE.MeshBasicMaterial({ color: 0x10b981 })
   );
+  placeAtWorld(armorDot, ARMOR_CAMPER.initialPose.cx, ARMOR_CAMPER.initialPose.cz, 0.38, ARMOR_CAMPER.initialPose.yaw);
   scene.add(armorDot);
 
   const keiDot = new THREE.Mesh(
     new THREE.BoxGeometry(0.38, 0.38, 0.62),
     new THREE.MeshBasicMaterial({ color: 0xfacc15 })
   );
+  placeAtWorld(keiDot, KEI.initialPose.cx, KEI.initialPose.cz, 0.28, KEI.initialPose.yaw);
   scene.add(keiDot);
 
   const k11Dot = new THREE.Mesh(
@@ -726,6 +758,7 @@ export function createTerrenoMap3D(geomorph) {
     new THREE.MeshBasicMaterial({ color: 0xc084fc })
   );
   k11Dot.scale.set(0.75, 0.65, 2.2);
+  placeAtWorld(k11Dot, NULL_EREA.originX, NULL_EREA.originZ, 0.95, 0);
   scene.add(k11Dot);
 
   const tapRipple = new THREE.Mesh(
@@ -810,6 +843,7 @@ export function createTerrenoMap3D(geomorph) {
   }
 
   function panByScreenDelta(dxPx, dyPx, viewportW, viewportH) {
+    if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx) || !Number.isFinite(viewportW) || !Number.isFinite(viewportH)) return;
     focusedOnPlayer = false;
     const scale = (curDist * 1.18) / Math.max(320, Math.min(viewportW, viewportH));
     const sinA = Math.sin(curAzimuth);
@@ -820,58 +854,61 @@ export function createTerrenoMap3D(geomorph) {
   }
 
   function orbitByDelta(dxPx, dyPx) {
+    if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx)) return;
     targetAzimuth -= dxPx * 0.0062;
     targetPitch += dyPx * 0.0048;
     clampCameraTargets();
   }
 
   function zoomByFactor(factor) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
     targetDist *= factor;
     clampCameraTargets();
   }
 
   function syncPlayerPose(pose) {
     if (!pose) return;
-    const wx = pose.x ?? TERRENO_WORLD.compoundCenterX;
-    const wz = pose.z ?? TERRENO_WORLD.compoundCenterZ;
+    const wx = Number.isFinite(pose.x) ? pose.x : TERRENO_WORLD.compoundCenterX;
+    const wz = Number.isFinite(pose.z) ? pose.z : TERRENO_WORLD.compoundCenterZ;
     const wy = geomorph.sampleGeoBilinear(wx, wz).hMacro;
     const mp = worldToMap3D(wx, wz, wy);
     lastPlayerMapPos.set(mp.x, mp.y, mp.z);
     playerMarker.position.set(mp.x, mp.y, mp.z);
-    playerCone.rotation.y = pose.yaw ?? 0;
+    playerCone.rotation.y = Number.isFinite(pose.yaw) ? pose.yaw : 0;
     if (focusedOnPlayer) {
       camTarget.copy(lastPlayerMapPos);
       clampCameraTargets();
     }
 
-    if (pose.camperPose) {
+    if (pose.camperPose && Number.isFinite(pose.camperPose.cx) && Number.isFinite(pose.camperPose.cz)) {
       const cy = geomorph.sampleGeoBilinear(pose.camperPose.cx, pose.camperPose.cz).hMacro;
       const cp = worldToMap3D(pose.camperPose.cx, pose.camperPose.cz, cy);
       camperDot.position.set(cp.x, cp.y + 0.34, cp.z);
-      camperDot.rotation.y = pose.camperPose.yaw || 0;
+      camperDot.rotation.y = Number.isFinite(pose.camperPose.yaw) ? pose.camperPose.yaw : 0;
     }
-    if (pose.armorPose) {
+    if (pose.armorPose && Number.isFinite(pose.armorPose.cx) && Number.isFinite(pose.armorPose.cz)) {
       const ay = geomorph.sampleGeoBilinear(pose.armorPose.cx, pose.armorPose.cz).hMacro;
       const ap = worldToMap3D(pose.armorPose.cx, pose.armorPose.cz, ay);
       armorDot.position.set(ap.x, ap.y + 0.38, ap.z);
-      armorDot.rotation.y = pose.armorPose.yaw || 0;
+      armorDot.rotation.y = Number.isFinite(pose.armorPose.yaw) ? pose.armorPose.yaw : 0;
     }
-    if (pose.keiPose) {
+    if (pose.keiPose && Number.isFinite(pose.keiPose.cx) && Number.isFinite(pose.keiPose.cz)) {
       const ky = geomorph.sampleGeoBilinear(pose.keiPose.cx, pose.keiPose.cz).hMacro;
       const kp = worldToMap3D(pose.keiPose.cx, pose.keiPose.cz, ky);
       keiDot.position.set(kp.x, kp.y + 0.28, kp.z);
-      keiDot.rotation.y = pose.keiPose.yaw || 0;
+      keiDot.rotation.y = Number.isFinite(pose.keiPose.yaw) ? pose.keiPose.yaw : 0;
     }
-    if (pose.k11Pose) {
+    if (pose.k11Pose && Number.isFinite(pose.k11Pose.cx) && Number.isFinite(pose.k11Pose.cz)) {
       const kSurfY = geomorph.sampleGeoBilinear(pose.k11Pose.cx, pose.k11Pose.cz).hMacro;
-      const kAlt = Math.max(0, (pose.k11Pose.y ?? kSurfY) - kSurfY);
+      const kAlt = Math.max(0, (Number.isFinite(pose.k11Pose.y) ? pose.k11Pose.y : kSurfY) - kSurfY);
       const kp11 = worldToMap3D(pose.k11Pose.cx, pose.k11Pose.cz, kSurfY);
       k11Dot.position.set(kp11.x, kp11.y + 0.95 + Math.min(5.0, kAlt * 0.025), kp11.z);
-      k11Dot.rotation.y = pose.k11Pose.yaw || 0;
+      k11Dot.rotation.y = Number.isFinite(pose.k11Pose.yaw) ? pose.k11Pose.yaw : 0;
     }
     if (pose.autopilotRoutes) {
       updateRouteViz('camper', pose.autopilotRoutes.camper);
       updateRouteViz('armor', pose.autopilotRoutes.armor);
+      updateRouteViz('kei', pose.autopilotRoutes.kei);
       updateRouteViz('k11', pose.autopilotRoutes.k11);
     }
   }
@@ -880,7 +917,8 @@ export function createTerrenoMap3D(geomorph) {
    * Instant (<0.1ms) 3D Pick: returns exact world coords for free-destination camper autopilot!
    */
   function pickAtScreenPoint(clientX, clientY, viewportRect) {
-    if (!viewportRect || viewportRect.width <= 0 || viewportRect.height <= 0) return null;
+    if (!viewportRect || !(viewportRect.width > 0) || !(viewportRect.height > 0)) return null;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
     _ndc.set(
       ((clientX - viewportRect.left) / viewportRect.width) * 2 - 1,
       -((clientY - viewportRect.top) / viewportRect.height) * 2 + 1
@@ -975,7 +1013,7 @@ export function createTerrenoMap3D(geomorph) {
 
     // Prefer beacon ONLY if it is in front of any occluding mountain ridge
     if (bestBeacon && bestBeaconT <= terrainHitT + 2.5) {
-      tapRipple.position.set(bestBeacon.x, bestBeacon.y - 1.6, bestBeacon.z);
+      tapRipple.position.set(bestBeacon.x, bestBeacon.groundY + 0.28, bestBeacon.z);
       tapRippleAge = 0;
       return { kind: 'landmark', id: bestBeacon.id, worldX: bestBeacon.worldX, worldZ: bestBeacon.worldZ };
     }
@@ -989,12 +1027,14 @@ export function createTerrenoMap3D(geomorph) {
   }
 
   function resize(width, height) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     camera.aspect = Math.max(1, width) / Math.max(1, height);
     camera.updateProjectionMatrix();
   }
 
   function render(renderer, dt, elapsed) {
     const safeDt = Math.min(0.1, Math.max(0, Number.isFinite(dt) ? dt : 0));
+    const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
     const smooth = 1.0 - Math.exp(-safeDt * 10.5);
     camCurTarget.lerp(camTarget, smooth);
     curAzimuth += (targetAzimuth - curAzimuth) * smooth;
@@ -1010,18 +1050,18 @@ export function createTerrenoMap3D(geomorph) {
     camera.lookAt(camCurTarget);
     camera.updateMatrixWorld();
 
-    terrainUniforms.uTime.value = elapsed;
+    terrainUniforms.uTime.value = safeElapsed;
     terrainUniforms.uCamPos.value.copy(camera.position);
 
-    const pulse = (elapsed * 1.15) % 1.0;
+    const pulse = (safeElapsed * 1.15) % 1.0;
     const ringScale = 0.85 + pulse * 1.85;
     playerRing.scale.set(ringScale, ringScale, 1);
     playerRing.material.opacity = (1.0 - pulse) * 0.82;
 
     for (let i = 0; i < beaconMeshes.length; i++) {
       const bm = beaconMeshes[i];
-      bm.orb.rotation.y = elapsed * 1.4 + i * 0.9;
-      bm.orb.position.y = bm.baseY + Math.sin(elapsed * 2.2 + i) * 0.22;
+      bm.orb.rotation.y = safeElapsed * 1.4 + i * 0.9;
+      bm.orb.position.y = bm.baseY + Math.sin(safeElapsed * 2.2 + i) * 0.22;
     }
 
     if (tapRippleAge < 0.85) {
@@ -1037,10 +1077,29 @@ export function createTerrenoMap3D(geomorph) {
     const prevRT = renderer.getRenderTarget();
     const prevCubeFace = typeof renderer.getActiveCubeFace === 'function' ? renderer.getActiveCubeFace() : 0;
     const prevMipmapLevel = typeof renderer.getActiveMipmapLevel === 'function' ? renderer.getActiveMipmapLevel() : 0;
+    const prevTM = renderer.toneMapping;
+    const prevAutoClear = renderer.autoClear;
+    const prevScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
+    const prevShadowAuto = renderer.shadowMap ? renderer.shadowMap.autoUpdate : false;
+    const prevShadowNeeds = renderer.shadowMap ? renderer.shadowMap.needsUpdate : false;
     try {
+      if (renderer.shadowMap) {
+        renderer.shadowMap.autoUpdate = false;
+        renderer.shadowMap.needsUpdate = false;
+      }
       renderer.setRenderTarget(null);
+      if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.autoClear = true;
       renderer.render(scene, camera);
     } finally {
+      if (renderer.shadowMap) {
+        renderer.shadowMap.autoUpdate = prevShadowAuto;
+        renderer.shadowMap.needsUpdate = prevShadowNeeds;
+      }
+      renderer.toneMapping = prevTM;
+      renderer.autoClear = prevAutoClear;
+      if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(prevScissorTest);
       renderer.setRenderTarget(prevRT, prevCubeFace, prevMipmapLevel);
     }
   }

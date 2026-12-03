@@ -147,6 +147,8 @@ export function buildVillage3D(ctx) {
 
   function addVLight(name, houseId, color, intensity, distance, x, y, z) {
     const light = addLight(name, 1, 'village', color, intensity, distance, x, y, z, villageRoot);
+    light.intensity = 0;
+    light.visible = false;
     light.userData.building = 'village';
     light.userData.houseId = houseId;
     return light;
@@ -612,11 +614,13 @@ export function buildVillage3D(ctx) {
   buildInteriorPartition(h1, h1.innerDoor, 'shikkui_white');
   buildPitchedGableRoof(h1);
 
-  // V1 South Engawa Veranda Timber Posts & Front Porch Awning Beam
+  // V1 South Engawa Veranda Timber Posts & Front Porch Awning Beam (strictly beneath sloped main roof eave soffit gy+2.44m!)
+  const engawaTopY = gy + 2.28;
+  const engawaPostH = engawaTopY - h1.porch.y;
   [h1.porch.minX + 0.14, (h1.porch.minX + h1.porch.maxX) * 0.5, h1.porch.maxX - 0.14].forEach((px) => {
-    addBox(staticGroup, 0.14, h1.eaveH - 0.26, 0.14, darkTimberMat, px, h1.porch.y + (h1.eaveH - 0.26) * 0.5, h1.porch.maxZ - 0.10, true);
+    addBox(staticGroup, 0.14, engawaPostH, 0.14, darkTimberMat, px, h1.porch.y + engawaPostH * 0.5, h1.porch.maxZ - 0.10, true);
   });
-  addBox(staticGroup, h1.porch.maxX - h1.porch.minX + 0.2, 0.14, 1.35, charcoalTileMat, (h1.porch.minX + h1.porch.maxX) * 0.5, gy + h1.eaveH - 0.15, h1.porch.maxZ - 0.55, true);
+  addBox(staticGroup, h1.porch.maxX - h1.porch.minX + 0.2, 0.12, 1.25, charcoalTileMat, (h1.porch.minX + h1.porch.maxX) * 0.5, engawaTopY + 0.06, h1.porch.maxZ - 0.52, true);
 
   // V1 Interior Craft: Sunken Irori Hearth (囲炉裏), Hanging Kettle, Zabuton, Kamado, & Tansu Chest!
   const irX = h1.ox + 4.10;
@@ -642,6 +646,7 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 0.52, 0.07, 0.52, zabMat, h1.ox + 1.45, h1.floorY + 0.035, h1.oz + 2.65, false);
   addBox(staticGroup, 0.52, 0.07, 0.52, zabMat, h1.ox + 1.45, h1.floorY + 0.035, h1.oz + 4.15, false);
   addBox(staticGroup, 1.15, 0.95, 0.46, makeFrontMat('furniture_chest'), h1.ox + 1.35, h1.floorY + 0.48, h1.oz + 0.48, true);
+  addCollider(1, h1.ox + 0.76, h1.oz + 0.24, h1.ox + 1.94, h1.oz + 0.72);
   addBox(staticGroup, 0.04, 1.15, 0.68, makeFrontMat('art_poster_1'), h1.ox + 0.22, h1.floorY + 1.48, h1.oz + 1.35, false);
   // Doma Kamado hearth & kitchen cabinet
   addBox(staticGroup, 1.45, 0.84, 0.58, makeFrontMat('furniture_kitchen_cab'), h1.ox + 7.45, h1.domaY + 0.42, h1.oz + 0.52, true);
@@ -731,10 +736,10 @@ export function buildVillage3D(ctx) {
   buildInteriorPartition(h3, h3.innerDoor, 'wainscot_wood');
   buildPitchedGableRoof(h3);
 
-  // V3 Carpentry Workshop Interior: heavy workbench, pegboard tool wall, crates, & lumber!
+  // V3 Carpentry Workshop Interior: heavy workbench, pegboard tool wall (mounted on solid West wall clear of South & West windows!), crates, & lumber!
   addBox(staticGroup, 2.20, 0.86, 0.76, warmCedarMat, h3.ox + 2.05, h3.domaY + 0.43, h3.oz + 4.85, true);
   addCollider(1, h3.ox + 0.95, h3.oz + 4.45, h3.ox + 3.15, h3.oz + 5.25);
-  addBox(staticGroup, 1.95, 1.05, 0.05, makeFrontMat('pegboard_wood'), h3.ox + 2.05, h3.domaY + 1.56, h3.oz + 5.36, false);
+  addBox(staticGroup, 0.05, 1.05, 1.50, makeFrontMat('pegboard_wood'), h3.ox + 0.22, h3.domaY + 1.56, h3.oz + 4.40, false);
   addBox(staticGroup, 0.65, 0.65, 0.65, makeSurfaceMat('crate_wood', 1, 1), h3.ox + 0.60, h3.domaY + 0.33, h3.oz + 2.60, true);
   addBox(staticGroup, 0.56, 0.62, 0.56, makeSurfaceMat('burlap_sack', 1, 1), h3.ox + 0.60, h3.domaY + 0.31, h3.oz + 3.45, true);
   addCollider(1, h3.ox + 0.25, h3.oz + 2.22, h3.ox + 0.96, h3.oz + 3.80);
@@ -742,10 +747,13 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 0.52, 0.64, 0.52, ironKettleMat, h3.ox + 4.55, h3.floorY + 0.32, h3.oz + 0.68, true);
   addBox(staticGroup, 0.14, 2.15, 0.14, ironKettleMat, h3.ox + 4.55, h3.floorY + 1.55, h3.oz + 0.68, false);
   addBox(staticGroup, 0.22, 0.22, 0.04, emberGlowMat, h3.ox + 4.55, h3.floorY + 0.36, h3.oz + 0.95, false);
+  addCollider(1, h3.ox + 4.26, h3.oz + 0.40, h3.ox + 4.84, h3.oz + 0.98);
   addBox(staticGroup, 1.25, 0.48, 2.05, makeFrontMat('fabric_floral_quilt'), h3.ox + 6.38, h3.floorY + 0.24, h3.oz + 4.20, true);
   addCollider(1, h3.ox + 5.74, h3.oz + 3.16, h3.ox + 7.05, h3.oz + 5.25);
   addBox(staticGroup, 0.44, 1.65, 1.15, makeFrontMat('furniture_bookshelf'), h3.ox + 6.95, h3.floorY + 0.83, h3.oz + 1.45, true);
-  addBox(staticGroup, 0.45, 0.58, 0.04, makeFrontMat('prop_calendar'), h3.ox + 5.55, h3.floorY + 1.58, h3.oz + 0.22, false);
+  addCollider(1, h3.ox + 6.72, h3.oz + 0.86, h3.ox + 7.18, h3.oz + 2.04);
+  // Calendar mounted on solid North-East pier clear of North window (4.55..6.40)
+  addBox(staticGroup, 0.45, 0.58, 0.04, makeFrontMat('prop_calendar'), h3.ox + 6.82, h3.floorY + 1.58, h3.oz + 0.22, false);
   // Outdoor Cedar Timber Log Stack on West yard!
   addBox(staticGroup, 0.95, 1.15, 2.60, makeSurfaceMat('timber_logs', 1.6, 1.2), h3.ox - 0.72, gy + 0.58, h3.oz + 2.80, true);
   addCollider(1, h3.ox - 1.22, h3.oz + 1.48, h3.ox - 0.22, h3.oz + 4.12);
@@ -782,6 +790,7 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 1.95, 0.76, 0.82, makeSurfaceMat('fabric_grey_sofa', 1.6, 1.0), h4.ox + 2.35, h4.floorY + 0.38, h4.oz + 5.18, true);
   addCollider(1, h4.ox + 1.36, h4.oz + 4.76, h4.ox + 3.34, h4.oz + 5.62);
   addBox(staticGroup, 1.15, 0.38, 0.60, mat.walnut, h4.ox + 2.35, h4.floorY + 0.19, h4.oz + 4.05, true);
+  addCollider(1, h4.ox + 1.76, h4.oz + 3.74, h4.ox + 2.94, h4.oz + 4.36);
   addBox(staticGroup, 1.15, 0.62, 0.42, mat.walnut, h4.ox + 2.35, h4.floorY + 0.31, h4.oz + 2.45, true);
   addBox(staticGroup, 0.96, 0.56, 0.08, makeFrontMat('appliance_tv'), h4.ox + 2.35, h4.floorY + 0.90, h4.oz + 2.42, false);
   addCollider(1, h4.ox + 1.76, h4.oz + 2.22, h4.ox + 2.94, h4.oz + 2.68);
@@ -791,7 +800,8 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 1.35, 0.20, 2.05, makeFrontMat('fabric_sakura'), h4.ox + 6.45, h4.floorY + 0.10, h4.oz + 4.45, false);
   addBox(staticGroup, 1.25, 1.85, 0.52, makeFrontMat('furniture_wardrobe'), h4.ox + 6.25, h4.floorY + 0.92, h4.oz + 0.48, true);
   addCollider(1, h4.ox + 5.62, h4.oz + 0.20, h4.ox + 6.88, h4.oz + 0.78);
-  addBox(staticGroup, 0.68, 0.92, 0.04, makeFrontMat('art_poster_2'), h4.ox + 3.70, h4.floorY + 1.55, h4.oz + 0.22, false);
+  // Art poster mounted on solid interior sage partition wall (clear of North window 3.15..4.40!)
+  addBox(staticGroup, 0.04, 0.92, 0.68, makeFrontMat('art_poster_2'), h4.ox + 4.57, h4.floorY + 1.55, h4.oz + 1.25, false);
   addCeilingPendant(h4.ox + 3.05, gy + h4.eaveH - 0.08, h4.oz + 3.40, h4.id, 'V4_Residence_Lamp', 0xffe2b4, 2.5, 11.5);
 
   // -------------------------------------------------------------------------
@@ -825,14 +835,14 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 0.76, 0.74, 0.64, makeSurfaceMat('crate_wood', 1, 1), h5.ox + 5.95, h5.domaY + 0.37, h5.oz + 4.90, true);
   addCollider(1, h5.ox + 0.30, h5.oz + 4.55, h5.ox + 1.75, h5.oz + 5.32);
   addCollider(1, h5.ox + 5.52, h5.oz + 4.52, h5.ox + 6.42, h5.oz + 5.30);
-  // North Walnut Study: twin bookshelves, writing desk, chair, framed print
+  // North Walnut Study: twin bookshelves, writing desk, chair, framed print (shifted South clear of West window 1.00..2.50!)
   addBox(staticGroup, 1.35, 1.95, 0.44, makeFrontMat('furniture_bookshelf'), h5.ox + 1.05, h5.floorY + 0.98, h5.oz + 0.44, true);
   addBox(staticGroup, 1.35, 1.95, 0.44, makeFrontMat('furniture_bookshelf'), h5.ox + 5.60, h5.floorY + 0.98, h5.oz + 0.44, true);
   addCollider(1, h5.ox + 0.35, h5.oz + 0.20, h5.ox + 1.75, h5.oz + 0.68);
   addCollider(1, h5.ox + 4.90, h5.oz + 0.20, h5.ox + 6.30, h5.oz + 0.68);
   addBox(staticGroup, 1.55, 0.76, 0.76, mat.walnut, h5.ox + 3.40, h5.floorY + 0.38, h5.oz + 1.60, true);
   addCollider(1, h5.ox + 2.60, h5.oz + 1.20, h5.ox + 4.20, h5.oz + 2.00);
-  addBox(staticGroup, 0.04, 0.96, 0.68, makeFrontMat('art_poster_3'), h5.ox + 0.22, h5.floorY + 1.55, h5.oz + 2.65, false);
+  addBox(staticGroup, 0.04, 0.96, 0.68, makeFrontMat('art_poster_3'), h5.ox + 0.22, h5.floorY + 1.55, h5.oz + 3.05, false);
   addCeilingPendant(h5.ox + 3.40, gy + h5.eaveH - 0.08, h5.oz + 2.55, h5.id, 'V5_Kura_Lamp', 0xffd79c, 2.5, 11.0);
 
   // =========================================================================
@@ -982,15 +992,15 @@ export function buildVillage3D(ctx) {
   addCollider(1, hokX - 1.42, shZ - 0.96, hokX + 0.85, shZ + 0.96);
 
   // =========================================================================
-  // 7. 8 WARM TRADITIONAL VILLAGE STREET LANTERNS (常夜灯)
+  // 7. 8 WARM TRADITIONAL VILLAGE STREET LANTERNS (常夜灯 — shifted clear of V1 & V5 front walkways!)
   // =========================================================================
   addVillageLantern(cx - 21.0, cz - 4.2, false);
-  addVillageLantern(cx - 10.5, cz - 4.2, true, 'V_Lantern_West');
+  addVillageLantern(cx - 12.4, cz - 4.2, true, 'V_Lantern_West');
   addVillageLantern(cx - 10.5, cz + 4.2, false);
   addVillageLantern(cx + 0.5, cz - 7.8, false);
   addVillageLantern(cx + 9.5, cz - 7.8, true, 'V_Lantern_Plaza');
   addVillageLantern(cx + 9.5, cz + 7.8, false);
-  addVillageLantern(cx + 21.5, cz - 4.2, false);
+  addVillageLantern(cx + 19.6, cz - 4.2, false);
   addVillageLantern(shX - 2.0, shZ - 2.0, false);
 
   // =========================================================================

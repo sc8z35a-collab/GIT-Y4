@@ -700,31 +700,43 @@ export const MAT_PRESETS = {
   airship_cabin_teak: { roughness: 0.38, metalness: 0.06 },
 };
 
+function colorCacheHex(col) {
+  if (col && col.isColor) return col.getHexString();
+  if (typeof col === 'number' && Number.isFinite(col)) return (col >>> 0).toString(16).padStart(6, '0');
+  try {
+    return new THREE.Color(col).getHexString();
+  } catch {
+    return 'ffffff';
+  }
+}
+
 export function makeSurfaceMat(texName, wMeters, hMeters, extra = {}) {
   const scale = TILE_SCALE[texName] || 1.0;
-  const q = (v) => Math.max(0.25, Math.round(v * 4) / 4);
-  const rx = extra.clamp ? 1 : q(wMeters / scale);
-  const ry = extra.clamp ? 1 : q(hMeters / scale);
+  const q = (v) => (Number.isFinite(v) && v > 0 ? Math.max(0.25, Math.round(v * 4) / 4) : 1.0);
+  const clamp = Boolean(extra.clamp);
+  const rx = clamp ? 1 : q((Number.isFinite(wMeters) && wMeters > 0 ? wMeters : scale) / scale);
+  const ry = clamp ? 1 : q((Number.isFinite(hMeters) && hMeters > 0 ? hMeters : scale) / scale);
   const preset = MAT_PRESETS[texName] || { roughness: 0.72, metalness: 0.02 };
   const roughness = extra.roughness ?? preset.roughness;
   const metalness = extra.metalness ?? preset.metalness;
-  const colorHex = extra.color ?? 0xffffff;
+  const colorVal = extra.color ?? 0xffffff;
+  const colorKey = colorCacheHex(colorVal);
   const side = extra.side ?? THREE.FrontSide;
-  const rotation = extra.rotation || 0;
-  const opacity = extra.opacity ?? 1.0;
+  const rotation = Number.isFinite(extra.rotation) ? extra.rotation : 0;
+  const opacity = Number.isFinite(extra.opacity) ? extra.opacity : 1.0;
   const depthWrite = extra.depthWrite ?? true;
-  const cacheKey = `surf|${texName}|${rx}|${ry}|${roughness}|${metalness}|${colorHex}|${side}|${extra.clamp ? 1 : 0}|${rotation}|${opacity}|${depthWrite ? 1 : 0}`;
+  const cacheKey = `surf|${texName}|${rx}|${ry}|${roughness}|${metalness}|${colorKey}|${side}|${clamp ? 1 : 0}|${rotation}|${opacity}|${depthWrite ? 1 : 0}`;
 
   if (!extra.noCache && !extra.emissive && !extra.transparent && materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey);
   }
 
-  const tex = loadTex(texName, rx, ry, extra);
+  const tex = loadTex(texName, rx, ry, { ...extra, clamp, rotation });
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness,
     metalness,
-    color: colorHex,
+    color: colorVal,
     side,
     transparent: extra.transparent ?? false,
     opacity,
@@ -732,12 +744,12 @@ export function makeSurfaceMat(texName, wMeters, hMeters, extra = {}) {
     emissive: extra.emissive ? new THREE.Color(extra.emissive) : new THREE.Color(0x000000),
     emissiveIntensity: extra.emissiveIntensity ?? 0,
   });
-  attachNormalMap(mat, texName, rx, ry, Boolean(extra.clamp), rotation);
+  attachNormalMap(mat, texName, rx, ry, clamp, rotation);
   mat.userData.batchTex = {
     name: texName,
     rx,
     ry,
-    clamp: Boolean(extra.clamp),
+    clamp,
     rotation,
   };
 
@@ -750,24 +762,26 @@ export function makeSurfaceMat(texName, wMeters, hMeters, extra = {}) {
 export function makeFrontMat(texName, extra = {}) {
   const roughness = extra.roughness ?? 0.45;
   const metalness = extra.metalness ?? 0.05;
-  const colorHex = extra.color ?? 0xffffff;
+  const colorVal = extra.color ?? 0xffffff;
+  const colorKey = colorCacheHex(colorVal);
   const side = extra.side ?? THREE.FrontSide;
   const transparent = extra.transparent ?? false;
-  const opacity = extra.opacity ?? 1.0;
+  const opacity = Number.isFinite(extra.opacity) ? extra.opacity : 1.0;
   const depthWrite = extra.depthWrite ?? true;
-  const rotation = extra.rotation || 0;
-  const emissiveKey = extra.emissive ? new THREE.Color(extra.emissive).getHexString() : '000000';
+  const clamp = extra.clamp ?? true;
+  const rotation = Number.isFinite(extra.rotation) ? extra.rotation : 0;
+  const emissiveKey = extra.emissive ? colorCacheHex(extra.emissive) : '000000';
   const emissiveIntensity = extra.emissiveIntensity ?? 0;
-  const cacheKey = `front|${texName}|${roughness}|${metalness}|${colorHex}|${side}|${transparent ? 1 : 0}|${opacity}|${depthWrite ? 1 : 0}|${rotation}|${emissiveKey}|${emissiveIntensity}`;
+  const cacheKey = `front|${texName}|${roughness}|${metalness}|${colorKey}|${side}|${transparent ? 1 : 0}|${opacity}|${depthWrite ? 1 : 0}|${clamp ? 1 : 0}|${rotation}|${emissiveKey}|${emissiveIntensity}`;
   if (!extra.noCache && materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey);
   }
-  const tex = loadTex(texName, 1, 1, { clamp: true, ...extra });
+  const tex = loadTex(texName, 1, 1, { ...extra, clamp, rotation });
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness,
     metalness,
-    color: colorHex,
+    color: colorVal,
     side,
     transparent,
     opacity,
@@ -775,7 +789,7 @@ export function makeFrontMat(texName, extra = {}) {
     emissive: extra.emissive ? new THREE.Color(extra.emissive) : new THREE.Color(0x000000),
     emissiveIntensity,
   });
-  attachNormalMap(mat, texName, 1, 1, true, rotation);
+  attachNormalMap(mat, texName, 1, 1, clamp, rotation);
   if (!extra.noCache) materialCache.set(cacheKey, mat);
   return mat;
 }

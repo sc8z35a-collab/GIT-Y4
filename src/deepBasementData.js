@@ -392,8 +392,8 @@ export const FLOOR_B3F = {
     {
       id: 'WB3_WET_W', axis: 'v', x1: 1.65, z1: 8.60, x2: 1.75, z2: 12.10, kind: 'int', texA: 'wainscot_wood', texB: 'tile_white_small',
       openings: [
-        { id: 'DB3-SH', type: 'door_pocket', pos: 9.05, width: 0.80, height: 2.05, sill: 0, tex: 'door_glass_white', slideDir: 1, label: 'DB3-SH シェルター シャワー室引戸' },
-        { id: 'DB3-WC', type: 'door_pocket', pos: 10.90, width: 0.78, height: 2.05, sill: 0, tex: 'door_oak', slideDir: 1, label: 'DB3-WC シェルター トイレ引戸' },
+        { id: 'DB3-SH', type: 'door_pocket', pos: 9.48, width: 0.76, height: 2.05, sill: 0, tex: 'door_glass_white', slideDir: -1, label: 'DB3-SH シェルター シャワー室引戸' },
+        { id: 'DB3-WC', type: 'door_pocket', pos: 11.24, width: 0.76, height: 2.05, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DB3-WC シェルター トイレ引戸' },
       ],
     },
     {
@@ -603,21 +603,21 @@ export const FLOOR_B4F = {
       id: 'WB4_DIV1', axis: 'h', x1: 0.55, z1: 3.25, x2: 3.25, z2: 3.35, kind: 'int', texA: 'concrete_clean', texB: 'concrete_clean',
       openings: [
         { id: 'WB4-G1', type: 'window', pos: 0.65, width: 0.74, height: 1.38, sill: 0.88, label: 'WB4-G1 エアロック観察窓' },
-        { id: 'DB4-1', type: 'door_pocket', pos: 1.50, width: 0.96, height: 2.25, sill: 0, tex: 'door_glass_white', slideDir: -1, label: 'DB4-1 生体認証エアロック気密扉' },
+        { id: 'DB4-1', type: 'door_pocket', pos: 1.44, width: 0.90, height: 2.25, sill: 0, tex: 'door_glass_white', slideDir: 1, label: 'DB4-1 生体認証エアロック気密扉' },
       ],
     },
     {
       id: 'WB4_DIV2', axis: 'h', x1: 0.55, z1: 6.85, x2: 3.25, z2: 6.95, kind: 'int', texA: 'concrete_clean', texB: 'concrete_clean',
       openings: [
         { id: 'WB4-G2', type: 'window', pos: 0.65, width: 0.74, height: 1.38, sill: 0.88, label: 'WB4-G2 化学ラボ防音ガラス窓' },
-        { id: 'DB4-2', type: 'door_pocket', pos: 1.50, width: 0.96, height: 2.25, sill: 0, tex: 'door_glass_white', slideDir: -1, label: 'DB4-2 電脳司令室 防音クリーン扉' },
+        { id: 'DB4-2', type: 'door_pocket', pos: 1.44, width: 0.90, height: 2.25, sill: 0, tex: 'door_glass_white', slideDir: 1, label: 'DB4-2 電脳司令室 防音クリーン扉' },
       ],
     },
     {
       id: 'WB4_DIV3', axis: 'h', x1: 0.55, z1: 10.25, x2: 3.25, z2: 10.35, kind: 'int', texA: 'concrete_clean', texB: 'concrete_clean',
       openings: [
         { id: 'WB4-G3', type: 'window', pos: 0.65, width: 0.74, height: 1.38, sill: 0.88, label: 'WB4-G3 精密工作区画 観察窓' },
-        { id: 'DB4-3', type: 'door_pocket', pos: 1.50, width: 0.96, height: 2.25, sill: 0, tex: 'exterior_siding_grey', slideDir: -1, label: 'DB4-3 試作工作室 鋼製スライディング扉' },
+        { id: 'DB4-3', type: 'door_pocket', pos: 1.44, width: 0.90, height: 2.25, sill: 0, tex: 'exterior_siding_grey', slideDir: 1, label: 'DB4-3 試作工作室 鋼製スライディング扉' },
       ],
     },
     {

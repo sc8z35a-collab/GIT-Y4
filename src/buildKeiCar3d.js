@@ -347,7 +347,9 @@ export function buildKeiCar3D(ctx) {
         new THREE.BoxGeometry(0.09, doorH - 0.02, doorW - 0.02),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
       );
-      hitMesh.userData.doorId = op.id;
+      [lowerMesh, topBar, fPillar, bPillar, glass, doorStrip, handle, hitMesh].forEach((m) => {
+        m.userData.doorId = op.id;
+      });
 
       pivot.add(lowerMesh, topBar, fPillar, bPillar, glass, doorStrip, handle, hitMesh);
       keiDynamic.add(pivot);
@@ -388,7 +390,9 @@ export function buildKeiCar3D(ctx) {
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.0, depthWrite: false }),
       );
       hitMesh.position.set(0, doorH / 2, doorW / 2);
-      hitMesh.userData.doorId = op.id;
+      [lowerMesh, topBar, fPillar, bPillar, glass, handle, hitMesh].forEach((m) => {
+        m.userData.doorId = op.id;
+      });
 
       pivot.add(lowerMesh, topBar, fPillar, bPillar, glass, handle, hitMesh);
       keiDynamic.add(pivot);
@@ -482,7 +486,7 @@ export function buildKeiCar3D(ctx) {
     buildKeiFender(1.48, az);
   });
 
-  // 4 Rotating 145/80R12 Kei-Van Tires (staggered lug width — zero cross-bar Z-fighting!)
+  // 4 Rotating 145/80R12 Kei-Van Tires (shifted outboard so inboard sidewalls strictly clear interior cabin walls 0.06..1.42!)
   const wheelMeshes = [];
   const frontSteerPivots = [];
   const tireGeo = new THREE.CylinderGeometry(KEI.wheelRadius, KEI.wheelRadius, KEI.wheelWidth, 16);
@@ -493,7 +497,7 @@ export function buildKeiCar3D(ctx) {
   const lugBGeo = new THREE.BoxGeometry(KEI.wheelWidth + 0.019, 0.18, 0.035);
 
   KEI.axlesZ.forEach((az, axleIdx) => {
-    [-0.01, 1.49].forEach((wx) => {
+    [-0.025, 1.505].forEach((wx) => {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(rx(wx), yG + KEI.wheelRadius, rz(az));
       const spinGroup = new THREE.Group();
@@ -537,8 +541,9 @@ export function buildKeiCar3D(ctx) {
         }
       }
       const opMid = op.pos + op.width / 2;
-      const opSill = Math.max(0, op.sill || 0);
-      const opTop = opSill + op.height;
+      const rawSill = op.sill || 0;
+      const opSill = Math.max(0, rawSill);
+      const opTop = rawSill + op.height;
       if (opSill > 0.04) {
         if (isH) {
           addKWallBox(op.width, opSill, thick, opMid, yK + opSill / 2, centerO, 'h', extIsPos);
@@ -547,6 +552,9 @@ export function buildKeiCar3D(ctx) {
           addKWallBox(thick, opSill, op.width, centerO, yK + opSill / 2, opMid, 'v', extIsPos);
           addLocalCollider(wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
+      } else if (!op.type.startsWith('door')) {
+        if (isH) addLocalCollider(op.pos, wall.z1, op.pos + op.width, wall.z2);
+        else addLocalCollider(wall.x1, op.pos, wall.x2, op.pos + op.width);
       }
       if (opTop < wallH - 0.01) {
         const headH = wallH - opTop;

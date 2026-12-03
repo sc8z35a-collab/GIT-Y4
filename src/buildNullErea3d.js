@@ -151,7 +151,8 @@ export function buildNullErea3D(ctx) {
   }
 
   function addLight(name, x, y, z, color, intensity, distance, building = 'null_hangar', floor = -40) {
-    const l = new THREE.PointLight(color, intensity, distance, 1.5);
+    const l = new THREE.PointLight(color, 0, distance, 1.5);
+    l.visible = false;
     l.position.set(x, y, z);
     l.userData.building = building;
     root.add(l);
@@ -226,11 +227,12 @@ export function buildNullErea3D(ctx) {
     [-11.2, 29932.0], [0.0, 29932.4], [11.2, 29932.0],
     [-11.2, 29910.0], [11.2, 29910.0],
   ];
+  const beaconDomeGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10);
   beaconCoords.forEach(([bx, bz]) => {
     addBox(staticGrp, 0.36, 1.05, 0.36, darkSteelMat, bx, GY + 0.525, bz, false);
     addBox(staticGrp, 0.42, 0.14, 0.42, hazardYellowMat, bx, GY + 0.98, bz, false);
     const dome = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10),
+      beaconDomeGeo,
       new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         emissive: new THREE.Color(0xf59e0b),
@@ -757,8 +759,9 @@ export function buildNullErea3D(ctx) {
   const cabDoorLeft = addBox(cabGroup, 0.04, elvDoorH, elvLeafW, brushedTiMat, E.cab.maxX - 0.03, elvDoorH * 0.5, esCz - elvLeafW * 0.5, false);
   const cabDoorRight = addBox(cabGroup, 0.04, elvDoorH, elvLeafW, brushedTiMat, E.cab.maxX - 0.03, elvDoorH * 0.5, esCz + elvLeafW * 0.5, false);
 
-  // Cab Interior Light
-  const elvCabLight = new THREE.PointLight(0xe0f2fe, 2.2, 7.5, 1.5);
+  // Cab Interior Light (initialized off; adaptiveEngine modulates intensity/visibility by proximity)
+  const elvCabLight = new THREE.PointLight(0xe0f2fe, 0, 7.5, 1.5);
+  elvCabLight.visible = false;
   elvCabLight.position.set(esCx, cabH - 0.25, esCz);
   elvCabLight.userData.building = 'null_elv';
   cabGroup.add(elvCabLight);
@@ -914,14 +917,16 @@ export function buildNullErea3D(ctx) {
         r.scale.y = ropeLen;
         r.position.y = ropeBot + ropeLen * 0.5;
       });
+      const isActive = this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
       elvCopMats.forEach((entry) => {
-        const lit = entry.floor !== undefined && entry.floor === this.targetFloor && this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
+        const lit = entry.floor !== undefined
+          && ((isActive && entry.floor === this.targetFloor) || entry.floor === this.queuedFloor);
         entry.mesh.material = lit ? entry.litMat : entry.offMat;
       });
       E.stops.forEach((st) => {
         const hb = elvHallBtns[st.floor];
         if (!hb) return;
-        const lit = this.targetFloor === st.floor && this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
+        const lit = (isActive && this.targetFloor === st.floor) || this.queuedFloor === st.floor;
         hb.mesh.material = lit ? hb.litMat : hb.offMat;
       });
       drawElvOled(this.cabY - GY, this.velY, this.phase, this.targetFloor);
@@ -942,7 +947,10 @@ export function buildNullErea3D(ctx) {
         return;
       }
       if (this.phase === 'RUNNING') {
-        if (st.floor !== this.targetFloor) this.queuedFloor = st.floor;
+        if (st.floor !== this.targetFloor) {
+          this.queuedFloor = st.floor;
+          this._syncVisuals();
+        }
         return;
       }
       this.targetFloor = st.floor;
@@ -1022,12 +1030,16 @@ export function buildNullErea3D(ctx) {
           this.doorProgress = 1.0;
           this.phase = 'IDLE_OPEN';
         }
-      } else if ((this.phase === 'IDLE_OPEN' || this.phase === 'IDLE_CLOSED') && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+      } else if (this.phase === 'IDLE_CLOSED' && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+        this.targetFloor = this.queuedFloor;
+        this.queuedFloor = null;
+        this.phase = 'RUNNING';
+      } else if (this.phase === 'IDLE_OPEN' && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
         this.doorHoldTimer -= cdt;
         if (this.doorHoldTimer <= 0) {
           this.targetFloor = this.queuedFloor;
           this.queuedFloor = null;
-          this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
+          this.phase = 'DOOR_CLOSING';
         }
       }
       this._syncVisuals();
@@ -1097,6 +1109,8 @@ export function buildNullErea3D(ctx) {
     snapState(open = false) {
       this.state = open ? 'SURFACE_READY' : 'STORED_B40';
       this.seqProgress = open ? 1.0 : 0.0;
+      this._lastSeqBucket = open ? 10 : 0;
+      this.stageEventPending = null;
       this._applyKinematics(0);
       this.prevLiftY = this.liftY;
     },
@@ -1187,13 +1201,18 @@ export function buildNullErea3D(ctx) {
         hc.rod.position.y = (B40Y - 1.2) + extH * 0.5;
       });
 
-      const scSpanH = Math.max(0.6, this.liftProgress * 39.2);
-      const halfAngle = Math.asin(Math.min(0.95, scSpanH / 41.2));
-      const midY = B40Y - 0.6 + scSpanH * 0.5;
+      // Pin-anchor X-scissor trusses strictly between pit floor (B40Y - 1.20) and Mega-Lift deck underside (liftY - LM.thickness - 0.04)
+      const pitTopY = B40Y - 1.20;
+      const deckBotY = this.liftY - LM.thickness - 0.04;
+      const scSpanH = Math.max(0.06, deckBotY - pitTopY);
+      const midY = (pitTopY + deckBotY) * 0.5;
+      const horizSpan = 14.0;
+      const armLen = Math.hypot(scSpanH, horizSpan);
+      const halfAngle = Math.atan2(scSpanH, horizSpan);
+      const armThickScale = Math.min(1.0, Math.max(0.18, scSpanH / 0.60));
       scissorPairs.forEach((sp) => {
-        const armLen = Math.max(2.0, Math.min(41.5, Math.hypot(scSpanH, 14.0)));
-        sp.armA.scale.z = armLen / 22.0;
-        sp.armB.scale.z = armLen / 22.0;
+        sp.armA.scale.set(1.0, armThickScale, armLen / 22.0);
+        sp.armB.scale.set(1.0, armThickScale, armLen / 22.0);
         sp.armA.position.set(sp.xPos, midY, sp.zCenter);
         sp.armB.position.set(sp.xPos, midY, sp.zCenter);
         sp.armA.rotation.x = halfAngle;
@@ -1201,10 +1220,11 @@ export function buildNullErea3D(ctx) {
       });
 
       // Rotate / pulse surface perimeter warning beacons when sequence active!
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       const moving = this.state === 'LAUNCH_OPENING' || this.state === 'STOW_CLOSING';
-      const pulse = moving ? (0.85 + Math.sin(elapsed * 12.0) * 0.85) : (this.state === 'SURFACE_READY' ? 0.55 : 0.18);
+      const pulse = moving ? (0.85 + Math.sin(safeElapsed * 12.0) * 0.85) : (this.state === 'SURFACE_READY' ? 0.55 : 0.18);
       warningBeacons.forEach((b, idx) => {
-        b.material.emissiveIntensity = moving ? (0.4 + Math.max(0, Math.sin(elapsed * 10.0 + idx * 0.8)) * 2.2) : pulse;
+        b.material.emissiveIntensity = moving ? (0.4 + Math.max(0, Math.sin(safeElapsed * 10.0 + idx * 0.8)) * 2.2) : pulse;
       });
 
       // Update launch button glow on surface & hangar consoles
@@ -1215,6 +1235,7 @@ export function buildNullErea3D(ctx) {
 
     update(dt, elapsed, wind = null) {
       const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       this.prevLiftY = this.liftY;
       let animating = false;
       if (this.state === 'LAUNCH_OPENING') {
@@ -1247,13 +1268,15 @@ export function buildNullErea3D(ctx) {
       }
 
       // Gentle windsock animation anchored around mast pivot at X=15.5, pointing cleanly downwind!
-      if (wind && (Math.abs(wind.x) > 0.2 || Math.abs(wind.z) > 0.2)) {
-        windsockPivot.rotation.y = Math.atan2(-wind.z, wind.x);
+      const wx = wind && Number.isFinite(wind.x) ? wind.x : 0;
+      const wz = wind && Number.isFinite(wind.z) ? wind.z : 0;
+      if (Math.abs(wx) > 0.2 || Math.abs(wz) > 0.2) {
+        windsockPivot.rotation.y = Math.atan2(-wz, wx);
       } else {
-        windsockPivot.rotation.y = Math.sin(elapsed * 0.7) * 0.18;
+        windsockPivot.rotation.y = Math.sin(safeElapsed * 0.7) * 0.18;
       }
 
-      this._applyKinematics(elapsed);
+      this._applyKinematics(safeElapsed);
       return animating;
     },
   };

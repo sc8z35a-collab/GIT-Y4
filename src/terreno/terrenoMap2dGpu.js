@@ -100,9 +100,16 @@ void main() {
   vec4 dem = sampleDemBicubic(tc);
   float hMacro = dem.r;
   float wetness = dem.g;
-  // Read uncorrupted lake surface plane from nearest texel (prevents -1e6 sentinel bleed across lake shores!)
-  ivec2 nearestCell = ivec2(clamp(floor(tc + 0.5), vec2(0.0), uDemSize - 1.0));
-  float natWaterY = texelFetch(uGeoTex, nearestCell, 0).b;
+  // Take 2x2 max of lake surface plane over surrounding cells (eliminates 117m square shoreline stairsteps & preserves smooth flood expansion without -1e6 sentinel bleed!)
+  ivec2 maxCell = ivec2(uDemSize) - ivec2(1);
+  ivec2 c00 = clamp(ivec2(floor(tc)), ivec2(0), maxCell);
+  ivec2 c10 = min(c00 + ivec2(1, 0), maxCell);
+  ivec2 c01 = min(c00 + ivec2(0, 1), maxCell);
+  ivec2 c11 = min(c00 + ivec2(1, 1), maxCell);
+  float natWaterY = max(
+    max(texelFetch(uGeoTex, c00, 0).b, texelFetch(uGeoTex, c10, 0).b),
+    max(texelFetch(uGeoTex, c01, 0).b, texelFetch(uGeoTex, c11, 0).b)
+  );
   float sup = dem.a;
 
   vec4 nrmPack = texture(uNormalTex, exactUv);
@@ -412,7 +419,7 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
   const _curSize = new THREE.Vector2();
 
   function renderTo2DContext(ctx2d, width, height, minX, minZ, spanX, spanZ, zoom, subLayer = 0, floodRise = 0) {
-    if (!ctx2d || !(width > 0) || !(height > 0) || !(spanX > 0) || !(spanZ > 0)) return false;
+    if (!ctx2d || !geomorph?.geoTexture || !(width > 0) || !(height > 0) || !(spanX > 0) || !(spanZ > 0)) return false;
     const gl = typeof sharedRenderer.getContext === 'function' ? sharedRenderer.getContext() : null;
     if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return false;
 
@@ -424,14 +431,15 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
     sharedRenderer.getSize(_curSize);
     if (!(_curSize.x > 0) || !(_curSize.y > 0)) return false;
 
-    // Fit an aspect-preserving viewport inside the shared backbuffer so pixels stay 1:1 square for fwidth() contours
-    const prX = rw / _curSize.x;
-    const prY = rh / _curSize.y;
+    // Fit an aspect-preserving viewport inside the shared backbuffer using renderer's exact pixelRatio so pixels stay 1:1 square
+    const pr = typeof sharedRenderer.getPixelRatio === 'function' && sharedRenderer.getPixelRatio() > 0
+      ? sharedRenderer.getPixelRatio()
+      : (rw / _curSize.x);
     const fitScale = Math.min(1.0, rw / width, rh / height);
     const vpPxW = Math.max(1, Math.min(rw, Math.floor(width * fitScale)));
     const vpPxH = Math.max(1, Math.min(rh, Math.floor(height * fitScale)));
-    const vpCssW = vpPxW / prX;
-    const vpCssH = vpPxH / prY;
+    const vpCssW = vpPxW / pr;
+    const vpCssH = vpPxH / pr;
 
     sharedUniforms.uViewWorld.value.set(minX, minZ, spanX, spanZ);
     sharedUniforms.uZoom.value = zoom;
@@ -445,10 +453,16 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
     const prevTM = sharedRenderer.toneMapping;
     const prevAutoClear = sharedRenderer.autoClear;
     const prevScissorTest = sharedRenderer.getScissorTest();
+    const prevShadowAuto = sharedRenderer.shadowMap ? sharedRenderer.shadowMap.autoUpdate : false;
+    const prevShadowNeeds = sharedRenderer.shadowMap ? sharedRenderer.shadowMap.needsUpdate : false;
     sharedRenderer.getViewport(_prevVP);
     sharedRenderer.getScissor(_prevScissor);
 
     try {
+      if (sharedRenderer.shadowMap) {
+        sharedRenderer.shadowMap.autoUpdate = false;
+        sharedRenderer.shadowMap.needsUpdate = false;
+      }
       sharedRenderer.setRenderTarget(null);
       sharedRenderer.setScissorTest(false);
       sharedRenderer.setViewport(0, 0, vpCssW, vpCssH);
@@ -459,6 +473,10 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
       // Zero-copy GPU-to-2D canvas blit (~0.15 ms!) — WebGL y=0 is bottom, 2D canvas y=0 is top
       ctx2d.drawImage(dom, 0, rh - vpPxH, vpPxW, vpPxH, 0, 0, width, height);
     } finally {
+      if (sharedRenderer.shadowMap) {
+        sharedRenderer.shadowMap.autoUpdate = prevShadowAuto;
+        sharedRenderer.shadowMap.needsUpdate = prevShadowNeeds;
+      }
       sharedRenderer.toneMapping = prevTM;
       sharedRenderer.autoClear = prevAutoClear;
       sharedRenderer.setRenderTarget(prevRT, prevCubeFace, prevMipmapLevel);

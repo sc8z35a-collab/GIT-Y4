@@ -867,10 +867,11 @@ export function buildB3fExpansion3D(ctx) {
   });
   const steamWisps = [];
   const spawnWisp = (x, baseY, z, m, isMain) => {
+    const idx = steamWisps.length;
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), m);
     plane.position.set(x, baseY, z);
     steamGroup.add(plane);
-    steamWisps.push({ mesh: plane, x, baseY, z, phase: Math.random() * Math.PI * 2, isMain });
+    steamWisps.push({ mesh: plane, x, baseY, z, phase: ((idx * 1.6180339) % 1) * Math.PI * 2, age: (idx * 0.173) % 1.0, isMain });
   };
   spawnWisp(8.38, yB3 + 1.25, 4.90, steamMatMain, true);
   spawnWisp(8.38, yB3 + 1.55, 5.36, steamMatMain, true);
@@ -915,6 +916,7 @@ export function buildB3fExpansion3D(ctx) {
 
     update(dt, elapsed) {
       const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       // Decay active Löyly steam surges gracefully and restore B309 stove light color
       if (this.mainLoylyBoost > 0) {
         this.mainLoylyBoost = Math.max(0, this.mainLoylyBoost - cdt * 0.22);
@@ -929,27 +931,28 @@ export function buildB3fExpansion3D(ctx) {
 
       // Gentle breathing ember glow on sauna stoves
       const baseHeat = this.thermalHighMode ? 1.0 : 0.42;
-      stoveEmberMainMat.emissiveIntensity = (1.95 + Math.sin(elapsed * 2.4) * 0.22 + this.mainLoylyBoost * 1.15) * baseHeat;
-      stoveEmberPrivMat.emissiveIntensity = (1.65 + Math.sin(elapsed * 1.9 + 1.1) * 0.18 + this.privLoylyBoost * 0.95) * baseHeat;
+      stoveEmberMainMat.emissiveIntensity = (1.95 + Math.sin(safeElapsed * 2.4) * 0.22 + this.mainLoylyBoost * 1.15) * baseHeat;
+      stoveEmberPrivMat.emissiveIntensity = (1.65 + Math.sin(safeElapsed * 1.9 + 1.1) * 0.18 + this.privLoylyBoost * 0.95) * baseHeat;
 
       // Subtle water surface breathing shimmer in 41°C Hinoki Tub & 14°C Cold Plunge
-      hotTubWaterMesh.position.y = yB3 + 0.44 + Math.sin(elapsed * 1.6) * 0.004;
+      hotTubWaterMesh.position.y = yB3 + 0.44 + Math.sin(safeElapsed * 1.6) * 0.004;
       hotTubWaterMesh.updateMatrix();
       hotTubWaterMesh.updateMatrixWorld(true);
-      coldPlungeWaterMesh.position.y = yB3 + 0.47 + Math.sin(elapsed * 2.3 + 0.8) * 0.004;
+      coldPlungeWaterMesh.position.y = yB3 + 0.47 + Math.sin(safeElapsed * 2.3 + 0.8) * 0.004;
       coldPlungeWaterMesh.updateMatrix();
       coldPlungeWaterMesh.updateMatrixWorld(true);
-      plungeUnderwaterLedMat.emissiveIntensity = 1.72 + Math.sin(elapsed * 2.1) * 0.22;
+      plungeUnderwaterLedMat.emissiveIntensity = 1.72 + Math.sin(safeElapsed * 2.1) * 0.22;
 
-      // Rising Löyly steam billows above stove stones
+      // Rising Löyly steam billows above stove stones (monotonically integrated phase — zero backward strobing during boost decay!)
       steamMatMain.opacity = (this.thermalHighMode ? 0.22 : 0.06) + this.mainLoylyBoost * 0.48;
       steamMatPriv.opacity = (this.thermalHighMode ? 0.16 : 0.05) + this.privLoylyBoost * 0.44;
       for (const w of steamWisps) {
         const boost = w.isMain ? this.mainLoylyBoost : this.privLoylyBoost;
-        const cycle = (elapsed * (0.35 + boost * 0.45) + w.phase) % 1.0;
+        w.age = (w.age + cdt * (0.35 + boost * 0.45)) % 1.0;
+        const cycle = w.age;
         w.mesh.position.y = w.baseY + cycle * 1.05;
-        w.mesh.position.x = w.x + Math.sin(elapsed * 1.2 + w.phase) * 0.12;
-        w.mesh.rotation.y = elapsed * 0.4 + w.phase;
+        w.mesh.position.x = w.x + Math.sin(safeElapsed * 1.2 + w.phase) * 0.12;
+        w.mesh.rotation.y = safeElapsed * 0.4 + w.phase;
         const sc = 0.65 + cycle * (0.95 + boost * 0.65);
         w.mesh.scale.set(sc, sc, 1);
         w.mesh.updateMatrix();

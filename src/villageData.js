@@ -182,15 +182,15 @@ export const VILLAGE_VEHICLE_OBSTACLES = [
   // Twin plaza cedar rest benches (East flank of plaza, clear of V2/V4 entry paths & E-W lane)
   { minX: VILLAGE.well.x + 6.50, maxX: VILLAGE.well.x + 8.70, minZ: VILLAGE.well.z - 4.55, maxZ: VILLAGE.well.z - 3.85 },
   { minX: VILLAGE.well.x + 6.50, maxX: VILLAGE.well.x + 8.70, minZ: VILLAGE.well.z + 3.85, maxZ: VILLAGE.well.z + 4.55 },
-  // 8 Traditional stone & cedar street lanterns
+  // 8 Traditional stone & cedar street lanterns (shifted clear of V1 & V5 front walkways!)
   ...[
     [CENTER_X - 21.0, CENTER_Z - 4.2],
-    [CENTER_X - 10.5, CENTER_Z - 4.2],
+    [CENTER_X - 12.4, CENTER_Z - 4.2],
     [CENTER_X - 10.5, CENTER_Z + 4.2],
     [CENTER_X + 0.5, CENTER_Z - 7.8],
     [CENTER_X + 9.5, CENTER_Z - 7.8],
     [CENTER_X + 9.5, CENTER_Z + 7.8],
-    [CENTER_X + 21.5, CENTER_Z - 4.2],
+    [CENTER_X + 19.6, CENTER_Z - 4.2],
     [VILLAGE.shrine.x - 2.0, VILLAGE.shrine.z - 2.0],
   ].map(([lx, lz]) => ({ minX: lx - 0.35, maxX: lx + 0.35, minZ: lz - 0.35, maxZ: lz + 0.35 })),
   // Vegetable garden low fence

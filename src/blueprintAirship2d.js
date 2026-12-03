@@ -316,9 +316,9 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
     x: px(21.25), y: pz(19.50), width: 4.50 * sc, height: 15.00 * sc,
     fill: 'rgba(245, 158, 11, 0.14)', stroke: '#b45309', 'stroke-width': 1.25,
   }));
-  // Retractable Steel Boarding Bridge connecting West Concourse to K-11 Port Hatch DK11-W
-  gFurn.appendChild(el('rect', { x: px(13.2), y: pz(31.2), width: 8.1 * sc, height: 2.2 * sc, fill: '#cbd5e1', stroke: '#0f172a', 'stroke-width': 1.1 }));
-  gFurn.appendChild(el('line', { x1: px(13.2), y1: pz(32.3), x2: px(21.3), y2: pz(32.3), stroke: '#0284c7', 'stroke-width': 1.0, 'stroke-dasharray': '4 2', 'marker-start': 'url(#arr-cyan)' }));
+  // Retractable Steel Boarding Bridge connecting West Concourse to K-11 Port Hatch DK11-W (Z=32.80m, L=7.65m, W=2.60m)
+  gFurn.appendChild(el('rect', { x: px(13.4), y: pz(31.5), width: 7.65 * sc, height: 2.6 * sc, fill: '#cbd5e1', stroke: '#0f172a', 'stroke-width': 1.1 }));
+  gFurn.appendChild(el('line', { x1: px(13.4), y1: pz(32.8), x2: px(21.05), y2: pz(32.8), stroke: '#0284c7', 'stroke-width': 1.0, 'stroke-dasharray': '4 2', 'marker-start': 'url(#arr-cyan)' }));
 
   // S03 tecnica forces Command Room Console, Telemetry Wall & Memorial Table
   gFurn.appendChild(el('rect', { x: px(2.0), y: pz(6.6), width: 9.2 * sc, height: 2.0 * sc, fill: '#1e293b', stroke: '#38bdf8', 'stroke-width': 1.0 }));
@@ -349,9 +349,9 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
     gFlow.appendChild(el('polygon', { points: `${sx},${pz(27.0)} ${sx - 5},${pz(27.0) - 11} ${sx + 5},${pz(27.0) - 11}`, fill: '#dc2626' }));
     gFlow.appendChild(el('text', { x: sx, y: pz(27.0) - 15, 'text-anchor': 'middle', 'font-size': 9.2, 'font-weight': 900, fill: '#dc2626', 'font-family': 'monospace' }, idx === 0 ? 'A' : "A'"));
   });
-  // Walking Flow Arrow from ELV-NULL -> West Concourse -> Boarding Bridge -> K-11 Hatch
+  // Walking Flow Arrow from ELV-NULL -> West Concourse -> Boarding Bridge (Z=32.8m) -> K-11 Hatch
   gFlow.appendChild(el('path', {
-    d: `M ${px(-0.2)} ${pz(27.0)} L ${px(7.5)} ${pz(27.0)} L ${px(7.5)} ${pz(32.3)} L ${px(21.0)} ${pz(32.3)}`,
+    d: `M ${px(-0.2)} ${pz(27.0)} L ${px(7.5)} ${pz(27.0)} L ${px(7.5)} ${pz(32.8)} L ${px(21.05)} ${pz(32.8)}`,
     fill: 'none', stroke: '#0284c7', 'stroke-width': 1.6, 'stroke-dasharray': '5 3', 'marker-end': 'url(#arr-cyan)',
   }));
 
@@ -373,7 +373,7 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   addTag(23.5, 29.0, '飛行船 K-11 格納位置', 'L34,000 × W11,600 / 船室4.5×15m', '#b45309');
   addTag(6.8, 16.8, 'S03 tecnica forces', '技術司令室・管制卓 (192m²)', '#1d4ed8');
   addTag(6.8, 22.8, 'S02 西コンコース', 'ELV-NULL 到着ロビー', '#334155');
-  addTag(6.8, 37.5, '格納式 搭乗ブリッジ', '自動引込 8,200mm → K-11', '#0369a1');
+  addTag(6.8, 37.5, '格納式 搭乗ブリッジ', '自動引込 7,650mm → K-11', '#0369a1');
   addTag(40.1, 11.2, 'S04 東100L給油ベイ', '天井クレーン・整備庫 (537m²)', '#065f46');
   addTag(40.1, 39.2, 'TF-E11 100L給油タンク×3', '1L=3.0km / 満タン航続300km', '#047857');
   // ELV-NULL Callout Box
@@ -602,8 +602,8 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   // Big Upward Lift Vector Arrow
   p3.appendChild(el('line', { x1: vx(0), y1: vy(-28.0), x2: vx(0), y2: vy(-1.8), stroke: '#dc2626', 'stroke-width': 2.0, 'stroke-dasharray': '7 4', 'marker-end': 'url(#arr-entry)' }));
 
-  // B40F West Boarding Bridge, Command Room & East Fuel Bay + Crane inside Section A-A'
-  p3.appendChild(el('rect', { x: vx(-14.0), y: vy(-39.1), width: 11.6 * scSec, height: 0.35 * scSec, fill: '#38bdf8', stroke: '#0f172a', 'stroke-width': 0.8 }));
+  // B40F West Boarding Bridge (X=-10.10..-2.45, L=7.65m), Command Room & East Fuel Bay + Crane inside Section A-A'
+  p3.appendChild(el('rect', { x: vx(-10.1), y: vy(-39.1), width: 7.65 * scSec, height: 0.35 * scSec, fill: '#38bdf8', stroke: '#0f172a', 'stroke-width': 0.8 }));
   // East 100L Fuel Tanks + Overhead Gantry Crane
   p3.appendChild(el('rect', { x: vx(17.6), y: vy(-33.8), width: 2.8 * scSec, height: 6.2 * scSec, rx: 4, fill: '#a7f3d0', stroke: '#047857', 'stroke-width': 1.1 }));
   p3.appendChild(el('rect', { x: vx(10.6), y: vy(-27.8), width: 12.2 * scSec, height: 0.8 * scSec, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.9 }));
@@ -638,7 +638,7 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   );
   const p4 = bp.layerGroups.exterior;
   const stages = [
-    { idx: 'STAGE 1', t: '0.0s — 3.5s', name: '搭乗橋格納＋第1層16枚展開', desc: '西搭乗ブリッジ8.2m自動引込。表面16枚ルーバーがエプロン下ポケットへ降下スライド退避', roofOpen: 0.25, liftP: 0.0, accent: '#475569' },
+    { idx: 'STAGE 1', t: '0.0s — 3.5s', name: '搭乗橋格納＋第1層16枚展開', desc: '西搭乗ブリッジ7.65m自動引込。表面16枚ルーバーがエプロン下ポケットへ降下スライド退避', roofOpen: 0.25, liftP: 0.0, accent: '#475569' },
     { idx: 'STAGE 2', t: '3.5s — 6.8s', name: '第2層12枚起立＋第3層10枚解放', desc: '12枚の油圧アイリス翼が93°上方格納。第3層10枚防音隔壁がLED緑点灯と共に水平開放', roofOpen: 0.72, liftP: 0.05, accent: '#0284c7' },
     { idx: 'STAGE 3', t: '6.8s — 11.8s', name: '第4層6枚ジョー開放＋40m昇降', desc: '最下層6枚重装甲ジョーが93°退避し完全開放。4本油圧柱＋8基XシザーがK-11を高速揚重', roofOpen: 1.0, liftP: 0.62, accent: '#d97706' },
     { idx: 'STAGE 4', t: `11.8s — ${openSec}s`, name: '地上GL±0 着床ロック・発進準備', desc: '高昇機デッキが地上エプロンと完全段差ゼロ着床。スキッドクランプ解放、250km/h離陸可能', roofOpen: 1.0, liftP: 1.0, accent: '#059669' },
