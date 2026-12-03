@@ -59,18 +59,34 @@ export const SFX_CATALOG = [
 ];
 
 function clamp(v, lo, hi) {
-  return v < lo ? lo : (v > hi ? hi : v);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return lo;
+  return n < lo ? lo : (n > hi ? hi : n);
+}
+
+function finiteOr(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function randRange(lo, hi) {
   return lo + Math.random() * (hi - lo);
 }
 
+const MAX_ACTIVE_VOICES = 96;
+
 export class SpatialForestAudio {
   constructor() {
     this.ctx = null;
     this.enabled = false;
     this.muted = false;
+
+    // Lifecycle & Leak-Free Resource Tracking
+    this._loopSources = [];
+    this._loopNodes = [];
+    this._masterNodes = [];
+    this._pendingTimers = new Set();
+    this._activeVoices = 0;
 
     // Cinema Studio Master Chain & 4-Space Reverb Buses
     this.masterGain = null;
@@ -148,8 +164,8 @@ export class SpatialForestAudio {
     this._stormMicroTimer = 4.5;
     this._lastJointTime = 0;
     this._lastSkidTime = 0;
-    this._lastLandslideTime = 0;
-    this._lastCreakTime = 0;
+    this._lastLandslideTime = -10;
+    this._lastCreakTime = -10;
     this._envState = {
       isOutdoors: false,
       isNight: false,
@@ -173,17 +189,110 @@ export class SpatialForestAudio {
     return SFX_CATALOG;
   }
 
+  _isAudioReady() {
+    return Boolean(this.ctx && this.ctx.state !== 'closed');
+  }
+
+  _canSpawnVoice() {
+    return this._isAudioReady() && !this.muted && this._activeVoices < MAX_ACTIVE_VOICES;
+  }
+
+  _safeFreq(hz, minHz = 20, maxHz = 18000) {
+    const sr = this.ctx && Number.isFinite(this.ctx.sampleRate) ? this.ctx.sampleRate : 44100;
+    const nyquistSafe = Math.max(minHz + 1, Math.min(maxHz, sr * 0.45));
+    return clamp(hz, minHz, nyquistSafe);
+  }
+
+  _trackLoop(src, ...nodes) {
+    if (src) this._loopSources.push(src);
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i]) this._loopNodes.push(nodes[i]);
+    }
+  }
+
+  _scheduleTimeout(fn, delayMs) {
+    const safeDelay = Math.max(0, finiteOr(delayMs, 0));
+    const id = setTimeout(() => {
+      this._pendingTimers.delete(id);
+      if (this._isAudioReady()) fn();
+    }, safeDelay);
+    this._pendingTimers.add(id);
+    return id;
+  }
+
+  _bindCleanup(primarySource, nodes) {
+    if (!primarySource) return;
+    this._activeVoices++;
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      this._activeVoices = Math.max(0, this._activeVoices - 1);
+      if (Array.isArray(nodes)) {
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          if (n && typeof n.disconnect === 'function') {
+            try { n.disconnect(); } catch (_) {}
+          }
+        }
+      }
+      try { primarySource.onended = null; } catch (_) {}
+    };
+    primarySource.onended = cleanup;
+  }
+
+  _startBufferSafe(src, buf, when, dur) {
+    if (!src || !buf || !this.ctx) return;
+    const bDur = Number.isFinite(buf.duration) && buf.duration > 0 ? buf.duration : 1.0;
+    const safeDur = Math.max(0.01, finiteOr(dur, 0.25));
+    const safeWhen = Math.max(this.ctx.currentTime, finiteOr(when, this.ctx.currentTime));
+    if (safeDur >= bDur - 0.05) {
+      src.loop = true;
+      const offset = bDur > 0.1 ? randRange(0, bDur - 0.05) : 0;
+      src.start(safeWhen, offset, safeDur);
+    } else {
+      const maxOffset = Math.max(0, bDur - safeDur - 0.05);
+      src.start(safeWhen, randRange(0, maxOffset), safeDur);
+    }
+  }
+
+  _connectAndTrack(primarySource, tailNode, nodes, pan = 0, reverbAmt = 0.25, spaceOverride = null) {
+    const tracked = Array.isArray(nodes) ? nodes : [];
+    this._connectSfx(tailNode, pan, reverbAmt, spaceOverride, tracked);
+    this._bindCleanup(primarySource, tracked);
+  }
+
+  _connectUiAndTrack(primarySource, tailNode, nodes) {
+    const tracked = Array.isArray(nodes) ? nodes : [];
+    if (tailNode && this.uiBus) tailNode.connect(this.uiBus);
+    this._bindCleanup(primarySource, tracked);
+  }
+
   init() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx.state === 'closed') {
+        this.dispose();
+      } else {
+        if (this.ctx.state === 'suspended' && !this.muted) {
+          this.ctx.resume().catch(() => {});
+        }
+        return;
+      }
+    }
+    const g = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null);
+    const AC = g && (g.AudioContext || g.webkitAudioContext);
+    if (!AC) return;
+    try {
+      this.ctx = new AC();
+    } catch (_) {
+      this.ctx = null;
+      this.enabled = false;
       return;
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    this.ctx = new AC();
     this.enabled = true;
+    this._activeVoices = 0;
 
-    const sr = this.ctx.sampleRate;
+    const sr = this.ctx.sampleRate || 44100;
     this.combustionCurve = buildCombustionCurve(1024);
 
     // 1. Cinema Studio Master Chain:
@@ -212,17 +321,17 @@ export class SpatialForestAudio {
 
     const dcHpf = this.ctx.createBiquadFilter();
     dcHpf.type = 'highpass';
-    dcHpf.frequency.value = 24;
+    dcHpf.frequency.value = this._safeFreq(24);
     dcHpf.Q.value = 0.7;
 
     const subShelf = this.ctx.createBiquadFilter();
     subShelf.type = 'lowshelf';
-    subShelf.frequency.value = 68;
+    subShelf.frequency.value = this._safeFreq(68);
     subShelf.gain.value = 1.6;
 
     const airShelf = this.ctx.createBiquadFilter();
     airShelf.type = 'highshelf';
-    airShelf.frequency.value = 9200;
+    airShelf.frequency.value = this._safeFreq(9200);
     airShelf.gain.value = 1.3;
 
     this.masterInBus = this.ctx.createGain();
@@ -263,8 +372,15 @@ export class SpatialForestAudio {
     this.valleyReverbSend = this.ctx.createGain();
     this.valleyReverbSend.gain.value = 0.12;
 
+    this._masterNodes = [
+      this.masterGain, this.limiter, this.compressor, this.warmthShaper,
+      dcHpf, subShelf, airShelf, this.masterInBus,
+      this.sfxBus, this.ambienceBus, this.vehicleBus, this.uiBus,
+      this.roomReverbSend, this.spaReverbSend, this.cavernReverbSend, this.valleyReverbSend,
+    ];
+
     try {
-      // Space 1: Warm Hinoki Timber Room (0.68s, close early wall reflections)
+      // Space 1: Warm Hinoki Timber Room (0.72s, close early wall reflections)
       const roomConv = this.ctx.createConvolver();
       roomConv.buffer = buildPhysicalIR(this.ctx, {
         durationSec: 0.72, lowDecay: 2.3, highDecay: 5.0, splitHz: 1450, lpfHz: 4600, gainScale: 0.56,
@@ -311,11 +427,17 @@ export class SpatialForestAudio {
       this.valleyReverbSend.connect(valleyConv);
       valleyConv.connect(this.valleyWetGain);
       this.valleyWetGain.connect(this.masterInBus);
+
+      this._masterNodes.push(
+        roomConv, this.roomWetGain, spaConv, this.spaWetGain,
+        cavernConv, this.cavernWetGain, valleyConv, this.valleyWetGain,
+      );
     } catch (_) {
       this.roomWetGain = this.ctx.createGain();
       this.spaWetGain = this.ctx.createGain();
       this.cavernWetGain = this.ctx.createGain();
       this.valleyWetGain = this.ctx.createGain();
+      this._masterNodes.push(this.roomWetGain, this.spaWetGain, this.cavernWetGain, this.valleyWetGain);
     }
 
     // 3. Generate 7 High-Definition Stereo Noise & Micro-Physics Buffers
@@ -327,6 +449,98 @@ export class SpatialForestAudio {
     this._initInteriorAmbienceLayers();
   }
 
+  dispose() {
+    for (const id of this._pendingTimers) {
+      clearTimeout(id);
+    }
+    this._pendingTimers.clear();
+
+    for (let i = 0; i < this._loopSources.length; i++) {
+      const src = this._loopSources[i];
+      if (!src) continue;
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
+    }
+    this._loopSources = [];
+
+    for (let i = 0; i < this._loopNodes.length; i++) {
+      const n = this._loopNodes[i];
+      if (n && typeof n.disconnect === 'function') {
+        try { n.disconnect(); } catch (_) {}
+      }
+    }
+    this._loopNodes = [];
+
+    for (let i = 0; i < this._masterNodes.length; i++) {
+      const n = this._masterNodes[i];
+      if (n && typeof n.disconnect === 'function') {
+        try { n.disconnect(); } catch (_) {}
+      }
+    }
+    this._masterNodes = [];
+
+    const oldCtx = this.ctx;
+    this.ctx = null;
+    this.enabled = false;
+    this._activeVoices = 0;
+
+    this.masterGain = null;
+    this.compressor = null;
+    this.limiter = null;
+    this.warmthShaper = null;
+    this.masterInBus = null;
+    this.sfxBus = null;
+    this.ambienceBus = null;
+    this.vehicleBus = null;
+    this.uiBus = null;
+    this.roomReverbSend = null;
+    this.spaReverbSend = null;
+    this.cavernReverbSend = null;
+    this.valleyReverbSend = null;
+    this.roomWetGain = null;
+    this.spaWetGain = null;
+    this.cavernWetGain = null;
+    this.valleyWetGain = null;
+
+    this.whiteBuf = null;
+    this.pinkBuf = null;
+    this.brownBuf = null;
+    this.crackleBuf = null;
+    this.dropletBuf = null;
+    this.gritBuf = null;
+    this.foliageBuf = null;
+    this.noiseBuffer = null;
+
+    this.windFilterL = null;
+    this.windFilterR = null;
+    this.windGain = null;
+    this.leafFilter = null;
+    this.leafGain = null;
+    this.riverLowFilter = null;
+    this.riverMidFilter = null;
+    this.riverHighFilter = null;
+    this.riverGain = null;
+    this.riverBubbleGain = null;
+    this.springFilter = null;
+    this.springGain = null;
+    this.fireCrackleGain = null;
+    this.fireRumbleGain = null;
+    this.spaGain = null;
+    this.hvacGain = null;
+    this.hvacFilter = null;
+    this.rainFilter = null;
+    this.rainRoofFilter = null;
+    this.rainGain = null;
+    this.rainRoofGain = null;
+    this.engineNodes = null;
+    this.elvNodes = null;
+    this.airNodes = null;
+
+    if (oldCtx && oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
+      try { oldCtx.close().catch(() => {}); } catch (_) {}
+    }
+  }
+
   _buildImpulseResponse(durationSec, decayPower, lpfHz) {
     return buildPhysicalIR(this.ctx, {
       durationSec, lowDecay: decayPower, highDecay: decayPower * 1.9, lpfHz,
@@ -334,18 +548,19 @@ export class SpatialForestAudio {
   }
 
   _buildNoiseBuffers(sr) {
-    const len3 = Math.floor(sr * 3.0);
-    const len4 = Math.floor(sr * 4.0);
+    const safeSr = clamp(sr, 8000, 192000);
+    const len3 = Math.max(2048, Math.floor(safeSr * 3.0));
+    const len4 = Math.max(2048, Math.floor(safeSr * 4.0));
 
     // Stereo White Noise
-    this.whiteBuf = this.ctx.createBuffer(2, len3, sr);
+    this.whiteBuf = this.ctx.createBuffer(2, len3, safeSr);
     for (let ch = 0; ch < 2; ch++) {
       const d = this.whiteBuf.getChannelData(ch);
       for (let i = 0; i < len3; i++) d[i] = Math.random() * 2 - 1;
     }
 
     // Stereo Pink Noise (Paul Kellet 7-pole approximation — ultra-smooth natural 1/f spectrum!)
-    this.pinkBuf = this.ctx.createBuffer(2, len4, sr);
+    this.pinkBuf = this.ctx.createBuffer(2, len4, safeSr);
     for (let ch = 0; ch < 2; ch++) {
       const d = this.pinkBuf.getChannelData(ch);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
@@ -363,7 +578,7 @@ export class SpatialForestAudio {
     }
 
     // Stereo Brown Noise (Deep organic low-frequency rumble)
-    this.brownBuf = this.ctx.createBuffer(2, len4, sr);
+    this.brownBuf = this.ctx.createBuffer(2, len4, safeSr);
     for (let ch = 0; ch < 2; ch++) {
       const d = this.brownBuf.getChannelData(ch);
       let last = 0;
@@ -376,7 +591,7 @@ export class SpatialForestAudio {
     this.noiseBuffer = this.brownBuf;
 
     // Stochastic Micro-Crackle Buffer (for hearth wood crackle & embers)
-    this.crackleBuf = this.ctx.createBuffer(2, len3, sr);
+    this.crackleBuf = this.ctx.createBuffer(2, len3, safeSr);
     for (let ch = 0; ch < 2; ch++) {
       const d = this.crackleBuf.getChannelData(ch);
       let decay = 0;
@@ -404,7 +619,7 @@ export class SpatialForestAudio {
 
     this.windFilterL = this.ctx.createBiquadFilter();
     this.windFilterL.type = 'lowpass';
-    this.windFilterL.frequency.value = 185;
+    this.windFilterL.frequency.value = this._safeFreq(185);
     this.windFilterL.Q.value = 1.1;
 
     // Organic gentle mountain breeze LFO (strictly modulates filter frequency — NEVER gain above mute!)
@@ -424,6 +639,8 @@ export class SpatialForestAudio {
     this.windFilterL.connect(this.windGain);
     this.windGain.connect(this.ambienceBus);
     windSrc.start();
+    this._trackLoop(windSrc, this.windFilterL, this.windGain);
+    this._trackLoop(lfo, lfoGain);
 
     // Canopy Leaf Shimmer (soft high-mid rustle heard mainly outdoors in breeze — NO tonal oscillators!)
     const leafSrc = this.ctx.createBufferSource();
@@ -431,7 +648,7 @@ export class SpatialForestAudio {
     leafSrc.loop = true;
     this.leafFilter = this.ctx.createBiquadFilter();
     this.leafFilter.type = 'bandpass';
-    this.leafFilter.frequency.value = 1650;
+    this.leafFilter.frequency.value = this._safeFreq(1650);
     this.leafFilter.Q.value = 0.65;
 
     const leafLfo = this.ctx.createOscillator();
@@ -448,6 +665,8 @@ export class SpatialForestAudio {
     this.leafFilter.connect(this.leafGain);
     this.leafGain.connect(this.ambienceBus);
     leafSrc.start(0, 1.3);
+    this._trackLoop(leafSrc, this.leafFilter, this.leafGain);
+    this._trackLoop(leafLfo, leafLfoG);
   }
 
   _initRiverAndSpringLayers() {
@@ -458,7 +677,7 @@ export class SpatialForestAudio {
 
     const rivLow = this.ctx.createBiquadFilter();
     rivLow.type = 'lowpass';
-    rivLow.frequency.value = 195;
+    rivLow.frequency.value = this._safeFreq(195);
     rivLow.Q.value = 0.5;
     this.riverLowFilter = rivLow;
 
@@ -468,7 +687,7 @@ export class SpatialForestAudio {
 
     const rivMid = this.ctx.createBiquadFilter();
     rivMid.type = 'bandpass';
-    rivMid.frequency.value = 520;
+    rivMid.frequency.value = this._safeFreq(520);
     rivMid.Q.value = 0.42;
     this.riverMidFilter = rivMid;
 
@@ -484,7 +703,7 @@ export class SpatialForestAudio {
 
     const rivHi = this.ctx.createBiquadFilter();
     rivHi.type = 'lowpass';
-    rivHi.frequency.value = 1550;
+    rivHi.frequency.value = this._safeFreq(1550);
     rivHi.Q.value = 0.4;
     this.riverHighFilter = rivHi;
 
@@ -501,6 +720,9 @@ export class SpatialForestAudio {
     this.riverGain.connect(this.ambienceBus);
     rivSrc.start(0, 0.7);
     rivMidSrc.start(0, 1.9);
+    this._trackLoop(rivSrc, rivLow, lowG, this.riverGain);
+    this._trackLoop(rivMidSrc, rivMid, midG, rivHi, hiG);
+    this._trackLoop(curLfo, curLfoG);
 
     // Subtle Close-Range Soft Water Lapping Layer (dry, low-volume, ZERO eerie valley reverb!)
     const bubSrc = this.ctx.createBufferSource();
@@ -508,7 +730,7 @@ export class SpatialForestAudio {
     bubSrc.loop = true;
     const bubLp = this.ctx.createBiquadFilter();
     bubLp.type = 'lowpass';
-    bubLp.frequency.value = 980;
+    bubLp.frequency.value = this._safeFreq(980);
     bubLp.Q.value = 0.55;
     this.riverBubbleGain = this.ctx.createGain();
     this.riverBubbleGain.gain.value = 0.0;
@@ -516,6 +738,7 @@ export class SpatialForestAudio {
     bubLp.connect(this.riverBubbleGain);
     this.riverBubbleGain.connect(this.ambienceBus);
     bubSrc.start(0, 0.4);
+    this._trackLoop(bubSrc, bubLp, this.riverBubbleGain);
 
     // Village Bamboo Spring Well / B3F Spa Gentle Warm Water Trickle
     const spSrc = this.ctx.createBufferSource();
@@ -523,7 +746,7 @@ export class SpatialForestAudio {
     spSrc.loop = true;
     this.springFilter = this.ctx.createBiquadFilter();
     this.springFilter.type = 'lowpass';
-    this.springFilter.frequency.value = 820;
+    this.springFilter.frequency.value = this._safeFreq(820);
     this.springFilter.Q.value = 0.5;
     this.springGain = this.ctx.createGain();
     this.springGain.gain.value = 0.0;
@@ -531,6 +754,7 @@ export class SpatialForestAudio {
     this.springFilter.connect(this.springGain);
     this.springGain.connect(this.ambienceBus);
     spSrc.start(0, 0.2);
+    this._trackLoop(spSrc, this.springFilter, this.springGain);
   }
 
   _initInteriorAmbienceLayers() {
@@ -540,7 +764,7 @@ export class SpatialForestAudio {
     fireCrk.loop = true;
     const fireBp = this.ctx.createBiquadFilter();
     fireBp.type = 'bandpass';
-    fireBp.frequency.value = 2400;
+    fireBp.frequency.value = this._safeFreq(2400);
     fireBp.Q.value = 0.85;
     this.fireCrackleGain = this.ctx.createGain();
     this.fireCrackleGain.gain.value = 0.0;
@@ -549,19 +773,21 @@ export class SpatialForestAudio {
     this.fireCrackleGain.connect(this.ambienceBus);
     this.fireCrackleGain.connect(this.roomReverbSend);
     fireCrk.start(0, 1.1);
+    this._trackLoop(fireCrk, fireBp, this.fireCrackleGain);
 
     const fireRmb = this.ctx.createBufferSource();
     fireRmb.buffer = this.brownBuf;
     fireRmb.loop = true;
     const fireLp = this.ctx.createBiquadFilter();
     fireLp.type = 'lowpass';
-    fireLp.frequency.value = 135;
+    fireLp.frequency.value = this._safeFreq(135);
     this.fireRumbleGain = this.ctx.createGain();
     this.fireRumbleGain.gain.value = 0.0;
     fireRmb.connect(fireLp);
     fireLp.connect(this.fireRumbleGain);
     this.fireRumbleGain.connect(this.ambienceBus);
     fireRmb.start(0, 2.1);
+    this._trackLoop(fireRmb, fireLp, this.fireRumbleGain);
 
     // Underground Lab / SILO-40 Architectural Ventilation Hum (soft low airflow — never beepy!)
     const hvacSrc = this.ctx.createBufferSource();
@@ -569,7 +795,7 @@ export class SpatialForestAudio {
     hvacSrc.loop = true;
     this.hvacFilter = this.ctx.createBiquadFilter();
     this.hvacFilter.type = 'bandpass';
-    this.hvacFilter.frequency.value = 92;
+    this.hvacFilter.frequency.value = this._safeFreq(92);
     this.hvacFilter.Q.value = 1.6;
     this.hvacGain = this.ctx.createGain();
     this.hvacGain.gain.value = 0.0;
@@ -577,6 +803,7 @@ export class SpatialForestAudio {
     this.hvacFilter.connect(this.hvacGain);
     this.hvacGain.connect(this.ambienceBus);
     hvacSrc.start(0, 0.4);
+    this._trackLoop(hvacSrc, this.hvacFilter, this.hvacGain);
 
     // B3F Sauna & Thermal Spa Warm Ambient Steam Shimmer
     const spaSrc = this.ctx.createBufferSource();
@@ -584,7 +811,7 @@ export class SpatialForestAudio {
     spaSrc.loop = true;
     const spaBp = this.ctx.createBiquadFilter();
     spaBp.type = 'bandpass';
-    spaBp.frequency.value = 720;
+    spaBp.frequency.value = this._safeFreq(720);
     spaBp.Q.value = 0.8;
     this.spaGain = this.ctx.createGain();
     this.spaGain.gain.value = 0.0;
@@ -593,21 +820,28 @@ export class SpatialForestAudio {
     this.spaGain.connect(this.ambienceBus);
     if (this.spaReverbSend) this.spaGain.connect(this.spaReverbSend);
     spaSrc.start(0, 1.9);
+    this._trackLoop(spaSrc, spaBp, this.spaGain);
   }
 
-  _connectSfx(node, pan = 0, reverbAmt = 0.25, spaceOverride = null) {
+  _connectSfx(node, pan = 0, reverbAmt = 0.25, spaceOverride = null, cleanupList = null) {
+    if (!this._isAudioReady() || !node || !this.sfxBus) return [];
+    const created = [];
+    const safePan = clamp(pan, -0.9, 0.9);
+    const safeRev = clamp(reverbAmt, 0, 2.0);
     let tail = node;
-    if (typeof this.ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.005) {
+    if (typeof this.ctx.createStereoPanner === 'function' && Math.abs(safePan) > 0.005) {
       const p = this.ctx.createStereoPanner();
-      p.pan.value = clamp(pan, -0.9, 0.9);
+      p.pan.value = safePan;
       node.connect(p);
       tail = p;
+      created.push(p);
     }
     tail.connect(this.sfxBus);
-    if (reverbAmt > 0.01 && this.roomReverbSend) {
+    if (safeRev > 0.01 && this.roomReverbSend) {
       const send = this.ctx.createGain();
-      send.gain.value = reverbAmt;
+      send.gain.value = safeRev;
       tail.connect(send);
+      created.push(send);
       if (spaceOverride === 'valley' && this.valleyReverbSend) {
         send.connect(this.valleyReverbSend);
       } else if (spaceOverride === 'spa' && this.spaReverbSend) {
@@ -624,34 +858,53 @@ export class SpatialForestAudio {
         if (this.valleyReverbSend) send.connect(this.valleyReverbSend);
       }
     }
+    if (Array.isArray(cleanupList)) {
+      for (let i = 0; i < created.length; i++) cleanupList.push(created[i]);
+    }
+    return created;
   }
 
-  toggleMute() {
-    if (!this.ctx) this.init();
-    this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0.0 : 0.94, this.ctx.currentTime, 0.06);
+  setMuted(muted) {
+    const wantMuted = Boolean(muted);
+    this.muted = wantMuted;
+    if (!wantMuted) {
+      if (!this._isAudioReady()) this.init();
+      if (this._isAudioReady()) {
+        if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+        if (this.masterGain) {
+          this.masterGain.gain.setTargetAtTime(0.94, this.ctx.currentTime, 0.06);
+        }
+      }
+      return !this.muted;
+    }
+    if (this._isAudioReady() && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.04);
     }
     return !this.muted;
   }
 
+  toggleMute() {
+    return this.setMuted(!this.muted);
+  }
+
   setAcousticZone(zone = 'wood_room') {
-    if (!this.ctx || !this.roomWetGain || !this.cavernWetGain) return;
-    if (zone === this._lastAcousticZone) return;
-    this._lastAcousticZone = zone;
+    if (!this._isAudioReady() || !this.roomWetGain || !this.cavernWetGain) return;
+    const safeZone = typeof zone === 'string' && zone ? zone : 'wood_room';
+    if (safeZone === this._lastAcousticZone) return;
+    this._lastAcousticZone = safeZone;
     const t = this.ctx.currentTime;
     let roomW = 0.28, spaW = 0.03, cavW = 0.02, valW = 0.06;
-    if (zone === 'outdoor') {
+    if (safeZone === 'outdoor') {
       roomW = 0.04; spaW = 0.01; cavW = 0.01; valW = 0.36;
-    } else if (zone === 'wood_room') {
+    } else if (safeZone === 'wood_room') {
       roomW = 0.36; spaW = 0.02; cavW = 0.01; valW = 0.04;
-    } else if (zone === 'stone_bath' || zone === 'garage') {
+    } else if (safeZone === 'stone_bath' || safeZone === 'garage') {
       roomW = 0.14; spaW = 0.46; cavW = 0.08; valW = 0.02;
-    } else if (zone === 'basement_lab') {
+    } else if (safeZone === 'basement_lab') {
       roomW = 0.16; spaW = 0.28; cavW = 0.24; valW = 0.01;
-    } else if (zone === 'silo_cavern' || zone === 'cavern') {
+    } else if (safeZone === 'silo_cavern' || safeZone === 'cavern') {
       roomW = 0.10; spaW = 0.16; cavW = 0.64; valW = 0.01;
-    } else if (zone === 'vehicle_cabin' || zone === 'metal_cabin' || zone === 'airship_cabin') {
+    } else if (safeZone === 'vehicle_cabin' || safeZone === 'metal_cabin' || safeZone === 'airship_cabin') {
       roomW = 0.14; spaW = 0.05; cavW = 0.01; valW = 0.12;
     }
     this.roomWetGain.gain.setTargetAtTime(roomW, t, 0.25);
@@ -665,11 +918,11 @@ export class SpatialForestAudio {
    */
   updateOcclusion(openness) {
     this._lastOpenness = clamp(openness, 0, 1);
-    if (!this.ctx || !this.windFilterL || !this.windGain) return;
+    if (!this._isAudioReady() || !this.windFilterL || !this.windGain) return;
     const t = this.ctx.currentTime;
-    const stormBoost = this._lastStormIntensity;
-    const altBoost = clamp(((this._envState.altitudeASL || 320) - 550) / 800, 0, 1);
-    const freq = 145 + this._lastOpenness * 520 + stormBoost * 340 * this._lastOpenness + altBoost * 240;
+    const stormBoost = clamp(this._lastStormIntensity, 0, 1);
+    const altBoost = clamp((finiteOr(this._envState.altitudeASL, 320) - 550) / 800, 0, 1);
+    const freq = this._safeFreq(145 + this._lastOpenness * 520 + stormBoost * 340 * this._lastOpenness + altBoost * 240);
     const gain = (0.040 + this._lastOpenness * 0.095) * (1.0 + stormBoost * 0.85 + altBoost * 0.45);
     this.windFilterL.frequency.setTargetAtTime(freq, t, 0.22);
     this.windGain.gain.setTargetAtTime(gain, t, 0.22);
@@ -686,22 +939,26 @@ export class SpatialForestAudio {
    * sauna spa, underground HVAC, landslides, 4-space reverb, & rich living micro-events!
    */
   updateEnvironment(dt, state = {}) {
-    if (!this.ctx || this.muted) return;
+    if (!this._isAudioReady()) return;
+    const st = (state && typeof state === 'object') ? state : {};
+    const safeDt = (Number.isFinite(dt) && dt > 0) ? Math.min(dt, 0.25) : 0;
     const t = this.ctx.currentTime;
-    Object.assign(this._envState, state);
+    Object.assign(this._envState, st);
 
-    if (state.acousticZone) this.setAcousticZone(state.acousticZone);
+    if (st.acousticZone) this.setAcousticZone(st.acousticZone);
 
+    // Always keep continuous ambient gains synced even while muted (masterGain is 0.0),
+    // preventing stale location ambience from blasting when the user later unmutes.
     // 1. Mountain River & Stream Proximity (Realistic near-field rolloff — completely silent away from river!)
-    const rDist = state.riverDist ?? 999;
-    const rFlow = clamp(state.riverFlowBoost ?? 0, 0, 1.5);
+    const rDist = Math.max(0, finiteOr(st.riverDist, 999));
+    const rFlow = clamp(st.riverFlowBoost ?? 0, 0, 1.5);
     const rAtten = rDist < 85 ? (1.0 / (1.0 + Math.pow(Math.max(0, rDist - 3) / 13.5, 2.25))) : 0.0;
     const occFactor = 0.14 + 0.86 * this._lastOpenness;
     if (this.riverGain) {
       const rTarget = rAtten * occFactor * (0.052 + rFlow * 0.028);
       this.riverGain.gain.setTargetAtTime(rTarget, t, 0.24);
       if (this.riverMidFilter) {
-        this.riverMidFilter.frequency.setTargetAtTime(420 + rAtten * 240 + rFlow * 140, t, 0.28);
+        this.riverMidFilter.frequency.setTargetAtTime(this._safeFreq(420 + rAtten * 240 + rFlow * 140), t, 0.28);
       }
       if (this.riverBubbleGain) {
         this.riverBubbleGain.gain.setTargetAtTime(rAtten * rAtten * occFactor * 0.016, t, 0.24);
@@ -709,15 +966,15 @@ export class SpatialForestAudio {
     }
 
     // 2. Village Bamboo Spring Well / B3F Hydrotherapy Gentle Trickle
-    const sDist = state.springDist ?? 999;
+    const sDist = Math.max(0, finiteOr(st.springDist, 999));
     const sAtten = sDist < 18 ? (1.0 / (1.0 + Math.pow(sDist / 4.2, 2.2))) : 0.0;
-    const spaWater = state.inSpa ? 0.22 : 0.0;
+    const spaWater = st.inSpa ? 0.22 : 0.0;
     if (this.springGain) {
       this.springGain.gain.setTargetAtTime(Math.max(sAtten * 0.042, spaWater * 0.032), t, 0.28);
     }
 
     // 3. Fireplace & Irori Hearth Crackle
-    const fDist = state.fireDist ?? 999;
+    const fDist = Math.max(0, finiteOr(st.fireDist, 999));
     const fAtten = fDist < 18 ? (1.0 / (1.0 + Math.pow(fDist / 3.4, 1.7))) : 0.0;
     if (this.fireCrackleGain && this.fireRumbleGain) {
       this.fireCrackleGain.gain.setTargetAtTime(fAtten * 0.22, t, 0.18);
@@ -726,34 +983,35 @@ export class SpatialForestAudio {
 
     // 4. B3F Finnish Sauna Warmth & Steam Room Tone
     if (this.spaGain) {
-      this.spaGain.gain.setTargetAtTime(state.inSpa ? 0.048 : 0.0, t, 0.30);
+      this.spaGain.gain.setTargetAtTime(st.inSpa ? 0.048 : 0.0, t, 0.30);
     }
 
     // 5. Underground B2F–B4F & SILO-40 Architectural Ventilation Hum
     if (this.hvacGain && this.hvacFilter) {
-      const uGain = state.inSiloCavern ? 0.068 : (state.inUnderground ? 0.040 : 0.0);
+      const uGain = st.inSiloCavern ? 0.068 : (st.inUnderground ? 0.040 : 0.0);
       this.hvacGain.gain.setTargetAtTime(uGain, t, 0.35);
-      this.hvacFilter.frequency.setTargetAtTime(state.inSiloCavern ? 72 : 108, t, 0.35);
+      this.hvacFilter.frequency.setTargetAtTime(this._safeFreq(st.inSiloCavern ? 72 : 108), t, 0.35);
     }
 
-    // 6. Active Storm Landslide Rockfall Rumble
-    const lsNear = state.landslideNear ?? 0;
-    if (lsNear > 0.15 && t - this._lastLandslideTime > 2.2) {
-      this._lastLandslideTime = t;
+    if (this.muted) return;
+
+    // 6. Active Storm Landslide Rockfall Rumble (cooldown enforced inside playLandslideRumble)
+    const lsNear = clamp(st.landslideNear ?? 0, 0, 1.5);
+    if (lsNear > 0.15) {
       this.playLandslideRumble(lsNear);
     }
 
-    const altASL = state.altitudeASL ?? 320;
-    const shrineDist = state.shrineDist ?? 999;
-    const compoundDist = state.compoundDist ?? 999;
+    const altASL = finiteOr(st.altitudeASL, 320);
+    const shrineDist = Math.max(0, finiteOr(st.shrineDist, 999));
+    const compoundDist = Math.max(0, finiteOr(st.compoundDist, 999));
 
     // 7. Living Japanese Forest Wildlife Ecosystem (Organic, Rare, Strictly Zero High-Pitched Beeps!)
-    if (this._lastOpenness > 0.42 && this._lastStormIntensity < 0.25 && !state.inUnderground && !state.inSiloCavern) {
-      this._wildlifeTimer -= dt;
+    if (this._lastOpenness > 0.42 && this._lastStormIntensity < 0.25 && !st.inUnderground && !st.inSiloCavern) {
+      this._wildlifeTimer -= safeDt;
       if (this._wildlifeTimer <= 0) {
         this._wildlifeTimer = randRange(8.5, 19.5);
         const pan = randRange(-0.82, 0.82);
-        if (state.isNight) {
+        if (st.isNight) {
           const r = Math.random();
           if (rDist < 55 && r < 0.34) this.playFrogChorus(pan);
           else if (r < 0.62) this.playOwlHoot(pan);
@@ -774,12 +1032,12 @@ export class SpatialForestAudio {
     }
 
     // 8. Living Environmental Micro-Events (Alpine Gusts, Bridges, Pinecones, Tree Creaks, Furin, Shrine)
-    if (this._lastOpenness > 0.35 && !state.inUnderground && !state.inSiloCavern) {
-      this._ambientEventTimer -= dt;
+    if (this._lastOpenness > 0.35 && !st.inUnderground && !st.inSiloCavern) {
+      this._ambientEventTimer -= safeDt;
       if (this._ambientEventTimer <= 0) {
         this._ambientEventTimer = randRange(9.0, 18.0);
         const pan = randRange(-0.78, 0.78);
-        if (state.onBridge && (this._lastStormIntensity > 0.15 || altASL > 420)) {
+        if (st.onBridge && (this._lastStormIntensity > 0.15 || altASL > 420)) {
           this.playBridgeCableHum(0.45 + this._lastStormIntensity * 0.55);
         } else if (altASL > 920) {
           if (Math.random() < 0.55) this.playSnowBlizzardWhip(0.55 + this._lastStormIntensity * 0.45);
@@ -802,8 +1060,8 @@ export class SpatialForestAudio {
     }
 
     // 9. Authentic Suginosato Bamboo Shishi-Odoshi Water Cycle
-    if (sDist < 42 && !state.inUnderground) {
-      this._shishiTimer -= dt;
+    if (sDist < 42 && !st.inUnderground) {
+      this._shishiTimer -= safeDt;
       if (this._shishiTimer <= 0) {
         this._shishiTimer = randRange(15.0, 23.0);
         this.playShishiOdoshi(randRange(-0.4, 0.4), clamp(1.0 - sDist / 42, 0.2, 0.95));
@@ -811,8 +1069,8 @@ export class SpatialForestAudio {
     }
 
     // 10. Storm Micro-Texture Events (Leaf Drizzle, Metal/Timber Hail Patter, Distant Valley Rumble, Eave Drips)
-    if (this._lastStormIntensity > 0.18 && !state.inUnderground && !state.inSiloCavern) {
-      this._stormMicroTimer -= dt;
+    if (this._lastStormIntensity > 0.18 && !st.inUnderground && !st.inSiloCavern) {
+      this._stormMicroTimer -= safeDt;
       if (this._stormMicroTimer <= 0) {
         this._stormMicroTimer = randRange(2.8, 6.2);
         if (this._lastOpenness > 0.65) {
@@ -825,7 +1083,7 @@ export class SpatialForestAudio {
           }
         } else {
           if (this._lastStormIntensity > 0.62 && Math.random() < 0.45) {
-            this.playHailPatter(state.roofKind || 'metal', this._lastStormIntensity * 0.85);
+            this.playHailPatter(st.roofKind || 'metal', this._lastStormIntensity * 0.85);
           } else {
             this.playGlassRainDrip(randRange(-0.65, 0.65));
           }
@@ -835,13 +1093,13 @@ export class SpatialForestAudio {
 
     // 11. Living Traditional Interior & Underground Micro-Events
     if (this._lastOpenness < 0.45) {
-      this._interiorTimer -= dt;
+      this._interiorTimer -= safeDt;
       if (this._interiorTimer <= 0) {
         this._interiorTimer = randRange(11.0, 22.0);
         const pan = randRange(-0.65, 0.65);
-        if (state.inSpa) {
+        if (st.inSpa) {
           this.playSpaWaterLadle(pan);
-        } else if (state.inUnderground && !state.inSiloCavern) {
+        } else if (st.inUnderground && !st.inSiloCavern) {
           this.playGeneratorThrob(0.55);
         } else if (fDist < 10) {
           this.playKettleSimmer(clamp(1.0 - fDist / 10, 0.25, 0.95));
@@ -858,19 +1116,20 @@ export class SpatialForestAudio {
   // =========================================================================
 
   playFootstep(surface = 'wood', opts = {}) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
 
     // Delegate the 6 V4 hyper-realistic outdoor biome surfaces
-    if (surface === 'snow') return this.playFootstepSnow(opts);
-    if (surface === 'mud') return this.playFootstepMud(opts);
-    if (surface === 'leaves') return this.playFootstepLeaves(opts);
-    if (surface === 'moss') return this.playFootstepMoss(opts);
-    if (surface === 'asphalt') return this.playFootstepAsphalt(opts);
-    if (surface === 'sand') return this.playFootstepSand(opts);
+    if (surface === 'snow') return this.playFootstepSnow(o);
+    if (surface === 'mud') return this.playFootstepMud(o);
+    if (surface === 'leaves') return this.playFootstepLeaves(o);
+    if (surface === 'moss') return this.playFootstepMoss(o);
+    if (surface === 'asphalt') return this.playFootstepAsphalt(o);
+    if (surface === 'sand') return this.playFootstepSand(o);
 
     const t = this.ctx.currentTime;
-    const sprint = Boolean(opts.sprint);
-    const crouch = Boolean(opts.crouch);
+    const sprint = Boolean(o.sprint);
+    const crouch = Boolean(o.crouch);
     const velScale = crouch ? 0.56 : (sprint ? 1.32 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.14;
@@ -882,19 +1141,19 @@ export class SpatialForestAudio {
       spl.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1240 * pitchJitter, t);
-      bp.frequency.exponentialRampToValueAtTime(420, t + 0.26);
+      bp.frequency.setValueAtTime(this._safeFreq(1240 * pitchJitter), t);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(420), t + 0.26);
       bp.Q.value = 1.05;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(0.145 * velScale, t + 0.018);
       g.gain.exponentialRampToValueAtTime(0.0005, t + 0.28);
       spl.connect(bp); bp.connect(g);
-      this._connectSfx(g, pan, 0.24, 'valley');
-      spl.start(t, randRange(0, 2.2), 0.30);
+      this._connectAndTrack(spl, g, [spl, bp, g], pan, 0.24, 'valley');
+      this._startBufferSafe(spl, this.pinkBuf, t, 0.30);
 
       playGranularScatter(this, {
-        buffer: this.dropletBuf || this.crackleBuf,
+        buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
         startTime: t + 0.03,
         count: sprint ? 9 : 6, spreadSec: 0.19,
         grainDurLo: 0.016, grainDurHi: 0.042,
@@ -944,7 +1203,7 @@ export class SpatialForestAudio {
     if (surface === 'gravel') {
       // Upgraded 9-grain crushed forestry gravel crunch (heel press + rolling pebble scatter)
       playGranularScatter(this, {
-        buffer: this.gritBuf || this.crackleBuf,
+        buffer: this.gritBuf || this.crackleBuf || this.pinkBuf,
         startTime: t,
         count: sprint ? 11 : 8, spreadSec: 0.125,
         grainDurLo: 0.010, grainDurHi: 0.028,
@@ -960,7 +1219,7 @@ export class SpatialForestAudio {
       lg.gain.setValueAtTime(0.068 * velScale, t);
       lg.gain.exponentialRampToValueAtTime(0.0005, t + 0.085);
       lo.connect(lg);
-      this._connectSfx(lg, pan, 0.14, 'valley');
+      this._connectAndTrack(lo, lg, [lo, lg], pan, 0.14, 'valley');
       lo.start(t); lo.stop(t + 0.095);
       return;
     }
@@ -971,58 +1230,61 @@ export class SpatialForestAudio {
       swish.buffer = this.pinkBuf;
       const hp = this.ctx.createBiquadFilter();
       hp.type = 'bandpass';
-      hp.frequency.setValueAtTime(2600 * pitchJitter, t);
-      hp.frequency.linearRampToValueAtTime(1600, t + 0.14);
+      hp.frequency.setValueAtTime(this._safeFreq(2600 * pitchJitter), t);
+      hp.frequency.linearRampToValueAtTime(this._safeFreq(1600), t + 0.14);
       hp.Q.value = 1.1;
       const sg = this.ctx.createGain();
       sg.gain.setValueAtTime(0.001, t);
       sg.gain.linearRampToValueAtTime(0.085 * velScale, t + 0.025);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       swish.connect(hp); hp.connect(sg);
-      this._connectSfx(sg, pan, 0.12);
-      swish.start(t, randRange(0, 3.0), 0.18);
+      this._connectAndTrack(swish, sg, [swish, hp, sg], pan, 0.12);
+      this._startBufferSafe(swish, this.pinkBuf, t, 0.18);
 
+      const padBuf = this.brownBuf || this.pinkBuf;
       const pad = this.ctx.createBufferSource();
-      pad.buffer = this.brownBuf;
+      pad.buffer = padBuf;
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 310;
+      lp.frequency.value = this._safeFreq(310);
       const pg = this.ctx.createGain();
       pg.gain.setValueAtTime(0.08 * velScale, t);
       pg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
       pad.connect(lp); lp.connect(pg);
-      this._connectSfx(pg, pan, 0.10);
-      pad.start(t, randRange(0, 3.0), 0.11);
+      this._connectAndTrack(pad, pg, [pad, lp, pg], pan, 0.10);
+      this._startBufferSafe(pad, padBuf, t, 0.11);
       return;
     }
 
     if (surface === 'wet_stone') {
       // Wet granite bath / sauna / shoreline step: crisp stone tap + wet sheen squelch
+      const tapBuf = this.whiteBuf || this.pinkBuf;
       const tap = this.ctx.createBufferSource();
-      tap.buffer = this.whiteBuf;
+      tap.buffer = tapBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1620 * pitchJitter;
+      bp.frequency.value = this._safeFreq(1620 * pitchJitter);
       bp.Q.value = 2.8;
       const tg = this.ctx.createGain();
       tg.gain.setValueAtTime(0.095 * velScale, t);
       tg.gain.exponentialRampToValueAtTime(0.001, t + 0.068);
       tap.connect(bp); bp.connect(tg);
-      this._connectSfx(tg, pan, 0.42);
-      tap.start(t, randRange(0, 2.3), 0.09);
+      this._connectAndTrack(tap, tg, [tap, bp, tg], pan, 0.42);
+      this._startBufferSafe(tap, tapBuf, t, 0.09);
 
+      const wetBuf = this.crackleBuf || this.pinkBuf;
       const wet = this.ctx.createBufferSource();
-      wet.buffer = this.crackleBuf;
+      wet.buffer = wetBuf;
       const wbp = this.ctx.createBiquadFilter();
       wbp.type = 'bandpass';
-      wbp.frequency.value = 3400 * pitchJitter;
+      wbp.frequency.value = this._safeFreq(3400 * pitchJitter);
       wbp.Q.value = 1.6;
       const wg = this.ctx.createGain();
       wg.gain.setValueAtTime(0.065 * velScale, t + 0.012);
       wg.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       wet.connect(wbp); wbp.connect(wg);
-      this._connectSfx(wg, pan, 0.36);
-      wet.start(t + 0.012, randRange(0, 2.3), 0.12);
+      this._connectAndTrack(wet, wg, [wet, wbp, wg], pan, 0.36);
+      this._startBufferSafe(wet, wetBuf, t + 0.012, 0.12);
       return;
     }
 
@@ -1032,14 +1294,14 @@ export class SpatialForestAudio {
       src.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1320 * pitchJitter;
+      bp.frequency.value = this._safeFreq(1320 * pitchJitter);
       bp.Q.value = 2.6;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.11 * velScale, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
       src.connect(bp); bp.connect(g);
-      this._connectSfx(g, pan, 0.34);
-      src.start(t, randRange(0, 3.0), 0.085);
+      this._connectAndTrack(src, g, [src, bp, g], pan, 0.34);
+      this._startBufferSafe(src, this.pinkBuf, t, 0.085);
 
       const body = this.ctx.createOscillator();
       const bg = this.ctx.createGain();
@@ -1049,7 +1311,7 @@ export class SpatialForestAudio {
       bg.gain.setValueAtTime(0.055 * velScale, t);
       bg.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
       body.connect(bg);
-      this._connectSfx(bg, pan, 0.25);
+      this._connectAndTrack(body, bg, [body, bg], pan, 0.25);
       body.start(t); body.stop(t + 0.06);
       return;
     }
@@ -1060,26 +1322,27 @@ export class SpatialForestAudio {
       src.buffer = this.pinkBuf;
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 420 * pitchJitter;
+      lp.frequency.value = this._safeFreq(420 * pitchJitter);
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.072 * velScale, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
       src.connect(lp); lp.connect(g);
-      this._connectSfx(g, pan, 0.22);
-      src.start(t, randRange(0, 3.0), 0.11);
+      this._connectAndTrack(src, g, [src, lp, g], pan, 0.22);
+      this._startBufferSafe(src, this.pinkBuf, t, 0.11);
 
+      const strawBuf = this.whiteBuf || this.pinkBuf;
       const straw = this.ctx.createBufferSource();
-      straw.buffer = this.whiteBuf;
+      straw.buffer = strawBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 3100 * pitchJitter;
+      bp.frequency.value = this._safeFreq(3100 * pitchJitter);
       bp.Q.value = 1.4;
       const sg = this.ctx.createGain();
       sg.gain.setValueAtTime(0.024 * velScale, t + 0.01);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
       straw.connect(bp); bp.connect(sg);
-      this._connectSfx(sg, pan, 0.15);
-      straw.start(t + 0.01, randRange(0, 2.2), 0.09);
+      this._connectAndTrack(straw, sg, [straw, bp, sg], pan, 0.15);
+      this._startBufferSafe(straw, strawBuf, t + 0.01, 0.09);
       return;
     }
 
@@ -1089,27 +1352,28 @@ export class SpatialForestAudio {
       loam.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 680 * pitchJitter;
+      bp.frequency.value = this._safeFreq(680 * pitchJitter);
       bp.Q.value = 0.9;
       const lg = this.ctx.createGain();
       lg.gain.setValueAtTime(0.115 * velScale, t);
       lg.gain.exponentialRampToValueAtTime(0.001, t + 0.125);
       loam.connect(bp); bp.connect(lg);
-      this._connectSfx(lg, pan, 0.15);
-      loam.start(t, randRange(0, 3.0), 0.14);
+      this._connectAndTrack(loam, lg, [loam, bp, lg], pan, 0.15);
+      this._startBufferSafe(loam, this.pinkBuf, t, 0.14);
 
+      const needBuf = this.crackleBuf || this.pinkBuf;
       const needles = this.ctx.createBufferSource();
-      needles.buffer = this.crackleBuf;
+      needles.buffer = needBuf;
       const nbp = this.ctx.createBiquadFilter();
       nbp.type = 'bandpass';
-      nbp.frequency.value = 2500 * pitchJitter;
+      nbp.frequency.value = this._safeFreq(2500 * pitchJitter);
       nbp.Q.value = 1.2;
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.075 * velScale, t + 0.015);
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       needles.connect(nbp); nbp.connect(ng);
-      this._connectSfx(ng, pan, 0.14);
-      needles.start(t + 0.015, randRange(0, 2.2), 0.12);
+      this._connectAndTrack(needles, ng, [needles, nbp, ng], pan, 0.14);
+      this._startBufferSafe(needles, needBuf, t + 0.015, 0.12);
       return;
     }
 
@@ -1122,21 +1386,21 @@ export class SpatialForestAudio {
     bg.gain.setValueAtTime(0.115 * velScale, t);
     bg.gain.exponentialRampToValueAtTime(0.001, t + 0.088);
     body.connect(bg);
-    this._connectSfx(bg, pan, 0.30);
+    this._connectAndTrack(body, bg, [body, bg], pan, 0.30);
     body.start(t); body.stop(t + 0.095);
 
     const heel = this.ctx.createBufferSource();
     heel.buffer = this.pinkBuf;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'bandpass';
-    lp.frequency.value = 540 * pitchJitter;
+    lp.frequency.value = this._safeFreq(540 * pitchJitter);
     lp.Q.value = 1.8;
     const hg = this.ctx.createGain();
     hg.gain.setValueAtTime(0.092 * velScale, t);
     hg.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
     heel.connect(lp); lp.connect(hg);
-    this._connectSfx(hg, pan, 0.28);
-    heel.start(t, randRange(0, 3.0), 0.095);
+    this._connectAndTrack(heel, hg, [heel, lp, hg], pan, 0.28);
+    this._startBufferSafe(heel, this.pinkBuf, t, 0.095);
 
     // Subtle occasional old-timber floorboard creak (max once every 4.5s)
     if (Math.random() < 0.14 && t - this._lastCreakTime > 4.5) {
@@ -1148,19 +1412,19 @@ export class SpatialForestAudio {
       crk.frequency.setValueAtTime(randRange(180, 270), t + 0.03);
       crk.frequency.linearRampToValueAtTime(randRange(125, 175), t + 0.19);
       cf.type = 'bandpass';
-      cf.frequency.value = 460;
+      cf.frequency.value = this._safeFreq(460);
       cf.Q.value = 4.2;
       cg.gain.setValueAtTime(0.001, t + 0.03);
       cg.gain.linearRampToValueAtTime(0.018 * velScale, t + 0.07);
       cg.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
       crk.connect(cf); cf.connect(cg);
-      this._connectSfx(cg, pan, 0.34);
+      this._connectAndTrack(crk, cg, [crk, cf, cg], pan, 0.34);
       crk.start(t + 0.03); crk.stop(t + 0.22);
     }
   }
 
   playStairStep(material = 'wood', ascending = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     this.playFootstep(material, { sprint: false });
     // Add hollow stair-stringer resonance
@@ -1173,12 +1437,12 @@ export class SpatialForestAudio {
     g.gain.setValueAtTime(0.065, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.10);
     res.connect(g);
-    this._connectSfx(g, 0, 0.36);
+    this._connectAndTrack(res, g, [res, g], 0, 0.36);
     res.start(t); res.stop(t + 0.11);
   }
 
   playJump(surface = 'earth') {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     this.playFootstep(surface, { sprint: true });
     // Fabric & upward air push whoosh
@@ -1186,25 +1450,25 @@ export class SpatialForestAudio {
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(420, t);
-    bp.frequency.exponentialRampToValueAtTime(1150, t + 0.14);
+    bp.frequency.setValueAtTime(this._safeFreq(420), t);
+    bp.frequency.exponentialRampToValueAtTime(this._safeFreq(1150), t + 0.14);
     bp.Q.value = 1.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.075, t + 0.03);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.12);
-    src.start(t, randRange(0, 2.8), 0.18);
+    this._connectAndTrack(src, g, [src, bp, g], 0, 0.12);
+    this._startBufferSafe(src, this.pinkBuf, t, 0.18);
   }
 
   playLand(surface = 'earth', impactNorm = 0.7) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const imp = clamp(impactNorm, 0.3, 1.3);
     this.playFootstep(surface, { sprint: true });
-    setTimeout(() => {
-      if (this.ctx && !this.muted) this.playFootstep(surface, { sprint: false });
+    this._scheduleTimeout(() => {
+      if (this._canSpawnVoice()) this.playFootstep(surface, { sprint: false });
     }, 42);
     // Low kinetic thump
     const th = this.ctx.createOscillator();
@@ -1215,27 +1479,27 @@ export class SpatialForestAudio {
     g.gain.setValueAtTime(0.14 * imp, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
     th.connect(g);
-    this._connectSfx(g, 0, 0.22);
+    this._connectAndTrack(th, g, [th, g], 0, 0.22);
     th.start(t); th.stop(t + 0.15);
   }
 
   playCrouch(down = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(down ? 980 : 620, t);
-    bp.frequency.linearRampToValueAtTime(down ? 520 : 1080, t + 0.16);
+    bp.frequency.setValueAtTime(this._safeFreq(down ? 980 : 620), t);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(down ? 520 : 1080), t + 0.16);
     bp.Q.value = 1.6;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.062, t + 0.035);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.14);
-    src.start(t, randRange(0, 2.8), 0.20);
+    this._connectAndTrack(src, g, [src, bp, g], 0, 0.14);
+    this._startBufferSafe(src, this.pinkBuf, t, 0.20);
   }
 
   // =========================================================================
@@ -1243,7 +1507,7 @@ export class SpatialForestAudio {
   // =========================================================================
 
   playDoor(kindOrIsPocket = false, isOpening = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const kind = typeof kindOrIsPocket === 'string'
       ? kindOrIsPocket
@@ -1251,20 +1515,21 @@ export class SpatialForestAudio {
 
     if (kind === 'k11_airlock') {
       // Pressurized aerospace cabin equalization whoosh + titanium servo slide + subtle chime
+      const hissBuf = this.whiteBuf || this.pinkBuf;
       const hiss = this.ctx.createBufferSource();
-      hiss.buffer = this.whiteBuf;
+      hiss.buffer = hissBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isOpening ? 2400 : 1200, t);
-      bp.frequency.exponentialRampToValueAtTime(isOpening ? 680 : 2100, t + 0.45);
+      bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 2400 : 1200), t);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(isOpening ? 680 : 2100), t + 0.45);
       bp.Q.value = 1.8;
       const hg = this.ctx.createGain();
       hg.gain.setValueAtTime(0.001, t);
       hg.gain.linearRampToValueAtTime(0.11, t + 0.05);
       hg.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
       hiss.connect(bp); bp.connect(hg);
-      this._connectSfx(hg, 0, 0.34);
-      hiss.start(t, randRange(0, 2.0), 0.50);
+      this._connectAndTrack(hiss, hg, [hiss, bp, hg], 0, 0.34);
+      this._startBufferSafe(hiss, hissBuf, t, 0.50);
 
       const servo = this.ctx.createOscillator();
       const sg = this.ctx.createGain();
@@ -1275,7 +1540,7 @@ export class SpatialForestAudio {
       sg.gain.linearRampToValueAtTime(0.042, t + 0.12);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.44);
       servo.connect(sg);
-      this._connectSfx(sg, 0, 0.32);
+      this._connectAndTrack(servo, sg, [servo, sg], 0, 0.32);
       servo.start(t + 0.04); servo.stop(t + 0.46);
       return;
     }
@@ -1290,22 +1555,22 @@ export class SpatialForestAudio {
       bg.gain.setValueAtTime(0.15, t);
       bg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
       bolt.connect(bg);
-      this._connectSfx(bg, 0, 0.40);
+      this._connectAndTrack(bolt, bg, [bolt, bg], 0, 0.40);
       bolt.start(t); bolt.stop(t + 0.18);
 
       const hiss = this.ctx.createBufferSource();
       hiss.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isOpening ? 1650 : 920, t + 0.03);
-      bp.frequency.exponentialRampToValueAtTime(520, t + 0.38);
+      bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 1650 : 920), t + 0.03);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(520), t + 0.38);
       bp.Q.value = 2.0;
       const hg = this.ctx.createGain();
       hg.gain.setValueAtTime(0.095, t + 0.03);
       hg.gain.exponentialRampToValueAtTime(0.001, t + 0.40);
       hiss.connect(bp); bp.connect(hg);
-      this._connectSfx(hg, 0, 0.35);
-      hiss.start(t + 0.03, randRange(0, 2.5), 0.42);
+      this._connectAndTrack(hiss, hg, [hiss, bp, hg], 0, 0.35);
+      this._startBufferSafe(hiss, this.pinkBuf, t + 0.03, 0.42);
       return;
     }
 
@@ -1315,16 +1580,16 @@ export class SpatialForestAudio {
       strut.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isOpening ? 980 : 640, t);
-      bp.frequency.linearRampToValueAtTime(isOpening ? 1550 : 380, t + 0.42);
+      bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 980 : 640), t);
+      bp.frequency.linearRampToValueAtTime(this._safeFreq(isOpening ? 1550 : 380), t + 0.42);
       bp.Q.value = 2.5;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.09, t + 0.06);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.44);
       strut.connect(bp); bp.connect(g);
-      this._connectSfx(g, 0, 0.25);
-      strut.start(t, randRange(0, 2.5), 0.46);
+      this._connectAndTrack(strut, g, [strut, bp, g], 0, 0.25);
+      this._startBufferSafe(strut, this.pinkBuf, t, 0.46);
       return;
     }
 
@@ -1338,40 +1603,42 @@ export class SpatialForestAudio {
       lg.gain.setValueAtTime(isOpening ? 0.08 : 0.19, t);
       lg.gain.exponentialRampToValueAtTime(0.001, t + (isOpening ? 0.065 : 0.16));
       latch.connect(lg);
-      this._connectSfx(lg, 0, 0.18);
+      this._connectAndTrack(latch, lg, [latch, lg], 0, 0.18);
       latch.start(t); latch.stop(t + 0.18);
 
+      const bodyBuf = this.brownBuf || this.pinkBuf;
       const body = this.ctx.createBufferSource();
-      body.buffer = this.brownBuf;
+      body.buffer = bodyBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = isOpening ? 420 : 210;
+      bp.frequency.value = this._safeFreq(isOpening ? 420 : 210);
       bp.Q.value = 1.6;
       const bg = this.ctx.createGain();
       bg.gain.setValueAtTime(isOpening ? 0.07 : 0.15, t + 0.015);
       bg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
       body.connect(bp); bp.connect(bg);
-      this._connectSfx(bg, 0, 0.18);
-      body.start(t + 0.015, randRange(0, 2.5), 0.20);
+      this._connectAndTrack(body, bg, [body, bp, bg], 0, 0.18);
+      this._startBufferSafe(body, bodyBuf, t + 0.015, 0.20);
       return;
     }
 
     if (kind === 'glass') {
       // Smooth tempered glass shower/patio rail glide + crisp detent click
+      const slideBuf = this.whiteBuf || this.pinkBuf;
       const slide = this.ctx.createBufferSource();
-      slide.buffer = this.whiteBuf;
+      slide.buffer = slideBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isOpening ? 1800 : 2200, t);
-      bp.frequency.linearRampToValueAtTime(isOpening ? 2400 : 1400, t + 0.28);
+      bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 1800 : 2200), t);
+      bp.frequency.linearRampToValueAtTime(this._safeFreq(isOpening ? 2400 : 1400), t + 0.28);
       bp.Q.value = 3.2;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.055, t + 0.05);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.30);
       slide.connect(bp); bp.connect(g);
-      this._connectSfx(g, 0, 0.38);
-      slide.start(t, randRange(0, 2.0), 0.32);
+      this._connectAndTrack(slide, g, [slide, bp, g], 0, 0.38);
+      this._startBufferSafe(slide, slideBuf, t, 0.32);
       return;
     }
 
@@ -1381,16 +1648,16 @@ export class SpatialForestAudio {
       glide.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isOpening ? 540 : 440, t);
-      bp.frequency.linearRampToValueAtTime(isOpening ? 360 : 520, t + 0.30);
+      bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 540 : 440), t);
+      bp.frequency.linearRampToValueAtTime(this._safeFreq(isOpening ? 360 : 520), t + 0.30);
       bp.Q.value = 2.0;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.088, t + 0.045);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
       glide.connect(bp); bp.connect(g);
-      this._connectSfx(g, 0, 0.28);
-      glide.start(t, randRange(0, 2.8), 0.34);
+      this._connectAndTrack(glide, g, [glide, bp, g], 0, 0.28);
+      this._startBufferSafe(glide, this.pinkBuf, t, 0.34);
 
       // Soft wooden rail end tap
       const tap = this.ctx.createOscillator();
@@ -1401,7 +1668,7 @@ export class SpatialForestAudio {
       tg.gain.setValueAtTime(0.055, t + 0.25);
       tg.gain.exponentialRampToValueAtTime(0.001, t + 0.31);
       tap.connect(tg);
-      this._connectSfx(tg, 0, 0.26);
+      this._connectAndTrack(tap, tg, [tap, tg], 0, 0.26);
       tap.start(t + 0.25); tap.stop(t + 0.32);
       return;
     }
@@ -1415,22 +1682,22 @@ export class SpatialForestAudio {
     lg.gain.setValueAtTime(0.055, t);
     lg.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
     latch.connect(lg);
-    this._connectSfx(lg, 0, 0.24);
+    this._connectAndTrack(latch, lg, [latch, lg], 0, 0.24);
     latch.start(t); latch.stop(t + 0.048);
 
     const swing = this.ctx.createBufferSource();
     swing.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isOpening ? 290 : 380, t + 0.02);
-    bp.frequency.linearRampToValueAtTime(isOpening ? 440 : 195, t + 0.26);
+    bp.frequency.setValueAtTime(this._safeFreq(isOpening ? 290 : 380), t + 0.02);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(isOpening ? 440 : 195), t + 0.26);
     bp.Q.value = 3.2;
     const sg = this.ctx.createGain();
     sg.gain.setValueAtTime(0.082, t + 0.02);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
     swing.connect(bp); bp.connect(sg);
-    this._connectSfx(sg, 0, 0.30);
-    swing.start(t + 0.02, randRange(0, 2.8), 0.30);
+    this._connectAndTrack(swing, sg, [swing, bp, sg], 0, 0.30);
+    this._startBufferSafe(swing, this.pinkBuf, t + 0.02, 0.30);
 
     if (!isOpening) {
       // Satisfying closed door frame thud
@@ -1442,13 +1709,13 @@ export class SpatialForestAudio {
       thg.gain.setValueAtTime(0.11, t + 0.22);
       thg.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
       thud.connect(thg);
-      this._connectSfx(thg, 0, 0.28);
+      this._connectAndTrack(thud, thg, [thud, thg], 0, 0.28);
       thud.start(t + 0.22); thud.stop(t + 0.35);
     }
   }
 
   playShutterClank(closing = true, kind = 'garage_rollup') {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const isArmor = kind === 'armor_shutter';
 
@@ -1457,16 +1724,16 @@ export class SpatialForestAudio {
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(closing ? (isArmor ? 420 : 340) : (isArmor ? 540 : 480), t);
-    bp.frequency.linearRampToValueAtTime(closing ? 165 : 640, t + (isArmor ? 0.38 : 0.65));
+    bp.frequency.setValueAtTime(this._safeFreq(closing ? (isArmor ? 420 : 340) : (isArmor ? 540 : 480)), t);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(closing ? 165 : 640), t + (isArmor ? 0.38 : 0.65));
     bp.Q.value = isArmor ? 4.4 : 2.8;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(isArmor ? 0.14 : 0.125, t + 0.04);
     g.gain.exponentialRampToValueAtTime(0.001, t + (isArmor ? 0.42 : 0.68));
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.42);
-    src.start(t, randRange(0, 2.2), 0.72);
+    this._connectAndTrack(src, g, [src, bp, g], 0, 0.42);
+    this._startBufferSafe(src, this.pinkBuf, t, 0.72);
 
     // Metallic chain/lock clank impulse
     const clank = this.ctx.createOscillator();
@@ -1477,16 +1744,16 @@ export class SpatialForestAudio {
     clank.frequency.exponentialRampToValueAtTime(52, t + clankT + 0.12);
     const lpf = this.ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.frequency.value = 620;
+    lpf.frequency.value = this._safeFreq(620);
     cg.gain.setValueAtTime(0.11, t + clankT);
     cg.gain.exponentialRampToValueAtTime(0.001, t + clankT + 0.14);
     clank.connect(lpf); lpf.connect(cg);
-    this._connectSfx(cg, 0, 0.40);
+    this._connectAndTrack(clank, cg, [clank, lpf, cg], 0, 0.40);
     clank.start(t + clankT); clank.stop(t + clankT + 0.15);
   }
 
   playTowHitch(coupled = true) {
-    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Heavy forged-steel pintle hitch drop + locking pin slam + safety chain clink
     const hit = this.ctx.createOscillator();
@@ -1497,7 +1764,7 @@ export class SpatialForestAudio {
     hg.gain.setValueAtTime(0.18, t);
     hg.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
     hit.connect(hg);
-    this._connectSfx(hg, 0, 0.30);
+    this._connectAndTrack(hit, hg, [hit, hg], 0, 0.30);
     hit.start(t); hit.stop(t + 0.22);
 
     // Metallic chain clink overtones
@@ -1505,16 +1772,16 @@ export class SpatialForestAudio {
       const ch = this.ctx.createOscillator();
       const cg = this.ctx.createGain();
       ch.type = 'square';
-      ch.frequency.setValueAtTime(1450 + idx * 380, t + d);
-      ch.frequency.exponentialRampToValueAtTime(620, t + d + 0.045);
+      ch.frequency.setValueAtTime(this._safeFreq(1450 + idx * 380), t + d);
+      ch.frequency.exponentialRampToValueAtTime(this._safeFreq(620), t + d + 0.045);
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 2100;
+      bp.frequency.value = this._safeFreq(2100);
       bp.Q.value = 4.0;
       cg.gain.setValueAtTime(0.045, t + d);
       cg.gain.exponentialRampToValueAtTime(0.001, t + d + 0.05);
       ch.connect(bp); bp.connect(cg);
-      this._connectSfx(cg, 0, 0.28);
+      this._connectAndTrack(ch, cg, [ch, bp, cg], 0, 0.28);
       ch.start(t + d); ch.stop(t + d + 0.055);
     });
   }
@@ -1524,22 +1791,23 @@ export class SpatialForestAudio {
   // =========================================================================
 
   playClick(high = true, kind = 'flashlight') {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     if (kind === 'washi_lantern') {
+      if (!this.pinkBuf) return;
       // Delicate pull-cord & soft paper rustle
       const src = this.ctx.createBufferSource();
       src.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = 1850;
+      bp.frequency.value = this._safeFreq(1850);
       bp.Q.value = 1.8;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.055, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
       src.connect(bp); bp.connect(g);
-      this._connectSfx(g, 0, 0.22);
-      src.start(t, randRange(0, 2.5), 0.11);
+      this._connectAndTrack(src, g, [src, bp, g], 0, 0.22);
+      this._startBufferSafe(src, this.pinkBuf, t, 0.11);
       return;
     }
     if (kind === 'headlight') {
@@ -1548,12 +1816,12 @@ export class SpatialForestAudio {
         const o = this.ctx.createOscillator();
         const g = this.ctx.createGain();
         o.type = 'triangle';
-        o.frequency.setValueAtTime(i === 0 ? (high ? 1280 : 880) : 2100, t + d);
+        o.frequency.setValueAtTime(this._safeFreq(i === 0 ? (high ? 1280 : 880) : 2100), t + d);
         o.frequency.exponentialRampToValueAtTime(240, t + d + 0.022);
         g.gain.setValueAtTime(i === 0 ? 0.07 : 0.045, t + d);
         g.gain.exponentialRampToValueAtTime(0.001, t + d + 0.026);
         o.connect(g);
-        this._connectSfx(g, 0, 0.12);
+        this._connectAndTrack(o, g, [o, g], 0, 0.12);
         o.start(t + d); o.stop(t + d + 0.03);
       });
       return;
@@ -1563,83 +1831,85 @@ export class SpatialForestAudio {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(high ? 1580 : 820, t);
+    osc.frequency.setValueAtTime(this._safeFreq(high ? 1580 : 820), t);
     osc.frequency.exponentialRampToValueAtTime(240, t + 0.026);
     g.gain.setValueAtTime(0.085, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
     osc.connect(g);
-    this._connectSfx(g, 0, 0.18);
+    this._connectAndTrack(osc, g, [osc, g], 0, 0.18);
     osc.start(t); osc.stop(t + 0.036);
 
     // Secondary tactile detent click
     const osc2 = this.ctx.createOscillator();
     const g2 = this.ctx.createGain();
     osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(high ? 2250 : 1200, t + 0.018);
+    osc2.frequency.setValueAtTime(this._safeFreq(high ? 2250 : 1200), t + 0.018);
     osc2.frequency.exponentialRampToValueAtTime(420, t + 0.036);
     g2.gain.setValueAtTime(0.04, t + 0.018);
     g2.gain.exponentialRampToValueAtTime(0.001, t + 0.040);
     osc2.connect(g2);
-    this._connectSfx(g2, 0, 0.16);
+    this._connectAndTrack(osc2, g2, [osc2, g2], 0, 0.16);
     osc2.start(t + 0.018); osc2.stop(t + 0.045);
   }
 
   playFireplaceToggle(isOn = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const buf = isOn ? (this.pinkBuf || this.whiteBuf) : (this.whiteBuf || this.pinkBuf);
+    if (!this._canSpawnVoice() || !buf) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = isOn ? this.pinkBuf : this.whiteBuf;
+    src.buffer = buf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(isOn ? 320 : 1650, t);
-    bp.frequency.exponentialRampToValueAtTime(isOn ? 920 : 540, t + 0.45);
+    bp.frequency.setValueAtTime(this._safeFreq(isOn ? 320 : 1650), t);
+    bp.frequency.exponentialRampToValueAtTime(this._safeFreq(isOn ? 920 : 540), t + 0.45);
     bp.Q.value = 1.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(isOn ? 0.15 : 0.095, t + 0.06);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.30);
-    src.start(t, randRange(0, 2.0), 0.58);
+    this._connectAndTrack(src, g, [src, bp, g], 0, 0.30);
+    this._startBufferSafe(src, buf, t, 0.58);
   }
 
   playSaunaLoyly(isPrivate = false) {
-    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    if (!this._canSpawnVoice() || !this.whiteBuf) return;
     const t = this.ctx.currentTime;
     // 1. Water ladle splash onto 320kg glowing olivine sauna stones
+    const pourBuf = this.crackleBuf || this.whiteBuf;
     const pour = this.ctx.createBufferSource();
-    pour.buffer = this.crackleBuf;
+    pour.buffer = pourBuf;
     const pbp = this.ctx.createBiquadFilter();
     pbp.type = 'bandpass';
-    pbp.frequency.value = 1400;
+    pbp.frequency.value = this._safeFreq(1400);
     pbp.Q.value = 1.5;
     const pg = this.ctx.createGain();
     pg.gain.setValueAtTime(0.001, t);
     pg.gain.linearRampToValueAtTime(0.11, t + 0.06);
     pg.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
     pour.connect(pbp); pbp.connect(pg);
-    this._connectSfx(pg, 0, 0.52);
-    pour.start(t, randRange(0, 2.0), 0.36);
+    this._connectAndTrack(pour, pg, [pour, pbp, pg], 0, 0.52);
+    this._startBufferSafe(pour, pourBuf, t, 0.36);
 
     // 2. Explosive sizzling aromatic steam cloud hiss ("ジュワァァァ…")
     const steam = this.ctx.createBufferSource();
     steam.buffer = this.whiteBuf;
     const sbp = this.ctx.createBiquadFilter();
     sbp.type = 'bandpass';
-    sbp.frequency.setValueAtTime(isPrivate ? 3200 : 3800, t + 0.08);
-    sbp.frequency.exponentialRampToValueAtTime(1150, t + 2.35);
+    sbp.frequency.setValueAtTime(this._safeFreq(isPrivate ? 3200 : 3800), t + 0.08);
+    sbp.frequency.exponentialRampToValueAtTime(this._safeFreq(1150), t + 2.35);
     sbp.Q.value = 0.72;
     const sg = this.ctx.createGain();
     sg.gain.setValueAtTime(0.001, t + 0.08);
     sg.gain.linearRampToValueAtTime(isPrivate ? 0.16 : 0.21, t + 0.22);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 2.55);
     steam.connect(sbp); sbp.connect(sg);
-    this._connectSfx(sg, 0, 0.62);
-    steam.start(t + 0.08, randRange(0, 0.3), 2.60);
+    this._connectAndTrack(steam, sg, [steam, sbp, sg], 0, 0.62);
+    this._startBufferSafe(steam, this.whiteBuf, t + 0.08, 2.60);
   }
 
   playThermalConsole(highMode = true) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Heavy 5-channel relay breaker clunk + geothermal circulation spool
     const brk = this.ctx.createOscillator();
@@ -1650,7 +1920,7 @@ export class SpatialForestAudio {
     bg.gain.setValueAtTime(0.13, t);
     bg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
     brk.connect(bg);
-    this._connectSfx(bg, 0, 0.36);
+    this._connectAndTrack(brk, bg, [brk, bg], 0, 0.36);
     brk.start(t); brk.stop(t + 0.13);
 
     const turbine = this.ctx.createOscillator();
@@ -1662,31 +1932,31 @@ export class SpatialForestAudio {
     tg.gain.linearRampToValueAtTime(0.065, t + 0.22);
     tg.gain.exponentialRampToValueAtTime(0.001, t + 0.78);
     turbine.connect(tg);
-    this._connectSfx(tg, 0, 0.42);
+    this._connectAndTrack(turbine, tg, [turbine, tg], 0, 0.42);
     turbine.start(t + 0.06); turbine.stop(t + 0.80);
   }
 
   playCoolingPlenum(boost = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(boost ? 480 : 1150, t);
-    bp.frequency.exponentialRampToValueAtTime(boost ? 1280 : 420, t + 0.58);
+    bp.frequency.setValueAtTime(this._safeFreq(boost ? 480 : 1150), t);
+    bp.frequency.exponentialRampToValueAtTime(this._safeFreq(boost ? 1280 : 420), t + 0.58);
     bp.Q.value = 1.4;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.11, t + 0.14);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.35);
-    src.start(t, randRange(0, 2.5), 0.68);
+    this._connectAndTrack(src, g, [src, bp, g], 0, 0.35);
+    this._startBufferSafe(src, this.pinkBuf, t, 0.68);
   }
 
   playLabUvMode(covertOn = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // High-voltage ballast relay snap + ultraviolet harmonic sweep
     this.playClick(covertOn, 'headlight');
@@ -1701,18 +1971,18 @@ export class SpatialForestAudio {
     hum2.frequency.exponentialRampToValueAtTime(covertOn ? 540 : 220, t + 0.55);
     const lpf = this.ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.frequency.value = 720;
+    lpf.frequency.value = this._safeFreq(720);
     g.gain.setValueAtTime(0.001, t + 0.03);
     g.gain.linearRampToValueAtTime(0.07, t + 0.10);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
     hum.connect(lpf); hum2.connect(lpf); lpf.connect(g);
-    this._connectSfx(g, 0, 0.45);
+    this._connectAndTrack(hum, g, [hum, hum2, lpf, g], 0, 0.45);
     hum.start(t + 0.03); hum2.start(t + 0.03);
     hum.stop(t + 0.65); hum2.stop(t + 0.65);
   }
 
   playLabContainment(overdrive = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Deep magnetic core resonance ramp + harmonic crystalline field pulse
     const sub = this.ctx.createOscillator();
@@ -1724,7 +1994,7 @@ export class SpatialForestAudio {
     sg.gain.linearRampToValueAtTime(0.15, t + 0.18);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 1.05);
     sub.connect(sg);
-    this._connectSfx(sg, 0, 0.52);
+    this._connectAndTrack(sub, sg, [sub, sg], 0, 0.52);
     sub.start(t); sub.stop(t + 1.08);
 
     [261.6, 392.0, 523.25].forEach((f, idx) => {
@@ -1737,7 +2007,7 @@ export class SpatialForestAudio {
       g.gain.linearRampToValueAtTime(0.036, t + idx * 0.07 + 0.08);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.92);
       o.connect(g);
-      this._connectSfx(g, 0, 0.56);
+      this._connectAndTrack(o, g, [o, g], 0, 0.56);
       o.start(t + idx * 0.07); o.stop(t + 0.95);
     });
   }
@@ -1747,18 +2017,18 @@ export class SpatialForestAudio {
   // =========================================================================
 
   playElevatorButton() {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Crisp stainless push-switch click + soft warm chime confirmation
     const click = this.ctx.createOscillator();
     const cg = this.ctx.createGain();
     click.type = 'triangle';
-    click.frequency.setValueAtTime(1650, t);
+    click.frequency.setValueAtTime(this._safeFreq(1650), t);
     click.frequency.exponentialRampToValueAtTime(340, t + 0.018);
     cg.gain.setValueAtTime(0.055, t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
     click.connect(cg);
-    this._connectSfx(cg, 0, 0.22);
+    this._connectAndTrack(click, cg, [click, cg], 0, 0.22);
     click.start(t); click.stop(t + 0.025);
 
     const tone = this.ctx.createOscillator();
@@ -1768,12 +2038,12 @@ export class SpatialForestAudio {
     tg.gain.setValueAtTime(0.042, t + 0.012);
     tg.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
     tone.connect(tg);
-    this._connectSfx(tg, 0, 0.28);
+    this._connectAndTrack(tone, tg, [tone, tg], 0, 0.28);
     tone.start(t + 0.012); tone.stop(t + 0.11);
   }
 
   playElevatorBrake(engaging = false) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const body = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
@@ -1783,7 +2053,7 @@ export class SpatialForestAudio {
     bg.gain.setValueAtTime(0.13, t);
     bg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
     body.connect(bg);
-    this._connectSfx(bg, 0, 0.44);
+    this._connectAndTrack(body, bg, [body, bg], 0, 0.44);
     body.start(t); body.stop(t + 0.20);
 
     const clack = this.ctx.createOscillator();
@@ -1792,16 +2062,16 @@ export class SpatialForestAudio {
     clack.frequency.setValueAtTime(engaging ? 420 : 590, t);
     clack.frequency.exponentialRampToValueAtTime(135, t + 0.04);
     const lpf = this.ctx.createBiquadFilter();
-    lpf.type = 'lowpass'; lpf.frequency.value = 950;
+    lpf.type = 'lowpass'; lpf.frequency.value = this._safeFreq(950);
     cg.gain.setValueAtTime(0.045, t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
     clack.connect(lpf); lpf.connect(cg);
-    this._connectSfx(cg, 0, 0.36);
+    this._connectAndTrack(clack, cg, [clack, lpf, cg], 0, 0.36);
     clack.start(t); clack.stop(t + 0.055);
   }
 
   playElevatorSafetyBeep() {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Warm melodic double-tone door safety cue (pleasant, never jarring!)
     [0, 0.14].forEach((delay, idx) => {
@@ -1813,13 +2083,13 @@ export class SpatialForestAudio {
       g.gain.linearRampToValueAtTime(0.048, t + delay + 0.01);
       g.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.11);
       osc.connect(g);
-      this._connectSfx(g, 0, 0.32);
+      this._connectAndTrack(osc, g, [osc, g], 0, 0.32);
       osc.start(t + delay); osc.stop(t + delay + 0.12);
     });
   }
 
   playElevatorDoor(isOpening = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     // Fixed legacy bug (was `this.noiseBuf`!) + added crisp steel interlock latch!
     const src = this.ctx.createBufferSource();
@@ -1827,15 +2097,15 @@ export class SpatialForestAudio {
     const filt = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
     filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(isOpening ? 320 : 540, t);
-    filt.frequency.linearRampToValueAtTime(isOpening ? 560 : 255, t + 0.95);
+    filt.frequency.setValueAtTime(this._safeFreq(isOpening ? 320 : 540), t);
+    filt.frequency.linearRampToValueAtTime(this._safeFreq(isOpening ? 560 : 255), t + 0.95);
     filt.Q.value = 3.6;
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.068, t + 0.10);
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.05);
     src.connect(filt); filt.connect(g);
-    this._connectSfx(g, 0, 0.40);
-    src.start(t, randRange(0, 2.0), 1.10);
+    this._connectAndTrack(src, g, [src, filt, g], 0, 0.40);
+    this._startBufferSafe(src, this.pinkBuf, t, 1.10);
 
     // Interlock roller latch click
     const latch = this.ctx.createOscillator();
@@ -1847,15 +2117,15 @@ export class SpatialForestAudio {
     lg.gain.setValueAtTime(0.065, t + lt);
     lg.gain.exponentialRampToValueAtTime(0.001, t + lt + 0.065);
     latch.connect(lg);
-    this._connectSfx(lg, 0, 0.36);
+    this._connectAndTrack(latch, lg, [latch, lg], 0, 0.36);
     latch.start(t + lt); latch.stop(t + lt + 0.075);
   }
 
   playElevatorChime(dir = 1) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Authentic resonant Japanese bronze tubular-bell arrival chime (UP: G5->C6, DOWN: A5->E5)
-    const notes = dir >= 0
+    const notes = finiteOr(dir, 1) >= 0
       ? [[783.99, 0.0, 0.45], [1046.5, 0.24, 0.88]]
       : [[880.0, 0.0, 0.45], [659.25, 0.26, 0.92]];
     notes.forEach(([freq, delay, dur]) => {
@@ -1866,9 +2136,9 @@ export class SpatialForestAudio {
       osc.type = 'sine';
       osc2.type = 'triangle';
       osc3.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t + delay);
-      osc2.frequency.setValueAtTime(freq * 2.0, t + delay);
-      osc3.frequency.setValueAtTime(freq * 3.01, t + delay);
+      osc.frequency.setValueAtTime(this._safeFreq(freq), t + delay);
+      osc2.frequency.setValueAtTime(this._safeFreq(freq * 2.0), t + delay);
+      osc3.frequency.setValueAtTime(this._safeFreq(freq * 3.01), t + delay);
       g.gain.setValueAtTime(0.001, t + delay);
       g.gain.linearRampToValueAtTime(0.088, t + delay + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0008, t + delay + dur);
@@ -1877,7 +2147,7 @@ export class SpatialForestAudio {
       osc.connect(g);
       osc2.connect(g2); g2.connect(g);
       osc3.connect(g3); g3.connect(g);
-      this._connectSfx(g, 0, 0.48);
+      this._connectAndTrack(osc, g, [osc, osc2, osc3, g2, g3, g], 0, 0.48);
       osc.start(t + delay); osc2.start(t + delay); osc3.start(t + delay);
       osc.stop(t + delay + dur + 0.04);
       osc2.stop(t + delay + dur + 0.04);
@@ -1886,14 +2156,16 @@ export class SpatialForestAudio {
   }
 
   updateElevatorMotor(moving, speedNorm = 0) {
-    if (!this.ctx) return;
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isMoving = Boolean(moving);
     if (!this.elvNodes) {
+      if (!isMoving) return;
       const hum = this.ctx.createOscillator();
       hum.type = 'triangle';
       hum.frequency.value = 74;
       const filt = this.ctx.createBiquadFilter();
       filt.type = 'lowpass';
-      filt.frequency.value = 240;
+      filt.frequency.value = this._safeFreq(240);
       const humG = this.ctx.createGain();
       humG.gain.value = 0.0;
       hum.connect(filt); filt.connect(humG); humG.connect(this.sfxBus);
@@ -1914,29 +2186,32 @@ export class SpatialForestAudio {
       air.loop = true;
       const airF = this.ctx.createBiquadFilter();
       airF.type = 'bandpass';
-      airF.frequency.value = 460;
+      airF.frequency.value = this._safeFreq(460);
       airF.Q.value = 1.1;
       const airG = this.ctx.createGain();
       airG.gain.value = 0.0;
       air.connect(airF); airF.connect(airG); airG.connect(this.sfxBus);
       air.start();
 
-      this.elvNodes = { hum, filt, humG, pwm, pwmG, airF, airG };
+      this._trackLoop(hum, filt, humG);
+      this._trackLoop(pwm, pwmG);
+      this._trackLoop(air, airF, airG);
+      this.elvNodes = { hum, filt, humG, pwm, pwmG, air, airF, airG };
     }
     const t = this.ctx.currentTime;
     const s = clamp(speedNorm, 0, 1);
-    const active = moving && !this.muted;
+    const active = isMoving && !this.muted;
     this.elvNodes.humG.gain.setTargetAtTime(active ? (0.018 + s * 0.040) : 0.0, t, 0.10);
-    this.elvNodes.hum.frequency.setTargetAtTime(66 + s * 116, t, 0.08);
-    this.elvNodes.filt.frequency.setTargetAtTime(185 + s * 360, t, 0.08);
+    this.elvNodes.hum.frequency.setTargetAtTime(this._safeFreq(66 + s * 116), t, 0.08);
+    this.elvNodes.filt.frequency.setTargetAtTime(this._safeFreq(185 + s * 360), t, 0.08);
     this.elvNodes.pwmG.gain.setTargetAtTime(active ? (0.003 + s * 0.010) : 0.0, t, 0.10);
-    this.elvNodes.pwm.frequency.setTargetAtTime(320 + s * 680, t, 0.08);
+    this.elvNodes.pwm.frequency.setTargetAtTime(this._safeFreq(320 + s * 680), t, 0.08);
     this.elvNodes.airG.gain.setTargetAtTime(active ? (s * 0.055) : 0.0, t, 0.12);
-    this.elvNodes.airF.frequency.setTargetAtTime(340 + s * 640, t, 0.12);
+    this.elvNodes.airF.frequency.setTargetAtTime(this._safeFreq(340 + s * 640), t, 0.12);
   }
 
   playSiloHydraulic(stage = 'unlock') {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     // Deep cavernous 40m hydraulic mecha ram + 44-plate blast roof lock clank + steam vent
     const sub = this.ctx.createOscillator();
@@ -1947,12 +2222,12 @@ export class SpatialForestAudio {
     sub.frequency.exponentialRampToValueAtTime(26, t + 0.72);
     const lpf = this.ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.frequency.value = 185;
+    lpf.frequency.value = this._safeFreq(185);
     sg.gain.setValueAtTime(0.001, t);
     sg.gain.linearRampToValueAtTime(0.16, t + 0.05);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 0.78);
     sub.connect(lpf); lpf.connect(sg);
-    this._connectSfx(sg, 0, 0.65);
+    this._connectAndTrack(sub, sg, [sub, lpf, sg], 0, 0.65);
     sub.start(t); sub.stop(t + 0.82);
 
     // Pressurized pneumatic blast-plate vent hiss
@@ -1960,15 +2235,15 @@ export class SpatialForestAudio {
     hiss.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(stage === 'roof_open' ? 760 : 460, t);
-    bp.frequency.linearRampToValueAtTime(220, t + 0.85);
+    bp.frequency.setValueAtTime(this._safeFreq(stage === 'roof_open' ? 760 : 460), t);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(220), t + 0.85);
     bp.Q.value = 2.0;
     const ng = this.ctx.createGain();
     ng.gain.setValueAtTime(0.11, t);
     ng.gain.exponentialRampToValueAtTime(0.001, t + 0.90);
     hiss.connect(bp); bp.connect(ng);
-    this._connectSfx(ng, 0, 0.58);
-    hiss.start(t, randRange(0, 2.0), 0.95);
+    this._connectAndTrack(hiss, ng, [hiss, bp, ng], 0, 0.58);
+    this._startBufferSafe(hiss, this.pinkBuf, t, 0.95);
 
     // Aerospace confirmation chime on unlock / surface lock
     if (stage === 'unlock' || stage === 'surface_lock') {
@@ -1981,14 +2256,14 @@ export class SpatialForestAudio {
         og.gain.setValueAtTime(0.06, t + idx * 0.14);
         og.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.14 + 0.34);
         osc.connect(og);
-        this._connectSfx(og, 0, 0.55);
+        this._connectAndTrack(osc, og, [osc, og], 0, 0.55);
         osc.start(t + idx * 0.14); osc.stop(t + idx * 0.14 + 0.36);
       });
     }
   }
 
   playRefuelSound() {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     // 1. Aerospace pressurized coupling click
     this.playClick(true, 'headlight');
@@ -1997,16 +2272,16 @@ export class SpatialForestAudio {
     flow.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(520, t + 0.06);
-    bp.frequency.linearRampToValueAtTime(1280, t + 0.65);
+    bp.frequency.setValueAtTime(this._safeFreq(520), t + 0.06);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(1280), t + 0.65);
     bp.Q.value = 1.6;
     const fg = this.ctx.createGain();
     fg.gain.setValueAtTime(0.001, t + 0.06);
     fg.gain.linearRampToValueAtTime(0.095, t + 0.16);
     fg.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
     flow.connect(bp); bp.connect(fg);
-    this._connectSfx(fg, 0, 0.32);
-    flow.start(t + 0.06, randRange(0, 2.0), 0.75);
+    this._connectAndTrack(flow, fg, [flow, bp, fg], 0, 0.32);
+    this._startBufferSafe(flow, this.pinkBuf, t + 0.06, 0.75);
 
     // 3. Tank-full confirmation chord
     [587.33, 880.0, 1174.66].forEach((freq, idx) => {
@@ -2017,13 +2292,13 @@ export class SpatialForestAudio {
       g.gain.setValueAtTime(0.068, t + 0.38 + idx * 0.09);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.38 + idx * 0.09 + 0.30);
       osc.connect(g);
-      this._connectSfx(g, 0, 0.42);
+      this._connectAndTrack(osc, g, [osc, g], 0, 0.42);
       osc.start(t + 0.38 + idx * 0.09); osc.stop(t + 0.38 + idx * 0.09 + 0.32);
     });
   }
 
   playAutopilotCue(event = 'engage') {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const seqs = {
       engage: [[523.25, 0.0, 0.14], [783.99, 0.10, 0.22]],
@@ -2042,7 +2317,7 @@ export class SpatialForestAudio {
       g.gain.linearRampToValueAtTime(0.058, t + delay + 0.01);
       g.gain.exponentialRampToValueAtTime(0.001, t + delay + dur);
       o.connect(g);
-      g.connect(this.uiBus);
+      this._connectUiAndTrack(o, g, [o, g]);
       o.start(t + delay); o.stop(t + delay + dur + 0.02);
     });
   }
@@ -2052,7 +2327,7 @@ export class SpatialForestAudio {
   // =========================================================================
 
   playEngineStart(profile = 'diesel') {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
 
     if (profile === 'k11') {
@@ -2066,23 +2341,23 @@ export class SpatialForestAudio {
       tg.gain.linearRampToValueAtTime(0.068, t + 0.45);
       tg.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
       turb.connect(tg);
-      this._connectSfx(tg, 0, 0.40);
+      this._connectAndTrack(turb, tg, [turb, tg], 0, 0.40);
       turb.start(t); turb.stop(t + 1.28);
 
       const whoosh = this.ctx.createBufferSource();
       whoosh.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(220, t);
-      bp.frequency.exponentialRampToValueAtTime(780, t + 1.0);
+      bp.frequency.setValueAtTime(this._safeFreq(220), t);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(780), t + 1.0);
       bp.Q.value = 1.5;
       const wg = this.ctx.createGain();
       wg.gain.setValueAtTime(0.001, t);
       wg.gain.linearRampToValueAtTime(0.11, t + 0.35);
       wg.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
       whoosh.connect(bp); bp.connect(wg);
-      this._connectSfx(wg, 0, 0.38);
-      whoosh.start(t, randRange(0, 2.0), 1.20);
+      this._connectAndTrack(whoosh, wg, [whoosh, bp, wg], 0, 0.38);
+      this._startBufferSafe(whoosh, this.pinkBuf, t, 1.20);
       return;
     }
 
@@ -2098,11 +2373,11 @@ export class SpatialForestAudio {
       crank.frequency.setValueAtTime(isKei ? 115 : (isArmor ? 64 : 78), pt);
       crank.frequency.linearRampToValueAtTime(isKei ? 140 : (isArmor ? 78 : 96), pt + 0.08);
       const lpf = this.ctx.createBiquadFilter();
-      lpf.type = 'lowpass'; lpf.frequency.value = isKei ? 360 : 210;
+      lpf.type = 'lowpass'; lpf.frequency.value = this._safeFreq(isKei ? 360 : 210);
       cg.gain.setValueAtTime(0.085, pt);
       cg.gain.exponentialRampToValueAtTime(0.004, pt + 0.095);
       crank.connect(lpf); lpf.connect(cg);
-      this._connectSfx(cg, 0, 0.22);
+      this._connectAndTrack(crank, cg, [crank, lpf, cg], 0, 0.22);
       crank.start(pt); crank.stop(pt + 0.105);
     }
 
@@ -2114,17 +2389,17 @@ export class SpatialForestAudio {
     roar.frequency.setValueAtTime(isKei ? 150 : (isArmor ? 78 : 98), catchT);
     roar.frequency.exponentialRampToValueAtTime(isKei ? 74 : (isArmor ? 42 : 52), catchT + 0.42);
     const rlp = this.ctx.createBiquadFilter();
-    rlp.type = 'lowpass'; rlp.frequency.value = isKei ? 420 : 240;
+    rlp.type = 'lowpass'; rlp.frequency.value = this._safeFreq(isKei ? 420 : 240);
     rg.gain.setValueAtTime(0.001, catchT);
     rg.gain.linearRampToValueAtTime(isArmor ? 0.16 : 0.125, catchT + 0.04);
     rg.gain.exponentialRampToValueAtTime(0.001, catchT + 0.48);
     roar.connect(rlp); rlp.connect(rg);
-    this._connectSfx(rg, 0, 0.26);
+    this._connectAndTrack(roar, rg, [roar, rlp, rg], 0, 0.26);
     roar.start(catchT); roar.stop(catchT + 0.50);
   }
 
   playEngineStop(profile = 'diesel') {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -2132,17 +2407,19 @@ export class SpatialForestAudio {
     osc.type = profile === 'k11' ? 'sine' : 'sawtooth';
     osc.frequency.setValueAtTime(profile === 'k11' ? 260 : (profile === 'kei' ? 88 : 56), t);
     osc.frequency.exponentialRampToValueAtTime(18, t + (profile === 'k11' ? 0.65 : 0.34));
-    lpf.type = 'lowpass'; lpf.frequency.value = profile === 'k11' ? 600 : 190;
+    lpf.type = 'lowpass'; lpf.frequency.value = this._safeFreq(profile === 'k11' ? 600 : 190);
     g.gain.setValueAtTime(0.085, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + (profile === 'k11' ? 0.70 : 0.36));
     osc.connect(lpf); lpf.connect(g);
-    this._connectSfx(g, 0, 0.22);
+    this._connectAndTrack(osc, g, [osc, lpf, g], 0, 0.22);
     osc.start(t); osc.stop(t + 0.72);
   }
 
   updateEngine(active, speedNorm = 0, profile = 'diesel', opts = {}) {
-    if (!this.ctx) return;
+    if (!this._isAudioReady() || !this.pinkBuf || !this.whiteBuf) return;
+    const isActive = Boolean(active);
     if (!this.engineNodes) {
+      if (!isActive) return;
       // Multi-layer physical combustion synthesis: firing sawtooth + sub-harmonic + asymmetric combustion waveshaper
       const mainOsc = this.ctx.createOscillator();
       mainOsc.type = 'sawtooth';
@@ -2158,7 +2435,7 @@ export class SpatialForestAudio {
 
       const engFilt = this.ctx.createBiquadFilter();
       engFilt.type = 'lowpass';
-      engFilt.frequency.value = 140;
+      engFilt.frequency.value = this._safeFreq(140);
       engFilt.Q.value = 1.8;
 
       const engGain = this.ctx.createGain();
@@ -2178,7 +2455,7 @@ export class SpatialForestAudio {
       tireSrc.loop = true;
       const tireFilt = this.ctx.createBiquadFilter();
       tireFilt.type = 'bandpass';
-      tireFilt.frequency.value = 480;
+      tireFilt.frequency.value = this._safeFreq(480);
       tireFilt.Q.value = 0.9;
       const tireGain = this.ctx.createGain();
       tireGain.gain.value = 0.0;
@@ -2193,7 +2470,7 @@ export class SpatialForestAudio {
       skidSrc.loop = true;
       const skidFilt = this.ctx.createBiquadFilter();
       skidFilt.type = 'bandpass';
-      skidFilt.frequency.value = 1800;
+      skidFilt.frequency.value = this._safeFreq(1800);
       skidFilt.Q.value = 1.6;
       const skidGain = this.ctx.createGain();
       skidGain.gain.value = 0.0;
@@ -2202,25 +2479,30 @@ export class SpatialForestAudio {
       skidGain.connect(this.vehicleBus);
       skidSrc.start(0, 1.4);
 
-      this.engineNodes = { mainOsc, subOsc, engFilt, engGain, tireFilt, tireGain, skidFilt, skidGain };
+      this._trackLoop(mainOsc, combShaper, engFilt, engGain);
+      this._trackLoop(subOsc);
+      this._trackLoop(tireSrc, tireFilt, tireGain);
+      this._trackLoop(skidSrc, skidFilt, skidGain);
+      this.engineNodes = { mainOsc, subOsc, combShaper, engFilt, engGain, tireSrc, tireFilt, tireGain, skidSrc, skidFilt, skidGain };
     }
 
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const on = Boolean(active) && !this.muted;
+    const on = isActive && !this.muted;
     const s = clamp(speedNorm, 0, 1.2);
     const isKei = profile === 'kei';
     const isArmor = profile === 'armor';
-    const onBridge = Boolean(opts.onBridge);
-    const waterDepth = opts.waterDepth || 0;
-    const onRoad = Boolean(opts.onRoad);
-    const slipSpeed = Math.abs(opts.slipSpeed || 0);
+    const onBridge = Boolean(o.onBridge);
+    const waterDepth = Math.max(0, finiteOr(o.waterDepth, 0));
+    const onRoad = Boolean(o.onRoad);
+    const slipSpeed = Math.abs(finiteOr(o.slipSpeed, 0));
 
     const baseGain = isKei ? 0.036 : (isArmor ? 0.062 : 0.048);
     const targetGain = on ? (baseGain + Math.min(1, s) * 0.048) : 0.0;
     const baseFreq = isKei ? 68 : (isArmor ? 36 : 46);
     const spanFreq = isKei ? 82 : (isArmor ? 38 : 48);
-    const targetFreq = baseFreq + Math.min(1.1, s) * spanFreq;
-    const targetCutoff = (isKei ? 225 : (isArmor ? 124 : 142)) + Math.min(1.1, s) * (isKei ? 300 : 205);
+    const targetFreq = this._safeFreq(baseFreq + Math.min(1.1, s) * spanFreq);
+    const targetCutoff = this._safeFreq((isKei ? 225 : (isArmor ? 124 : 142)) + Math.min(1.1, s) * (isKei ? 300 : 205));
 
     this.engineNodes.engGain.gain.setTargetAtTime(targetGain, t, 0.09);
     this.engineNodes.mainOsc.frequency.setTargetAtTime(targetFreq, t, 0.08);
@@ -2239,24 +2521,25 @@ export class SpatialForestAudio {
       tireVol = speedFactor * clamp(0.09 + waterDepth * 0.10, 0.08, 0.20);
     }
     this.engineNodes.tireGain.gain.setTargetAtTime(tireVol, t, 0.10);
-    this.engineNodes.tireFilt.frequency.setTargetAtTime(tireFreq + speedFactor * 260, t, 0.10);
+    this.engineNodes.tireFilt.frequency.setTargetAtTime(this._safeFreq(tireFreq + speedFactor * 260), t, 0.10);
 
     // Hydroplaning / gravel lateral slip scrub
     const skidVol = (on && slipSpeed > 0.65)
       ? clamp((slipSpeed - 0.65) * 0.042, 0, 0.12)
       : 0.0;
     this.engineNodes.skidGain.gain.setTargetAtTime(skidVol, t, 0.08);
-    this.engineNodes.skidFilt.frequency.setTargetAtTime(waterDepth > 0.06 ? 2400 : 1350, t, 0.10);
+    this.engineNodes.skidFilt.frequency.setTargetAtTime(this._safeFreq(waterDepth > 0.06 ? 2400 : 1350), t, 0.10);
   }
 
   playBridgeJoint(speedNorm = 0.5) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     if (t - this._lastJointTime < 0.35) return;
     this._lastJointTime = t;
-    const amp = clamp(0.45 + speedNorm * 0.75, 0.3, 1.15);
+    const spd = clamp(speedNorm, 0.05, 2.0);
+    const amp = clamp(0.45 + spd * 0.75, 0.3, 1.15);
     // Authentic dual-axle steel bridge expansion joint "カタンッ！…カタンッ！" with modal steel I-beam resonance
-    const axleDelay = clamp(0.16 / Math.max(0.25, speedNorm), 0.065, 0.24);
+    const axleDelay = clamp(0.16 / Math.max(0.25, spd), 0.065, 0.24);
     [0, axleDelay].forEach((d, idx) => {
       playModalBody(this, [
         [idx === 0 ? 96 : 86, 0.12, 0.85, 8],
@@ -2271,7 +2554,7 @@ export class SpatialForestAudio {
   }
 
   playSuspensionThud(intensity = 0.6) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const imp = clamp(intensity, 0.2, 1.2);
     const th = this.ctx.createOscillator();
@@ -2282,7 +2565,7 @@ export class SpatialForestAudio {
     g.gain.setValueAtTime(0.15 * imp, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
     th.connect(g);
-    this._connectSfx(g, 0, 0.18);
+    this._connectAndTrack(th, g, [th, g], 0, 0.18);
     th.start(t); th.stop(t + 0.16);
     // Subtle coil-spring & hydraulic shock rebound creak
     playModalBody(this, [
@@ -2295,7 +2578,7 @@ export class SpatialForestAudio {
   }
 
   playBump(reason = 'generic', impactNorm = 0.8) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const imp = clamp(impactNorm, 0.35, 1.3);
 
@@ -2308,7 +2591,7 @@ export class SpatialForestAudio {
     g.gain.setValueAtTime(0.20 * imp, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
     osc.connect(g);
-    this._connectSfx(g, 0, 0.26);
+    this._connectAndTrack(osc, g, [osc, g], 0, 0.26);
     osc.start(t); osc.stop(t + 0.20);
 
     // Material-specific modal clang / canopy rustle / water surge / granite crunch
@@ -2334,7 +2617,7 @@ export class SpatialForestAudio {
   }
 
   playK11Takeoff() {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const sub = this.ctx.createOscillator();
     const sg = this.ctx.createGain();
@@ -2345,27 +2628,27 @@ export class SpatialForestAudio {
     sg.gain.linearRampToValueAtTime(0.15, t + 0.25);
     sg.gain.exponentialRampToValueAtTime(0.001, t + 1.65);
     sub.connect(sg);
-    this._connectSfx(sg, 0, 0.46, 'valley');
+    this._connectAndTrack(sub, sg, [sub, sg], 0, 0.46, 'valley');
     sub.start(t); sub.stop(t + 1.70);
 
     const jet = this.ctx.createBufferSource();
     jet.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(280, t);
-    bp.frequency.exponentialRampToValueAtTime(1180, t + 1.35);
+    bp.frequency.setValueAtTime(this._safeFreq(280), t);
+    bp.frequency.exponentialRampToValueAtTime(this._safeFreq(1180), t + 1.35);
     bp.Q.value = 1.1;
     const jg = this.ctx.createGain();
     jg.gain.setValueAtTime(0.001, t);
     jg.gain.linearRampToValueAtTime(0.16, t + 0.28);
     jg.gain.exponentialRampToValueAtTime(0.001, t + 1.70);
     jet.connect(bp); bp.connect(jg);
-    this._connectSfx(jg, 0, 0.42, 'valley');
-    jet.start(t, randRange(0, 1.5), 1.75);
+    this._connectAndTrack(jet, jg, [jet, bp, jg], 0, 0.42, 'valley');
+    this._startBufferSafe(jet, this.pinkBuf, t, 1.75);
   }
 
   playK11Touchdown(dockedInSilo = false) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const sp = dockedInSilo ? 'silo' : 'valley';
     // Heavy pneumatic landing gear strut hiss + hull settle thump
@@ -2377,33 +2660,36 @@ export class SpatialForestAudio {
     tg.gain.setValueAtTime(0.18, t);
     tg.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
     th.connect(tg);
-    this._connectSfx(tg, 0, dockedInSilo ? 0.62 : 0.34, sp);
+    this._connectAndTrack(th, tg, [th, tg], 0, dockedInSilo ? 0.62 : 0.34, sp);
     th.start(t); th.stop(t + 0.35);
 
+    const hissBuf = this.whiteBuf || this.pinkBuf;
     const hiss = this.ctx.createBufferSource();
-    hiss.buffer = this.whiteBuf;
+    hiss.buffer = hissBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1950, t + 0.04);
-    bp.frequency.exponentialRampToValueAtTime(620, t + 0.55);
+    bp.frequency.setValueAtTime(this._safeFreq(1950), t + 0.04);
+    bp.frequency.exponentialRampToValueAtTime(this._safeFreq(620), t + 0.55);
     bp.Q.value = 1.8;
     const hg = this.ctx.createGain();
     hg.gain.setValueAtTime(0.10, t + 0.04);
     hg.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
     hiss.connect(bp); bp.connect(hg);
-    this._connectSfx(hg, 0, dockedInSilo ? 0.58 : 0.30, sp);
-    hiss.start(t + 0.04, randRange(0, 2.0), 0.62);
+    this._connectAndTrack(hiss, hg, [hiss, bp, hg], 0, dockedInSilo ? 0.58 : 0.30, sp);
+    this._startBufferSafe(hiss, hissBuf, t + 0.04, 0.62);
   }
 
   updateAirshipEngine(active, speedNorm = 0, opts = {}) {
-    if (!this.ctx) return;
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isActive = Boolean(active);
     if (!this.airNodes) {
+      if (!isActive) return;
       const thrum = this.ctx.createOscillator();
       thrum.type = 'triangle';
       thrum.frequency.value = 54;
       const filt = this.ctx.createBiquadFilter();
       filt.type = 'lowpass';
-      filt.frequency.value = 180;
+      filt.frequency.value = this._safeFreq(180);
       const thrumG = this.ctx.createGain();
       thrumG.gain.value = 0.0;
       thrum.connect(filt); filt.connect(thrumG); thrumG.connect(this.vehicleBus);
@@ -2423,26 +2709,30 @@ export class SpatialForestAudio {
       slipSrc.loop = true;
       const slipF = this.ctx.createBiquadFilter();
       slipF.type = 'bandpass';
-      slipF.frequency.value = 520;
+      slipF.frequency.value = this._safeFreq(520);
       slipF.Q.value = 0.7;
       const slipG = this.ctx.createGain();
       slipG.gain.value = 0.0;
       slipSrc.connect(slipF); slipF.connect(slipG); slipG.connect(this.vehicleBus);
       slipSrc.start(0, 1.0);
 
-      this.airNodes = { thrum, filt, thrumG, turb, turbG, slipF, slipG };
+      this._trackLoop(thrum, filt, thrumG);
+      this._trackLoop(turb, turbG);
+      this._trackLoop(slipSrc, slipF, slipG);
+      this.airNodes = { thrum, filt, thrumG, turb, turbG, slipSrc, slipF, slipG };
     }
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const on = Boolean(active) && !this.muted;
+    const on = isActive && !this.muted;
     const s = clamp(speedNorm, 0, 1);
-    const climbBoost = clamp(Math.abs(opts.climbRate || 0) / 14.0, 0, 1);
+    const climbBoost = clamp(Math.abs(finiteOr(o.climbRate, 0)) / 14.0, 0, 1);
     this.airNodes.thrumG.gain.setTargetAtTime(on ? (0.028 + s * 0.044 + climbBoost * 0.015) : 0.0, t, 0.12);
-    this.airNodes.thrum.frequency.setTargetAtTime(50 + s * 66 + climbBoost * 18, t, 0.10);
-    this.airNodes.filt.frequency.setTargetAtTime(160 + s * 310, t, 0.10);
+    this.airNodes.thrum.frequency.setTargetAtTime(this._safeFreq(50 + s * 66 + climbBoost * 18), t, 0.10);
+    this.airNodes.filt.frequency.setTargetAtTime(this._safeFreq(160 + s * 310), t, 0.10);
     this.airNodes.turbG.gain.setTargetAtTime(on ? (0.005 + s * 0.015 + climbBoost * 0.006) : 0.0, t, 0.12);
-    this.airNodes.turb.frequency.setTargetAtTime(200 + s * 420 + climbBoost * 85, t, 0.10);
+    this.airNodes.turb.frequency.setTargetAtTime(this._safeFreq(200 + s * 420 + climbBoost * 85), t, 0.10);
     this.airNodes.slipG.gain.setTargetAtTime(on ? (s * s * 0.11) : 0.0, t, 0.14);
-    this.airNodes.slipF.frequency.setTargetAtTime(340 + s * 960, t, 0.14);
+    this.airNodes.slipF.frequency.setTargetAtTime(this._safeFreq(340 + s * 960), t, 0.14);
   }
 
   // =========================================================================
@@ -2451,15 +2741,16 @@ export class SpatialForestAudio {
 
   updateStorm(intensity, muffle = 0.0, roofKind = 'outdoor') {
     this._lastStormIntensity = clamp(intensity, 0, 1);
-    if (!this.ctx || !this.pinkBuf) return;
+    if (!this._isAudioReady() || !this.pinkBuf) return;
     if (!this.rainGain) {
+      if (this._lastStormIntensity <= 0.001) return;
       // Outdoor rain curtain sheet
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = this.pinkBuf;
       rainSrc.loop = true;
       this.rainFilter = this.ctx.createBiquadFilter();
       this.rainFilter.type = 'bandpass';
-      this.rainFilter.frequency.value = 1450;
+      this.rainFilter.frequency.value = this._safeFreq(1450);
       this.rainFilter.Q.value = 0.65;
       this.rainGain = this.ctx.createGain();
       this.rainGain.gain.value = 0.0;
@@ -2467,14 +2758,15 @@ export class SpatialForestAudio {
       this.rainFilter.connect(this.rainGain);
       this.rainGain.connect(this.ambienceBus);
       rainSrc.start();
+      this._trackLoop(rainSrc, this.rainFilter, this.rainGain);
 
       // Indoor roof rain patter layer (Minnaert droplet buffer for lifelike roof drops!)
       const roofSrc = this.ctx.createBufferSource();
-      roofSrc.buffer = this.dropletBuf || this.crackleBuf;
+      roofSrc.buffer = this.dropletBuf || this.crackleBuf || this.pinkBuf;
       roofSrc.loop = true;
       this.rainRoofFilter = this.ctx.createBiquadFilter();
       this.rainRoofFilter.type = 'bandpass';
-      this.rainRoofFilter.frequency.value = 820;
+      this.rainRoofFilter.frequency.value = this._safeFreq(820);
       this.rainRoofFilter.Q.value = 1.4;
       this.rainRoofGain = this.ctx.createGain();
       this.rainRoofGain.gain.value = 0.0;
@@ -2482,35 +2774,37 @@ export class SpatialForestAudio {
       this.rainRoofFilter.connect(this.rainRoofGain);
       this.rainRoofGain.connect(this.ambienceBus);
       roofSrc.start(0, 0.8);
+      this._trackLoop(roofSrc, this.rainRoofFilter, this.rainRoofGain);
     }
 
     const t = this.ctx.currentTime;
     const active = this.muted ? 0 : this._lastStormIntensity;
     const exposure = clamp(muffle, 0.0, 1.0);
     this.rainGain.gain.setTargetAtTime(active * 0.175 * exposure, t, 0.18);
-    this.rainFilter.frequency.setTargetAtTime(460 + 1500 * exposure, t, 0.18);
+    this.rainFilter.frequency.setTargetAtTime(this._safeFreq(460 + 1500 * exposure), t, 0.18);
 
-    const sheltered = exposure > 0.05 && exposure < 0.75;
+    const sheltered = roofKind !== 'outdoor' && roofKind !== 'underground' && exposure > 0.05 && exposure < 0.75;
     const roofTarget = sheltered ? active * (roofKind === 'metal' ? 0.13 : 0.095) * (0.4 + exposure) : 0.0;
     const roofFreq = roofKind === 'metal' ? 1420 : (roofKind === 'composite' ? 980 : 620);
     this.rainRoofGain.gain.setTargetAtTime(roofTarget, t, 0.22);
-    this.rainRoofFilter.frequency.setTargetAtTime(roofFreq, t, 0.22);
+    this.rainRoofFilter.frequency.setTargetAtTime(this._safeFreq(roofFreq), t, 0.22);
   }
 
   playThunder(distanceM = 300) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
+    const dist = clamp(distanceM, 10, 5000);
     const pan = randRange(-0.68, 0.68);
-    if (distanceM < 240 && typeof this.playLightningArcSnap === 'function') {
+    if (dist < 240 && typeof this.playLightningArcSnap === 'function') {
       this.playLightningArcSnap(pan);
     }
-    const delay = clamp(distanceM / 343.0, 0.05, 1.9);
+    const delay = clamp(dist / 343.0, 0.05, 1.9);
     const t = this.ctx.currentTime + delay;
-    const nearness = clamp(1.0 - distanceM / 920.0, 0.25, 1.0);
+    const nearness = clamp(1.0 - dist / 920.0, 0.25, 1.0);
 
     // 1. Stepped-leader atmospheric crackle (when < 480m)
-    if (distanceM < 480) {
+    if (dist < 480) {
       playGranularScatter(this, {
-        buffer: this.gritBuf || this.whiteBuf,
+        buffer: this.gritBuf || this.whiteBuf || this.pinkBuf,
         startTime: t,
         count: 9, spreadSec: 0.22,
         grainDurLo: 0.015, grainDurHi: 0.048,
@@ -2525,39 +2819,42 @@ export class SpatialForestAudio {
       src.buffer = this.brownBuf;
       const filt = this.ctx.createBiquadFilter();
       filt.type = 'lowpass';
-      filt.frequency.setValueAtTime(wIdx === 0 ? (230 * nearness + 70) : 145, t + offset);
+      filt.frequency.setValueAtTime(this._safeFreq(wIdx === 0 ? (230 * nearness + 70) : 145), t + offset);
       filt.frequency.exponentialRampToValueAtTime(36, t + offset + 3.0);
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + offset);
       g.gain.linearRampToValueAtTime((wIdx === 0 ? 0.34 : 0.20) * nearness, t + offset + 0.14);
       g.gain.exponentialRampToValueAtTime(0.0005, t + offset + 3.4);
       src.connect(filt); filt.connect(g);
-      this._connectSfx(g, pan * (wIdx === 0 ? 1 : -0.65), 0.68, 'valley');
-      src.start(t + offset, randRange(0, 0.5), 3.5);
+      this._connectAndTrack(src, g, [src, filt, g], pan * (wIdx === 0 ? 1 : -0.65), 0.68, 'valley');
+      this._startBufferSafe(src, this.brownBuf, t + offset, 3.5);
     });
   }
 
   playLandslideRumble(intensity = 0.6) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
     const t = this.ctx.currentTime;
+    // Unified cooldown prevents double-triggering between scene3d.js direct call & updateEnvironment()
+    if (t - this._lastLandslideTime < 2.2) return;
+    this._lastLandslideTime = t;
     const amp = clamp(intensity, 0.2, 1.0);
     const pan = randRange(-0.55, 0.55);
     const rmb = this.ctx.createBufferSource();
     rmb.buffer = this.brownBuf;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 155;
+    lp.frequency.value = this._safeFreq(155);
     const rg = this.ctx.createGain();
     rg.gain.setValueAtTime(0.0001, t);
     rg.gain.linearRampToValueAtTime(0.19 * amp, t + 0.28);
     rg.gain.exponentialRampToValueAtTime(0.0005, t + 1.85);
     rmb.connect(lp); lp.connect(rg);
-    this._connectSfx(rg, pan, 0.52, 'valley');
-    rmb.start(t, randRange(0, 1.5), 1.95);
+    this._connectAndTrack(rmb, rg, [rmb, lp, rg], pan, 0.52, 'valley');
+    this._startBufferSafe(rmb, this.brownBuf, t, 1.95);
 
     // Granular tumbling granite boulders & talus scree
     playGranularScatter(this, {
-      buffer: this.gritBuf || this.crackleBuf,
+      buffer: this.gritBuf || this.crackleBuf || this.pinkBuf,
       startTime: t + 0.12,
       count: 14, spreadSec: 1.35,
       grainDurLo: 0.025, grainDurHi: 0.085,
@@ -2567,8 +2864,9 @@ export class SpatialForestAudio {
   }
 
   playBirdCall(species = 'uguisu', pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     if (species === 'uguisu') {
       // Iconic Japanese Bush Warbler (ウグイス) via syrinx formant synthesis + mountain valley echo
       const base = randRange(1240, 1420);
@@ -2577,21 +2875,21 @@ export class SpatialForestAudio {
         fStart: base, fMid: base * 1.10, fEnd: base * 1.18,
         wave: 'triangle', formants: [[base * 1.08, 4.5, 0.95]],
         vibHz: 5.5, vibDepth: 14, breathAmt: 0.16,
-        gain: 0.028, pan, reverb: 0.62, space: 'valley',
+        gain: 0.028, pan: safePan, reverb: 0.62, space: 'valley',
       });
       playFormantVocal(this, {
         startTime: t + 0.62, dur: 0.14,
         fStart: base * 1.52, fMid: base * 1.35, fEnd: base * 1.04,
         wave: 'triangle', formants: [[base * 1.35, 4.2, 0.95]],
         vibHz: 7.0, vibDepth: 16, breathAmt: 0.14,
-        gain: 0.032, pan, reverb: 0.62, space: 'valley',
+        gain: 0.032, pan: safePan, reverb: 0.62, space: 'valley',
       });
       playFormantVocal(this, {
         startTime: t + 0.78, dur: 0.22,
         fStart: base * 1.76, fMid: base * 1.48, fEnd: base * 1.22,
         wave: 'triangle', formants: [[base * 1.48, 4.2, 0.95]],
         vibHz: 6.5, vibDepth: 18, breathAmt: 0.16,
-        gain: 0.032, pan, reverb: 0.66, space: 'valley',
+        gain: 0.032, pan: safePan, reverb: 0.66, space: 'valley',
       });
     } else {
       // Distant Japanese Mountain Kite / Hawk ("ピーヒョロロ") via formant soaring whistle
@@ -2601,14 +2899,15 @@ export class SpatialForestAudio {
         fStart: f0, fMid: f0 * 0.78, fEnd: f0 * 0.64,
         wave: 'triangle', formants: [[f0 * 0.85, 3.8, 0.90], [f0 * 1.6, 5.0, 0.22]],
         vibHz: 8.5, vibDepth: 32, breathAmt: 0.20,
-        gain: 0.026, pan, reverb: 0.72, space: 'valley',
+        gain: 0.026, pan: safePan, reverb: 0.72, space: 'valley',
       });
     }
   }
 
   playOwlHoot(pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Warm, deep, soothing Tawny Owl hoot ("ホォー…ホッ・ホォー") via airy syrinx formant + canyon reverb!
     const notes = [
       [382, 0.0, 0.44, 0.036],
@@ -2621,14 +2920,15 @@ export class SpatialForestAudio {
         fStart: freq * 0.96, fMid: freq, fEnd: freq * 0.91,
         wave: 'triangle', formants: [[freq, 5.2, 1.0], [freq * 2.0, 6.0, 0.14]],
         vibHz: 4.5, vibDepth: 4.5, breathAmt: 0.22,
-        gain: amp, pan, reverb: 0.72, space: 'valley',
+        gain: amp, pan: safePan, reverb: 0.72, space: 'valley',
       });
     });
   }
 
   playWoodpecker(pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Authentic Akagera woodpecker drumming on hollow ancient Sugi trunk via 4-mode wood cavity!
     const taps = 6 + Math.floor(Math.random() * 4);
     const pitch = randRange(0.92, 1.10);
@@ -2641,33 +2941,35 @@ export class SpatialForestAudio {
         [2280, 0.014, 0.24, 24],
       ], {
         startTime: t + dt, gain: 0.052 * (0.85 + Math.random() * 0.25),
-        pan, reverb: 0.58, space: 'valley',
+        pan: safePan, reverb: 0.58, space: 'valley',
         strikerDur: 0.003, strikerHz: 4600, ringMix: 0.30, pitchMul: pitch,
       });
     }
   }
 
   playBambooRustle(pan = 0) {
-    if (!this.ctx || this.muted) return;
+    const buf = this.foliageBuf || this.pinkBuf;
+    if (!this._canSpawnVoice() || !buf) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const src = this.ctx.createBufferSource();
-    src.buffer = this.foliageBuf || this.pinkBuf;
+    src.buffer = buf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2400, t);
-    bp.frequency.linearRampToValueAtTime(1550, t + 1.25);
+    bp.frequency.setValueAtTime(this._safeFreq(2400), t);
+    bp.frequency.linearRampToValueAtTime(this._safeFreq(1550), t + 1.25);
     bp.Q.value = 1.3;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.048, t + 0.35);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.40);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, pan, 0.40, 'valley');
-    src.start(t, randRange(0, 2.0), 1.45);
+    this._connectAndTrack(src, g, [src, bp, g], safePan, 0.40, 'valley');
+    this._startBufferSafe(src, buf, t, 1.45);
   }
 
   playUiSound(kind = 'click') {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     if (kind === 'map_open' || kind === 'map_close') {
       return this.playMapPaperUnfold(kind === 'map_open');
     }

@@ -49,11 +49,54 @@ export const HYPER_SFX_V4_IDS = [
 ];
 
 function clamp(v, lo, hi) {
-  return v < lo ? lo : (v > hi ? hi : v);
+  const n = Number(v);
+  if (!Number.isFinite(n)) return lo;
+  return n < lo ? lo : (n > hi ? hi : n);
+}
+
+function finiteOr(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function randRange(lo, hi) {
-  return lo + Math.random() * (hi - lo);
+  const a = finiteOr(lo, 0);
+  const b = finiteOr(hi, a);
+  return a <= b ? (a + Math.random() * (b - a)) : (b + Math.random() * (a - b));
+}
+
+function safeNyquistFreq(ctx, hz, minHz = 20, maxHz = 18000) {
+  const sr = ctx && Number.isFinite(ctx.sampleRate) ? ctx.sampleRate : 44100;
+  const hi = Math.max(minHz + 1, Math.min(maxHz, sr * 0.45));
+  return clamp(hz, minHz, hi);
+}
+
+function startBufferSafely(engine, src, buf, when, dur) {
+  if (typeof engine._startBufferSafe === 'function') {
+    engine._startBufferSafe(src, buf, when, dur);
+    return;
+  }
+  const bDur = buf && Number.isFinite(buf.duration) && buf.duration > 0 ? buf.duration : 1.0;
+  const safeDur = Math.max(0.01, finiteOr(dur, 0.25));
+  const safeWhen = Math.max(engine.ctx.currentTime, finiteOr(when, engine.ctx.currentTime));
+  if (safeDur >= bDur - 0.05) {
+    src.loop = true;
+    src.start(safeWhen, randRange(0, Math.max(0, bDur - 0.05)), safeDur);
+  } else {
+    src.start(safeWhen, randRange(0, Math.max(0, bDur - safeDur - 0.05)), safeDur);
+  }
+}
+
+function connectAndCleanup(engine, primarySource, tailNode, nodes, pan = 0, reverbAmt = 0.25, spaceOverride = null) {
+  if (typeof engine._connectAndTrack === 'function') {
+    engine._connectAndTrack(primarySource, tailNode, nodes, pan, reverbAmt, spaceOverride);
+    return;
+  }
+  const tracked = Array.isArray(nodes) ? nodes : [];
+  engine._connectSfx(tailNode, pan, reverbAmt, spaceOverride, tracked);
+  if (primarySource && typeof engine._bindCleanup === 'function') {
+    engine._bindCleanup(primarySource, tracked);
+  }
 }
 
 // =========================================================================
@@ -61,20 +104,23 @@ function randRange(lo, hi) {
 // =========================================================================
 
 export function buildAnalogWarmthCurve(samples = 1024) {
-  const curve = new Float32Array(samples);
-  for (let i = 0; i < samples; i++) {
-    const x = (i * 2) / (samples - 1) - 1;
+  const n = Math.max(2, Math.floor(finiteOr(samples, 1024)));
+  const curve = new Float32Array(n);
+  const denom = Math.tanh(1.18);
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
     // Gentle asymmetric tape/transformer soft saturation: linear at quiet levels, warm rounding at peaks
     const asym = x + 0.045 * x * x;
-    curve[i] = Math.tanh(asym * 1.18) / Math.tanh(1.18);
+    curve[i] = Math.tanh(asym * 1.18) / denom;
   }
   return curve;
 }
 
 export function buildCombustionCurve(samples = 1024) {
-  const curve = new Float32Array(samples);
-  for (let i = 0; i < samples; i++) {
-    const x = (i * 2) / (samples - 1) - 1;
+  const n = Math.max(2, Math.floor(finiteOr(samples, 1024)));
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
     // Asymmetric cylinder firing pressure wave: punchy low-mid harmonics without fizzy clipping
     const shaped = Math.tanh(x * 2.15 + 0.35 * Math.sin(x * Math.PI * 2.0));
     curve[i] = clamp(shaped * 0.92, -1, 1);
@@ -87,18 +133,19 @@ export function buildCombustionCurve(samples = 1024) {
 //    True frequency-dependent air absorption + discrete early reflection taps!
 // =========================================================================
 
-export function buildPhysicalIR(ctx, cfg) {
-  const sr = ctx.sampleRate;
-  const dur = cfg.durationSec || 1.2;
+export function buildPhysicalIR(ctx, cfg = {}) {
+  const c = (cfg && typeof cfg === 'object') ? cfg : {};
+  const sr = clamp(ctx && ctx.sampleRate, 8000, 192000);
+  const dur = clamp(c.durationSec ?? 1.2, 0.05, 10.0);
   const len = Math.max(2048, Math.floor(sr * dur));
   const buf = ctx.createBuffer(2, len, sr);
-  const preDelaySamples = Math.floor(sr * (cfg.preDelaySec || 0.0));
-  const earlyTaps = cfg.earlyTaps || [];
-  const lowDecay = cfg.lowDecay || 2.2;
-  const highDecay = cfg.highDecay || 4.8;
-  const splitHz = cfg.splitHz || 1400;
-  const lpfHz = cfg.lpfHz || 5500;
-  const gainScale = cfg.gainScale || 0.50;
+  const preDelaySamples = Math.min(len - 64, Math.max(0, Math.floor(sr * clamp(c.preDelaySec ?? 0.0, 0, dur * 0.85))));
+  const earlyTaps = Array.isArray(c.earlyTaps) ? c.earlyTaps : [];
+  const lowDecay = clamp(c.lowDecay ?? 2.2, 0.2, 20.0);
+  const highDecay = clamp(c.highDecay ?? 4.8, 0.2, 24.0);
+  const splitHz = safeNyquistFreq(ctx, c.splitHz ?? 1400, 60, 12000);
+  const lpfHz = safeNyquistFreq(ctx, c.lpfHz ?? 5500, 120, 18000);
+  const gainScale = clamp(c.gainScale ?? 0.50, 0.01, 2.0);
 
   const alphaSplit = Math.min(0.98, (2 * Math.PI * splitHz) / (sr + 2 * Math.PI * splitHz));
   const alphaTop = Math.min(0.99, (2 * Math.PI * lpfHz) / (sr + 2 * Math.PI * lpfHz));
@@ -114,8 +161,8 @@ export function buildPhysicalIR(ctx, cfg) {
     for (let i = preDelaySamples; i < len; i++) {
       const t = (i - preDelaySamples) / Math.max(1, len - preDelaySamples);
       const fadeIn = Math.min(1.0, (i - preDelaySamples) / Math.max(1, sr * 0.014));
-      const envLo = Math.pow(1.0 - t, lowDecay) * fadeIn;
-      const envHi = Math.pow(1.0 - t, highDecay) * fadeIn;
+      const envLo = Math.pow(Math.max(0, 1.0 - t), lowDecay) * fadeIn;
+      const envHi = Math.pow(Math.max(0, 1.0 - t), highDecay) * fadeIn;
       const white = Math.random() * 2 - 1;
       lpSplit += alphaSplit * (white - lpSplit);
       const hiBand = white - lpSplit;
@@ -131,8 +178,12 @@ export function buildPhysicalIR(ctx, cfg) {
     // Discrete early architectural / mountain ridge reflection clusters (stereo decorrelated)
     for (let k = 0; k < earlyTaps.length; k++) {
       const tap = earlyTaps[k];
-      const delaySec = tap[0] + (ch === 1 ? (tap[2] || 0.0025) : 0);
-      const amp = tap[1] * (ch === 1 ? (tap[3] || 0.94) : 1.0);
+      if (!Array.isArray(tap) || tap.length < 2) continue;
+      const baseDelay = finiteOr(tap[0], -1);
+      const baseAmp = finiteOr(tap[1], 0);
+      if (baseDelay < 0 || baseAmp === 0) continue;
+      const delaySec = baseDelay + (ch === 1 ? finiteOr(tap[2], 0.0025) : 0);
+      const amp = baseAmp * (ch === 1 ? finiteOr(tap[3], 0.94) : 1.0);
       const idx = Math.floor(sr * delaySec);
       if (idx >= 4 && idx < len - 16) {
         // Soft 6-sample air-damped reflection pulse (not a single harsh Dirac spike)
@@ -155,34 +206,39 @@ export function buildPhysicalIR(ctx, cfg) {
 // =========================================================================
 
 export function buildExtendedNoiseBuffers(ctx) {
-  const sr = ctx.sampleRate;
-  const len4 = Math.floor(sr * 4.0);
+  const sr = clamp(ctx && ctx.sampleRate, 8000, 192000);
+  const len4 = Math.max(2048, Math.floor(sr * 4.0));
 
   // 1. Natural Organic Water Ripple & Soft Lapping Texture (ZERO synthetic sine-chirp bloops!)
-  const len6 = Math.floor(sr * 6.0);
+  const len6 = Math.max(4096, Math.floor(sr * 6.0));
+  const xf = Math.min(Math.floor(len6 * 0.2), Math.max(64, Math.floor(sr * 0.12)));
+  const rawLen = len6 + xf;
   const dropletBuf = ctx.createBuffer(2, len6, sr);
   for (let ch = 0; ch < 2; ch++) {
+    const raw = new Float32Array(rawLen);
     const d = dropletBuf.getChannelData(ch);
     // Soft continuous brook lapping bed (band-limited 180-1150 Hz pink/brown noise modulated by slow eddies)
     let lpHi = 0, lpLo = 0;
-    let eddy1 = randRange(0, Math.PI * 2);
-    let eddy2 = randRange(0, Math.PI * 2);
-    const w1 = (2 * Math.PI * 0.3333) / sr; // exact 2 cycles per 6s for seamless loop!
-    const w2 = (2 * Math.PI * 0.8333) / sr; // exact 5 cycles per 6s for seamless loop!
-    for (let i = 0; i < len6; i++) {
+    const eddy1 = randRange(0, Math.PI * 2);
+    const eddy2 = randRange(0, Math.PI * 2);
+    const w1 = (2 * Math.PI * 2) / len6; // exact 2 cycles per len6 for seamless loop!
+    const w2 = (2 * Math.PI * 5) / len6; // exact 5 cycles per len6 for seamless loop!
+    for (let i = 0; i < rawLen; i++) {
       const white = Math.random() * 2 - 1;
       lpHi += 0.14 * (white - lpHi);
       lpLo += 0.028 * (lpHi - lpLo);
       const band = lpHi - lpLo;
       const swell = 0.58 + 0.24 * Math.sin(eddy1 + i * w1) + 0.18 * Math.sin(eddy2 + i * w2);
-      d[i] = band * swell * 0.55;
+      raw[i] = band * swell * 0.55;
     }
     // Sparse, delicate, non-tonal soft water-lap bursts (filtered noise, NEVER sine pitches!)
     const lapCount = 54;
+    const lapMargin = Math.min(3200, Math.floor(len6 * 0.25));
+    const maxStart = Math.max(1, len6 - lapMargin);
     for (let b = 0; b < lapCount; b++) {
-      const startIdx = Math.floor(Math.random() * (len6 - 3200));
+      const startIdx = Math.floor(Math.random() * maxStart);
       const durSec = randRange(0.022, 0.068);
-      const nSamp = Math.min(len6 - startIdx, Math.floor(sr * durSec));
+      const nSamp = Math.min(rawLen - startIdx, Math.max(8, Math.floor(sr * durSec)));
       const amp = randRange(0.05, 0.18);
       const alpha = randRange(0.08, 0.20);
       let flt = 0;
@@ -190,25 +246,26 @@ export function buildExtendedNoiseBuffers(ctx) {
         const u = i / Math.max(1, nSamp - 1);
         const env = Math.sin(u * Math.PI) * Math.exp(-u * 1.4);
         flt += alpha * ((Math.random() * 2 - 1) - flt);
-        d[startIdx + i] += flt * env * amp;
+        raw[startIdx + i] += flt * env * amp;
       }
     }
-    // Seamless 120ms crossfade at loop boundary so 6s loop never clicks
-    const xf = Math.floor(sr * 0.12);
+    // True overlap-add seamless 120ms loop crossfade: raw[len6] smoothly continues raw[len6 - 1]!
+    for (let i = 0; i < len6; i++) d[i] = raw[i];
     for (let i = 0; i < xf; i++) {
       const t = i / xf;
-      d[i] = d[i] * t + d[len6 - xf + i] * (1 - t);
+      d[i] = raw[i] * t + raw[len6 + i] * (1 - t);
     }
     for (let i = 0; i < len6; i++) d[i] = Math.tanh(d[i] * 0.85);
   }
 
   // 2. Crystalline Gravel / Pebble / Snow-Crust Micro-Grit Buffer
   const gritBuf = ctx.createBuffer(2, len4, sr);
+  const gritMaxStart = Math.max(1, len4 - Math.min(800, Math.floor(len4 * 0.2)));
   for (let ch = 0; ch < 2; ch++) {
     const d = gritBuf.getChannelData(ch);
     const grainCount = 950;
     for (let g = 0; g < grainCount; g++) {
-      const s0 = Math.floor(Math.random() * (len4 - 800));
+      const s0 = Math.floor(Math.random() * gritMaxStart);
       const nS = Math.floor(randRange(24, 210));
       const amp = randRange(0.10, 0.58);
       let prev = 0;
@@ -254,85 +311,122 @@ export function buildExtendedNoiseBuffers(ctx) {
  * timber, stone, steel bridges, cast iron furin bells, bamboo shishi-odoshi, and glass!
  */
 export function playModalBody(engine, modes, opts = {}) {
+  if (!engine || !engine.ctx || engine.ctx.state === 'closed' || engine.muted || !engine.whiteBuf) return;
+  if (typeof engine._canSpawnVoice === 'function' && !engine._canSpawnVoice()) return;
+  if (!Array.isArray(modes) || modes.length === 0) return;
   const ctx = engine.ctx;
-  if (!ctx || engine.muted || !engine.whiteBuf) return;
-  const t = (opts.startTime ?? ctx.currentTime);
-  const gainScale = opts.gain ?? 0.14;
-  const pan = opts.pan ?? 0;
-  const revAmt = opts.reverb ?? 0.28;
-  const space = opts.space ?? null;
-  const pitchMul = opts.pitchMul ?? 1.0;
-  const strikerDur = opts.strikerDur ?? 0.008;
-  const strikerHz = opts.strikerHz ?? 2600;
-  const bus = opts.bus ?? null;
+  const o = (opts && typeof opts === 'object') ? opts : {};
+  const t = Math.max(ctx.currentTime, finiteOr(o.startTime, ctx.currentTime));
+  const gainScale = clamp(o.gain ?? 0.14, 0.0005, 1.5);
+  const pan = clamp(o.pan ?? 0, -0.9, 0.9);
+  const revAmt = clamp(o.reverb ?? 0.28, 0, 1.5);
+  const space = o.space ?? null;
+  const pitchMul = clamp(o.pitchMul ?? 1.0, 0.2, 4.0);
+  const strikerDur = clamp(o.strikerDur ?? 0.008, 0.002, 0.35);
+  const strikerHz = safeNyquistFreq(ctx, o.strikerHz ?? 2600, 180, 12000);
+  const bus = o.bus ?? null;
+  const ringMix = clamp(o.ringMix ?? 0.24, 0, 1.5);
+  const directMix = clamp(o.directMix ?? 0.12, 0, 1.5);
+
+  const tracked = [];
 
   // Shared physical impact striker burst
   const strike = ctx.createBufferSource();
   strike.buffer = engine.whiteBuf;
   const sLp = ctx.createBiquadFilter();
   sLp.type = 'lowpass';
-  sLp.frequency.value = clamp(strikerHz, 180, 12000);
+  sLp.frequency.value = strikerHz;
   const sEnv = ctx.createGain();
   sEnv.gain.setValueAtTime(0.0001, t);
   sEnv.gain.linearRampToValueAtTime(1.0, t + Math.min(0.002, strikerDur * 0.3));
   sEnv.gain.exponentialRampToValueAtTime(0.0001, t + strikerDur);
   strike.connect(sLp);
   sLp.connect(sEnv);
+  tracked.push(strike, sLp, sEnv);
 
   const outBus = ctx.createGain();
   outBus.gain.value = gainScale;
+  tracked.push(outBus);
 
   // Subtle direct contact thump/click from striker
-  if ((opts.directMix ?? 0.12) > 0.005) {
+  if (directMix > 0.005) {
     const dirG = ctx.createGain();
-    dirG.gain.value = opts.directMix ?? 0.12;
+    dirG.gain.value = directMix;
     sEnv.connect(dirG);
     dirG.connect(outBus);
+    tracked.push(dirG);
   }
 
   let maxDecay = strikerDur + 0.05;
+  let longestOsc = null;
+  let longestDecay = 0;
+
   for (let i = 0; i < modes.length; i++) {
-    const [freq, decaySec, amp, qVal] = modes[i];
-    const f = clamp(freq * pitchMul, 28, 13000);
-    const dSec = Math.max(0.02, decaySec);
+    const m = modes[i];
+    if (!Array.isArray(m) || m.length < 3) continue;
+    const [freq, decaySec, ampRaw, qVal] = m;
+    const f = safeNyquistFreq(ctx, finiteOr(freq, 220) * pitchMul, 28, 13000);
+    const dSec = clamp(decaySec, 0.02, 6.0);
+    const amp = clamp(ampRaw, 0.001, 2.0);
     if (dSec > maxDecay) maxDecay = dSec;
 
     // Resonant bandpass excited by striker + subtly damped harmonic oscillator body
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = f;
-    bp.Q.value = qVal ?? clamp(f * dSec * 0.22, 6, 48);
+    bp.Q.value = clamp(qVal ?? (f * dSec * 0.22), 0.5, 60);
 
     const mg = ctx.createGain();
-    mg.gain.setValueAtTime(amp * 0.9, t);
+    mg.gain.setValueAtTime(Math.max(0.0005, amp * 0.9), t);
     mg.gain.exponentialRampToValueAtTime(0.0002, t + dSec);
 
     sEnv.connect(bp);
     bp.connect(mg);
     mg.connect(outBus);
+    tracked.push(bp, mg);
 
     // Pure modal decay partial (subtle phase-locked ringing for iron/glass/bamboo/wood body)
-    if ((opts.ringMix ?? 0.24) > 0.01) {
-      const o = ctx.createOscillator();
-      o.type = 'sine';
-      o.frequency.value = f * randRange(0.996, 1.004);
+    if (ringMix > 0.01) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = safeNyquistFreq(ctx, f * randRange(0.996, 1.004), 24, 13000);
       const og = ctx.createGain();
+      const peak = Math.max(0.0005, amp * ringMix);
       og.gain.setValueAtTime(0.0001, t);
-      og.gain.linearRampToValueAtTime(amp * (opts.ringMix ?? 0.24), t + 0.003);
+      og.gain.linearRampToValueAtTime(peak, t + Math.min(0.003, dSec * 0.25));
       og.gain.exponentialRampToValueAtTime(0.0001, t + dSec);
-      o.connect(og);
+      osc.connect(og);
       og.connect(outBus);
-      o.start(t);
-      o.stop(t + dSec + 0.03);
+      osc.start(t);
+      osc.stop(t + dSec + 0.03);
+      tracked.push(osc, og);
+      if (dSec >= longestDecay) {
+        longestDecay = dSec;
+        longestOsc = osc;
+      }
     }
   }
 
   if (bus) {
     outBus.connect(bus);
   } else {
-    engine._connectSfx(outBus, pan, revAmt, space);
+    engine._connectSfx(outBus, pan, revAmt, space, tracked);
   }
-  strike.start(t, randRange(0, 2.5), Math.min(0.45, strikerDur + 0.04));
+  startBufferSafely(engine, strike, engine.whiteBuf, t, Math.min(0.45, strikerDur + 0.04));
+
+  // Clean up entire modal subgraph once longest resonant mode finishes decaying
+  if (longestOsc && typeof engine._bindCleanup === 'function') {
+    engine._bindCleanup(longestOsc, tracked);
+  } else if (typeof engine._scheduleTimeout === 'function') {
+    engine._activeVoices++;
+    const waitMs = Math.max(40, (t - ctx.currentTime + maxDecay + 0.08) * 1000);
+    engine._scheduleTimeout(() => {
+      engine._activeVoices = Math.max(0, engine._activeVoices - 1);
+      for (let i = 0; i < tracked.length; i++) {
+        try { tracked[i].disconnect(); } catch (_) {}
+      }
+    }, waitMs);
+  }
 }
 
 /**
@@ -340,49 +434,55 @@ export function playModalBody(engine, modes, opts = {}) {
  * dry autumn leaves, rain droplets, embers, gravel under tires) with stereo micro-spread.
  */
 export function playGranularScatter(engine, opts = {}) {
+  if (!engine || !engine.ctx || engine.ctx.state === 'closed' || engine.muted) return;
+  if (typeof engine._canSpawnVoice === 'function' && !engine._canSpawnVoice()) return;
   const ctx = engine.ctx;
-  if (!ctx || engine.muted) return;
-  const buf = opts.buffer || engine.gritBuf || engine.pinkBuf;
+  const o = (opts && typeof opts === 'object') ? opts : {};
+  const buf = o.buffer || engine.gritBuf || engine.pinkBuf;
   if (!buf) return;
-  const t0 = opts.startTime ?? ctx.currentTime;
-  const count = clamp(opts.count ?? 8, 2, 24);
-  const spreadSec = opts.spreadSec ?? 0.14;
-  const grainDurLo = opts.grainDurLo ?? 0.012;
-  const grainDurHi = opts.grainDurHi ?? 0.036;
-  const freqLo = opts.freqLo ?? 900;
-  const freqHi = opts.freqHi ?? 4200;
-  const qLo = opts.qLo ?? 1.2;
-  const qHi = opts.qHi ?? 4.5;
-  const gainBase = opts.gain ?? 0.08;
-  const panCenter = opts.pan ?? 0;
-  const panSpread = opts.panSpread ?? 0.26;
-  const revAmt = opts.reverb ?? 0.20;
-  const space = opts.space ?? null;
-  const decayCurve = opts.decayCurve ?? 1.0;
+  const t0 = Math.max(ctx.currentTime, finiteOr(o.startTime, ctx.currentTime));
+  const count = Math.round(clamp(o.count ?? 8, 1, 24));
+  const spreadSec = clamp(o.spreadSec ?? 0.14, 0, 4.0);
+  const grainDurLo = clamp(o.grainDurLo ?? 0.012, 0.006, 0.5);
+  const grainDurHi = Math.max(grainDurLo, clamp(o.grainDurHi ?? 0.036, 0.006, 1.0));
+  const freqLo = safeNyquistFreq(ctx, o.freqLo ?? 900, 40, 14000);
+  const freqHi = Math.max(freqLo, safeNyquistFreq(ctx, o.freqHi ?? 4200, 40, 14000));
+  const qLo = clamp(o.qLo ?? 1.2, 0.3, 20);
+  const qHi = Math.max(qLo, clamp(o.qHi ?? 4.5, 0.3, 20));
+  const gainBase = clamp(o.gain ?? 0.08, 0.0005, 1.5);
+  const panCenter = clamp(o.pan ?? 0, -0.9, 0.9);
+  const panSpread = clamp(o.panSpread ?? 0.26, 0, 0.9);
+  const revAmt = clamp(o.reverb ?? 0.20, 0, 1.5);
+  const space = o.space ?? null;
+  const decayCurve = clamp(o.decayCurve ?? 1.0, 0.1, 4.0);
+  const timePower = clamp(o.timePower ?? 1.0, 0.2, 4.0);
 
   for (let i = 0; i < count; i++) {
+    if (typeof engine._canSpawnVoice === 'function' && !engine._canSpawnVoice()) break;
     const frac = count > 1 ? (i / (count - 1)) : 0;
-    const dt = Math.pow(frac, opts.timePower ?? 1.0) * spreadSec + randRange(0, 0.008);
+    const dt = Math.pow(frac, timePower) * spreadSec + randRange(0, 0.008);
     const gDur = randRange(grainDurLo, grainDurHi);
-    const amp = gainBase * Math.pow(1.0 - frac * 0.65, decayCurve) * randRange(0.55, 1.25);
+    const amp = Math.max(0.0005, gainBase * Math.pow(1.0 - frac * 0.65, decayCurve) * randRange(0.55, 1.25));
 
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const bp = ctx.createBiquadFilter();
-    bp.type = opts.filterType || 'bandpass';
+    bp.type = o.filterType || 'bandpass';
     bp.frequency.value = randRange(freqLo, freqHi);
     bp.Q.value = randRange(qLo, qHi);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t0 + dt);
-    g.gain.linearRampToValueAtTime(amp, t0 + dt + Math.min(0.004, gDur * 0.25));
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + gDur);
+    const tStart = t0 + dt;
+    const tAtk = tStart + Math.min(0.004, gDur * 0.25);
+    g.gain.setValueAtTime(0.0001, tStart);
+    g.gain.linearRampToValueAtTime(amp, tAtk);
+    g.gain.exponentialRampToValueAtTime(0.0001, tStart + gDur);
 
     src.connect(bp);
     bp.connect(g);
     const gPan = clamp(panCenter + randRange(-panSpread, panSpread), -0.92, 0.92);
-    engine._connectSfx(g, gPan, revAmt, space);
-    src.start(t0 + dt, randRange(0, Math.max(0.2, buf.duration - 0.15)), gDur + 0.02);
+    connectAndCleanup(engine, src, g, [src, bp, g], gPan, revAmt, space);
+    startBufferSafely(engine, src, buf, tStart, gDur + 0.02);
   }
 }
 
@@ -392,24 +492,28 @@ export function playGranularScatter(engine, opts = {}) {
  * with natural organic micro-vibrato & canyon/forest reverb. Strictly warm & zero-beep!
  */
 export function playFormantVocal(engine, opts = {}) {
+  if (!engine || !engine.ctx || engine.ctx.state === 'closed' || engine.muted || !engine.pinkBuf) return;
+  if (typeof engine._canSpawnVoice === 'function' && !engine._canSpawnVoice()) return;
   const ctx = engine.ctx;
-  if (!ctx || engine.muted || !engine.pinkBuf) return;
-  const t = opts.startTime ?? ctx.currentTime;
-  const dur = opts.dur ?? 0.45;
-  const fStart = opts.fStart ?? 620;
-  const fMid = opts.fMid ?? fStart * 1.05;
-  const fEnd = opts.fEnd ?? fStart * 0.88;
-  const formants = opts.formants || [[1100, 3.8, 0.85], [2200, 4.5, 0.42]];
-  const vibHz = opts.vibHz ?? 5.5;
-  const vibDepth = opts.vibDepth ?? (fStart * 0.018);
-  const breathAmt = opts.breathAmt ?? 0.24;
-  const gain = opts.gain ?? 0.045;
-  const pan = opts.pan ?? 0;
-  const revAmt = opts.reverb ?? 0.56;
-  const space = opts.space ?? 'valley';
+  const o = (opts && typeof opts === 'object') ? opts : {};
+  const t = Math.max(ctx.currentTime, finiteOr(o.startTime, ctx.currentTime));
+  const dur = clamp(o.dur ?? 0.45, 0.04, 6.0);
+  const fStart = safeNyquistFreq(ctx, o.fStart ?? 620, 40, 6000);
+  const fMid = safeNyquistFreq(ctx, o.fMid ?? (fStart * 1.05), 40, 6000);
+  const fEnd = safeNyquistFreq(ctx, o.fEnd ?? (fStart * 0.88), 40, 6000);
+  const formants = Array.isArray(o.formants) && o.formants.length > 0
+    ? o.formants
+    : [[1100, 3.8, 0.85], [2200, 4.5, 0.42]];
+  const vibHz = clamp(o.vibHz ?? 5.5, 0.1, 45);
+  const vibDepth = clamp(o.vibDepth ?? (fStart * 0.018), 0, fStart * 0.5);
+  const breathAmt = clamp(o.breathAmt ?? 0.24, 0, 2.0);
+  const gain = clamp(o.gain ?? 0.045, 0.0005, 1.0);
+  const pan = clamp(o.pan ?? 0, -0.9, 0.9);
+  const revAmt = clamp(o.reverb ?? 0.56, 0, 1.5);
+  const space = o.space ?? 'valley';
 
   const osc = ctx.createOscillator();
-  osc.type = opts.wave || 'sawtooth';
+  osc.type = o.wave || 'sawtooth';
   osc.frequency.setValueAtTime(fStart, t);
   osc.frequency.linearRampToValueAtTime(fMid, t + dur * 0.35);
   osc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), t + dur);
@@ -426,7 +530,7 @@ export function playFormantVocal(engine, opts = {}) {
   // Soft glottal lowpass so raw sawtooth harmonics stay velvety organic
   const glotLp = ctx.createBiquadFilter();
   glotLp.type = 'lowpass';
-  glotLp.frequency.value = clamp(fStart * 3.8, 700, 4200);
+  glotLp.frequency.value = safeNyquistFreq(ctx, clamp(fStart * 3.8, 700, 4200), 120, 6000);
   osc.connect(glotLp);
 
   // Parallel air/breath turbulence
@@ -442,28 +546,36 @@ export function playFormantVocal(engine, opts = {}) {
   breathG.connect(sumIn);
 
   const masterEnv = ctx.createGain();
+  const tAtk = t + Math.min(0.08, dur * 0.24);
+  const tHold = Math.max(tAtk + 0.005, t + dur * 0.65);
+  const tEnd = Math.max(tHold + 0.01, t + dur);
   masterEnv.gain.setValueAtTime(0.0001, t);
-  masterEnv.gain.linearRampToValueAtTime(gain, t + Math.min(0.08, dur * 0.24));
-  masterEnv.gain.setValueAtTime(gain * 0.92, t + dur * 0.65);
-  masterEnv.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  masterEnv.gain.linearRampToValueAtTime(gain, tAtk);
+  masterEnv.gain.setValueAtTime(Math.max(0.0005, gain * 0.92), tHold);
+  masterEnv.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+
+  const tracked = [osc, vib, vibG, glotLp, breath, breathG, sumIn, masterEnv];
 
   for (let i = 0; i < formants.length; i++) {
-    const [ff, fq, fg] = formants[i];
+    const fCfg = formants[i];
+    if (!Array.isArray(fCfg) || fCfg.length < 3) continue;
+    const [ff, fq, fg] = fCfg;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = ff;
-    bp.Q.value = fq;
+    bp.frequency.value = safeNyquistFreq(ctx, ff, 60, 12000);
+    bp.Q.value = clamp(fq, 0.5, 40);
     const fgNode = ctx.createGain();
-    fgNode.gain.value = fg;
+    fgNode.gain.value = clamp(fg, 0, 2.0);
     sumIn.connect(bp);
     bp.connect(fgNode);
     fgNode.connect(masterEnv);
+    tracked.push(bp, fgNode);
   }
 
-  engine._connectSfx(masterEnv, pan, revAmt, space);
-  osc.start(t); osc.stop(t + dur + 0.04);
-  vib.start(t); vib.stop(t + dur + 0.04);
-  breath.start(t, randRange(0, 2.5), dur + 0.04);
+  connectAndCleanup(engine, osc, masterEnv, tracked, pan, revAmt, space);
+  osc.start(t); osc.stop(tEnd + 0.04);
+  vib.start(t); vib.stop(tEnd + 0.04);
+  startBufferSafely(engine, breath, engine.pinkBuf, t, (tEnd - t) + 0.04);
 }
 
 // =========================================================================
@@ -478,9 +590,10 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playFootstepSnow = function (opts = {}) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.55 : (opts.sprint ? 1.30 : 1.0);
+    const vel = o.crouch ? 0.55 : (o.sprint ? 1.30 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.14;
     // Soft compressed alpine powder thud (heel compression)
@@ -493,15 +606,15 @@ export function installHyperFoleyV4(AudioClass) {
     tg.gain.linearRampToValueAtTime(0.085 * vel, t + 0.009);
     tg.gain.exponentialRampToValueAtTime(0.0005, t + 0.095);
     th.connect(tg);
-    this._connectSfx(tg, pan, 0.12, 'valley');
+    connectAndCleanup(this, th, tg, [th, tg], pan, 0.12, 'valley');
     th.start(t); th.stop(t + 0.11);
 
     // 11-grain crystalline cold snow shear crunch ("ギュッ…キュッ")
     playGranularScatter(this, {
       buffer: this.gritBuf || this.whiteBuf,
       startTime: t + 0.005,
-      count: opts.sprint ? 13 : 10,
-      spreadSec: opts.sprint ? 0.095 : 0.125,
+      count: o.sprint ? 13 : 10,
+      spreadSec: o.sprint ? 0.095 : 0.125,
       grainDurLo: 0.010, grainDurHi: 0.026,
       freqLo: 2400, freqHi: 6800,
       qLo: 1.8, qHi: 4.2,
@@ -512,9 +625,10 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playFootstepMud = function (opts = {}) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.55 : (opts.sprint ? 1.28 : 1.0);
+    const vel = o.crouch ? 0.55 : (o.sprint ? 1.28 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.15;
 
@@ -523,16 +637,16 @@ export function installHyperFoleyV4(AudioClass) {
     sink.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(randRange(520, 740), t);
-    bp.frequency.exponentialRampToValueAtTime(190, t + 0.12);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, randRange(520, 740)), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 190), t + 0.12);
     bp.Q.value = 3.2;
     const sg = this.ctx.createGain();
     sg.gain.setValueAtTime(0.0001, t);
     sg.gain.linearRampToValueAtTime(0.11 * vel, t + 0.014);
     sg.gain.exponentialRampToValueAtTime(0.0005, t + 0.14);
     sink.connect(bp); bp.connect(sg);
-    this._connectSfx(sg, pan, 0.16, 'valley');
-    sink.start(t, randRange(0, 2.5), 0.16);
+    connectAndCleanup(this, sink, sg, [sink, bp, sg], pan, 0.16, 'valley');
+    startBufferSafely(this, sink, this.pinkBuf, t, 0.16);
 
     // 2. Viscous mud suction release pop (toe lift!)
     const sucT = t + randRange(0.068, 0.098);
@@ -545,12 +659,12 @@ export function installHyperFoleyV4(AudioClass) {
     sucG.gain.linearRampToValueAtTime(0.055 * vel, sucT + 0.015);
     sucG.gain.exponentialRampToValueAtTime(0.0005, sucT + 0.068);
     suc.connect(sucG);
-    this._connectSfx(sucG, pan, 0.14, 'valley');
+    connectAndCleanup(this, suc, sucG, [suc, sucG], pan, 0.14, 'valley');
     suc.start(sucT); suc.stop(sucT + 0.075);
 
     // Wet micro-droplet splatter
     playGranularScatter(this, {
-      buffer: this.dropletBuf || this.crackleBuf,
+      buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
       startTime: sucT,
       count: 6, spreadSec: 0.07,
       grainDurLo: 0.014, grainDurHi: 0.032,
@@ -560,9 +674,10 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playFootstepLeaves = function (opts = {}) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.52 : (opts.sprint ? 1.32 : 1.0);
+    const vel = o.crouch ? 0.52 : (o.sprint ? 1.32 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.15;
 
@@ -575,14 +690,14 @@ export function installHyperFoleyV4(AudioClass) {
     lg.gain.setValueAtTime(0.075 * vel, t);
     lg.gain.exponentialRampToValueAtTime(0.0005, t + 0.082);
     lo.connect(lg);
-    this._connectSfx(lg, pan, 0.14);
+    connectAndCleanup(this, lo, lg, [lo, lg], pan, 0.14);
     lo.start(t); lo.stop(t + 0.09);
 
     // 10-grain dry autumn maple/buna leaf crunch & scatter ("カサッ・パリッ")
     playGranularScatter(this, {
-      buffer: this.foliageBuf || this.crackleBuf,
+      buffer: this.foliageBuf || this.crackleBuf || this.pinkBuf,
       startTime: t,
-      count: opts.sprint ? 12 : 9,
+      count: o.sprint ? 12 : 9,
       spreadSec: 0.145,
       grainDurLo: 0.016, grainDurHi: 0.045,
       freqLo: 1500, freqHi: 5800,
@@ -594,9 +709,10 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playFootstepMoss = function (opts = {}) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.50 : (opts.sprint ? 1.25 : 1.0);
+    const vel = o.crouch ? 0.50 : (o.sprint ? 1.25 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.13;
 
@@ -605,14 +721,14 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.brownBuf;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 260;
+    lp.frequency.value = safeNyquistFreq(this.ctx, 260);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.135 * vel, t + 0.016);
     g.gain.exponentialRampToValueAtTime(0.0005, t + 0.115);
     src.connect(lp); lp.connect(g);
-    this._connectSfx(g, pan, 0.12);
-    src.start(t, randRange(0, 2.5), 0.13);
+    connectAndCleanup(this, src, g, [src, lp, g], pan, 0.12);
+    startBufferSafely(this, src, this.brownBuf, t, 0.13);
 
     // Soft organic lichen / damp pine-needle brush
     playGranularScatter(this, {
@@ -627,9 +743,10 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playFootstepAsphalt = function (opts = {}) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.54 : (opts.sprint ? 1.32 : 1.0);
+    const vel = o.crouch ? 0.54 : (o.sprint ? 1.32 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.13;
 
@@ -660,9 +777,10 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playFootstepSand = function (opts = {}) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
+    const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
-    const vel = opts.crouch ? 0.54 : (opts.sprint ? 1.30 : 1.0);
+    const vel = o.crouch ? 0.54 : (o.sprint ? 1.30 : 1.0);
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.14;
 
@@ -684,56 +802,63 @@ export function installHyperFoleyV4(AudioClass) {
     tg.gain.setValueAtTime(0.065 * vel, t);
     tg.gain.exponentialRampToValueAtTime(0.0005, t + 0.085);
     th.connect(tg);
-    this._connectSfx(tg, pan, 0.12);
+    connectAndCleanup(this, th, tg, [th, tg], pan, 0.12);
     th.start(t); th.stop(t + 0.095);
   };
 
   P.playBodyClothBrush = function (intensity = 0.7, pan = 0) {
-    if (!this.ctx || this.muted) return;
+    const buf = this.foliageBuf || this.pinkBuf;
+    if (!this._canSpawnVoice() || !buf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.2);
+    const basePan = clamp(pan, -0.9, 0.9);
     // Stereo sweeping brush through kumazasa bamboo & fern undergrowth + outdoor jacket rustle
     [-0.38, 0.38].forEach((side, i) => {
       const src = this.ctx.createBufferSource();
-      src.buffer = this.foliageBuf || this.pinkBuf;
+      src.buffer = buf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(randRange(1400, 2200), t + i * 0.045);
-      bp.frequency.exponentialRampToValueAtTime(randRange(680, 1150), t + 0.28 + i * 0.045);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, randRange(1400, 2200)), t + i * 0.045);
+      bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, randRange(680, 1150)), t + 0.28 + i * 0.045);
       bp.Q.value = 1.15;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + i * 0.045);
       g.gain.linearRampToValueAtTime(0.065 * amp, t + 0.06 + i * 0.045);
       g.gain.exponentialRampToValueAtTime(0.0004, t + 0.30 + i * 0.045);
       src.connect(bp); bp.connect(g);
-      this._connectSfx(g, clamp(pan + side, -0.85, 0.85), 0.16, 'valley');
-      src.start(t + i * 0.045, randRange(0, 2.5), 0.34);
+      connectAndCleanup(this, src, g, [src, bp, g], clamp(basePan + side, -0.85, 0.85), 0.16, 'valley');
+      startBufferSafely(this, src, buf, t + i * 0.045, 0.34);
     });
   };
 
   P.playSprintBreath = function (exertion = 0.6) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(exertion, 0.2, 1.0);
     // Soft realistic exhale breath through vocal mouth cavity formants
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const bp1 = this.ctx.createBiquadFilter();
-    bp1.type = 'bandpass'; bp1.frequency.setValueAtTime(760, t); bp1.frequency.linearRampToValueAtTime(520, t + 0.32); bp1.Q.value = 2.6;
+    bp1.type = 'bandpass';
+    bp1.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 760), t);
+    bp1.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 520), t + 0.32);
+    bp1.Q.value = 2.6;
     const bp2 = this.ctx.createBiquadFilter();
-    bp2.type = 'bandpass'; bp2.frequency.value = 1850; bp2.Q.value = 3.2;
+    bp2.type = 'bandpass';
+    bp2.frequency.value = safeNyquistFreq(this.ctx, 1850);
+    bp2.Q.value = 3.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.036 * amp, t + 0.07);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.35);
     src.connect(bp1); bp1.connect(g);
     src.connect(bp2); bp2.connect(g);
-    this._connectSfx(g, 0, 0.08);
-    src.start(t, randRange(0, 2.5), 0.38);
+    connectAndCleanup(this, src, g, [src, bp1, bp2, g], 0, 0.08);
+    startBufferSafely(this, src, this.pinkBuf, t, 0.38);
   };
 
   P.playLadderRung = function (metal = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     this._footParity = -this._footParity;
     const pan = this._footParity * 0.18;
@@ -748,7 +873,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playWaterWadeSplash = function (intensity = 0.75) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.25, 1.2);
     // Soft natural stream wade swirl
@@ -756,16 +881,16 @@ export function installHyperFoleyV4(AudioClass) {
     surge.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(640, t);
-    bp.frequency.exponentialRampToValueAtTime(260, t + 0.34);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 640), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 260), t + 0.34);
     bp.Q.value = 0.65;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.058 * amp, t + 0.045);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.38);
     surge.connect(bp); bp.connect(g);
-    this._connectSfx(g, randRange(-0.18, 0.18), 0.14, 'valley');
-    surge.start(t, randRange(0, 2.5), 0.42);
+    connectAndCleanup(this, surge, g, [surge, bp, g], randRange(-0.18, 0.18), 0.14, 'valley');
+    startBufferSafely(this, surge, this.pinkBuf, t, 0.42);
 
     // Subtle soft water trail
     playGranularScatter(this, {
@@ -783,8 +908,9 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playCuckooCall = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Iconic Japanese mountain Cuckoo ("カッ・コー" — minor-third descending soft syrinx call)
     const fHi = randRange(695, 745);
     const fLo = fHi * 0.80;
@@ -795,20 +921,21 @@ export function installHyperFoleyV4(AudioClass) {
         startTime: t + off, dur: 0.14,
         fStart: fHi * 0.97, fMid: fHi, fEnd: fHi * 0.96,
         wave: 'triangle', formants: [[fHi, 5.2, 1.0], [fHi * 2, 6.0, 0.18]],
-        breathAmt: 0.16, gain: 0.032, pan, reverb: 0.68, space: 'valley',
+        breathAmt: 0.16, gain: 0.032, pan: safePan, reverb: 0.68, space: 'valley',
       });
       playFormantVocal(this, {
         startTime: t + off + 0.24, dur: 0.28,
         fStart: fLo * 1.02, fMid: fLo, fEnd: fLo * 0.94,
         wave: 'triangle', formants: [[fLo, 5.2, 1.0], [fLo * 2, 6.0, 0.16]],
-        breathAmt: 0.18, gain: 0.034, pan, reverb: 0.72, space: 'valley',
+        breathAmt: 0.18, gain: 0.034, pan: safePan, reverb: 0.72, space: 'valley',
       });
     }
   };
 
   P.playCrowCaw = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Deep mountain Hashibuto-garasu crow ("カー、カー") with throaty formant rasp
     const count = Math.random() < 0.55 ? 2 : 3;
     for (let i = 0; i < count; i++) {
@@ -820,22 +947,23 @@ export function installHyperFoleyV4(AudioClass) {
         wave: 'sawtooth',
         formants: [[980, 3.2, 0.90], [1680, 4.0, 0.65], [2550, 5.0, 0.30]],
         vibHz: 28, vibDepth: 11, breathAmt: 0.35,
-        gain: 0.036, pan: clamp(pan + randRange(-0.08, 0.08), -0.9, 0.9),
+        gain: 0.036, pan: clamp(safePan + randRange(-0.08, 0.08), -0.9, 0.9),
         reverb: 0.65, space: 'valley',
       });
     }
   };
 
   P.playKingfisherDive = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Soft riverside Kawasemi quick melodic double-note + clean water plunge plop
     [0, 0.15].forEach((d, idx) => {
       playFormantVocal(this, {
         startTime: t + d, dur: 0.095,
         fStart: idx === 0 ? 1580 : 1720, fMid: 1640, fEnd: 1380,
         wave: 'sine', formants: [[1650, 4.0, 0.9]],
-        breathAmt: 0.12, gain: 0.022, pan, reverb: 0.42, space: 'valley',
+        breathAmt: 0.12, gain: 0.022, pan: safePan, reverb: 0.42, space: 'valley',
       });
     });
     // Clean tiny vertical dive plop into Kurosugi River
@@ -849,13 +977,14 @@ export function installHyperFoleyV4(AudioClass) {
     pG.gain.linearRampToValueAtTime(0.048, plopT + 0.008);
     pG.gain.exponentialRampToValueAtTime(0.0004, plopT + 0.095);
     pOsc.connect(pG);
-    this._connectSfx(pG, pan, 0.36, 'valley');
+    connectAndCleanup(this, pOsc, pG, [pOsc, pG], safePan, 0.36, 'valley');
     pOsc.start(plopT); pOsc.stop(plopT + 0.11);
   };
 
   P.playDeerBark = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Distant Japanese Shika deer crisp twilight alarm bark + hooves darting across leaves
     playFormantVocal(this, {
       startTime: t, dur: 0.24,
@@ -863,7 +992,7 @@ export function installHyperFoleyV4(AudioClass) {
       wave: 'sawtooth',
       formants: [[840, 2.8, 0.95], [1620, 3.6, 0.55]],
       vibHz: 14, vibDepth: 16, breathAmt: 0.42,
-      gain: 0.036, pan, reverb: 0.68, space: 'valley',
+      gain: 0.036, pan: safePan, reverb: 0.68, space: 'valley',
     });
     // Distant muffled bounding leaf steps receding
     playGranularScatter(this, {
@@ -872,14 +1001,15 @@ export function installHyperFoleyV4(AudioClass) {
       count: 6, spreadSec: 0.72,
       grainDurLo: 0.035, grainDurHi: 0.07,
       freqLo: 850, freqHi: 2600,
-      gain: 0.032, pan: clamp(pan * 1.15, -0.9, 0.9), panSpread: 0.14,
+      gain: 0.032, pan: clamp(safePan * 1.15, -0.9, 0.9), panSpread: 0.14,
       reverb: 0.35, space: 'valley', decayCurve: 1.8,
     });
   };
 
   P.playFrogChorus = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Gentle Japanese stream frog (カジカガエル — warm liquid flute-like trill at mellow ~1150Hz, NEVER sharp!)
     const f0 = randRange(1060, 1260);
     const notes = 4 + Math.floor(Math.random() * 3);
@@ -889,21 +1019,22 @@ export function installHyperFoleyV4(AudioClass) {
       const g = this.ctx.createGain();
       const lp = this.ctx.createBiquadFilter();
       o.type = 'sine';
-      lp.type = 'lowpass'; lp.frequency.value = 1900;
-      o.frequency.setValueAtTime(f0 * (0.94 + i * 0.015), t + dt);
-      o.frequency.linearRampToValueAtTime(f0 * (1.03 + i * 0.01), t + dt + 0.075);
+      lp.type = 'lowpass'; lp.frequency.value = safeNyquistFreq(this.ctx, 1900);
+      o.frequency.setValueAtTime(safeNyquistFreq(this.ctx, f0 * (0.94 + i * 0.015)), t + dt);
+      o.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, f0 * (1.03 + i * 0.01)), t + dt + 0.075);
       g.gain.setValueAtTime(0.0001, t + dt);
       g.gain.linearRampToValueAtTime(0.017, t + dt + 0.025);
       g.gain.exponentialRampToValueAtTime(0.0002, t + dt + 0.10);
       o.connect(lp); lp.connect(g);
-      this._connectSfx(g, pan, 0.52, 'valley');
+      connectAndCleanup(this, o, g, [o, lp, g], safePan, 0.52, 'valley');
       o.start(t + dt); o.stop(t + dt + 0.11);
     }
   };
 
   P.playBranchSnap = function (pan = 0, intensity = 0.75) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(intensity, 0.25, 1.1);
     // Crisp dry cedar twig fracture (2 staggered sharp modal wood cracks + falling leaf rustle)
     [0, randRange(0.022, 0.048)].forEach((off, idx) => {
@@ -915,7 +1046,7 @@ export function installHyperFoleyV4(AudioClass) {
       ], {
         startTime: t + off,
         gain: (idx === 0 ? 0.11 : 0.075) * amp,
-        pan, reverb: 0.42, space: 'valley',
+        pan: safePan, reverb: 0.42, space: 'valley',
         strikerDur: 0.004, strikerHz: 5800,
         ringMix: 0.12, directMix: 0.40,
         pitchMul: randRange(0.86, 1.18),
@@ -927,13 +1058,14 @@ export function installHyperFoleyV4(AudioClass) {
       count: 6, spreadSec: 0.24,
       grainDurLo: 0.020, grainDurHi: 0.055,
       freqLo: 1100, freqHi: 3800,
-      gain: 0.036 * amp, pan, panSpread: 0.20, reverb: 0.28, space: 'valley',
+      gain: 0.036 * amp, pan: safePan, panSpread: 0.20, reverb: 0.28, space: 'valley',
     });
   };
 
   P.playPineconeDrop = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Pine cone tumbling through 3 cedar boughs before soft moss bounce
     [0, 0.14, 0.29].forEach((off, idx) => {
       playGranularScatter(this, {
@@ -942,21 +1074,22 @@ export function installHyperFoleyV4(AudioClass) {
         count: 3, spreadSec: 0.045,
         grainDurLo: 0.012, grainDurHi: 0.028,
         freqLo: 1400, freqHi: 3800,
-        gain: 0.032 * (0.7 + idx * 0.15), pan, panSpread: 0.12, reverb: 0.22, space: 'valley',
+        gain: 0.032 * (0.7 + idx * 0.15), pan: safePan, panSpread: 0.12, reverb: 0.22, space: 'valley',
       });
     });
     playModalBody(this, [
       [145, 0.055, 0.70, 5],
       [340, 0.035, 0.45, 8],
     ], {
-      startTime: t + 0.44, gain: 0.068, pan, reverb: 0.22, space: 'valley',
+      startTime: t + 0.44, gain: 0.068, pan: safePan, reverb: 0.22, space: 'valley',
       strikerDur: 0.008, strikerHz: 1100, ringMix: 0.10,
     });
   };
 
   P.playWingFlutter = function (pan = 0) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Startled forest jay / pigeon rapid feathered wingbeats (7 rapid low-mid air slaps receding)
     const flaps = 7;
     for (let i = 0; i < flaps; i++) {
@@ -966,22 +1099,23 @@ export function installHyperFoleyV4(AudioClass) {
       src.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(randRange(420, 660), t + dt);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, randRange(420, 660)), t + dt);
       bp.Q.value = 1.15;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + dt);
       g.gain.linearRampToValueAtTime(0.088 * fade, t + dt + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0004, t + dt + 0.048);
       src.connect(bp); bp.connect(g);
-      const curPan = clamp(pan + (pan >= 0 ? 1 : -1) * i * 0.05, -0.9, 0.9);
-      this._connectSfx(g, curPan, 0.34, 'valley');
-      src.start(t + dt, randRange(0, 2.5), 0.058);
+      const curPan = clamp(safePan + (safePan >= 0 ? 1 : -1) * i * 0.05, -0.9, 0.9);
+      connectAndCleanup(this, src, g, [src, bp, g], curPan, 0.34, 'valley');
+      startBufferSafely(this, src, this.pinkBuf, t + dt, 0.058);
     }
   };
 
   P.playWaterFishJump = function (pan = 0) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // River trout breaching out of Kurosugi River and splashing cleanly back down
     [0, 0.28].forEach((off, idx) => {
       const amp = idx === 0 ? 0.65 : 1.0;
@@ -989,30 +1123,31 @@ export function installHyperFoleyV4(AudioClass) {
       spl.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(idx === 0 ? 1350 : 920, t + off);
-      bp.frequency.exponentialRampToValueAtTime(380, t + off + 0.24);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, idx === 0 ? 1350 : 920), t + off);
+      bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 380), t + off + 0.24);
       bp.Q.value = 1.1;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + off);
       g.gain.linearRampToValueAtTime(0.095 * amp, t + off + 0.018);
       g.gain.exponentialRampToValueAtTime(0.0004, t + off + 0.26);
       spl.connect(bp); bp.connect(g);
-      this._connectSfx(g, pan, 0.38, 'valley');
-      spl.start(t + off, randRange(0, 2.5), 0.28);
+      connectAndCleanup(this, spl, g, [spl, bp, g], safePan, 0.38, 'valley');
+      startBufferSafely(this, spl, this.pinkBuf, t + off, 0.28);
     });
     playGranularScatter(this, {
-      buffer: this.dropletBuf || this.crackleBuf,
+      buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
       startTime: t + 0.30,
       count: 9, spreadSec: 0.32,
       grainDurLo: 0.016, grainDurHi: 0.045,
       freqLo: 850, freqHi: 2900,
-      gain: 0.062, pan, panSpread: 0.25, reverb: 0.36, space: 'valley',
+      gain: 0.062, pan: safePan, panSpread: 0.25, reverb: 0.36, space: 'valley',
     });
   };
 
   P.playWindChimeFurin = function (pan = 0, intensity = 0.65) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(intensity, 0.2, 1.0);
     // Authentic Nanbu cast-iron Furin (南部鉄器風鈴) — shimmering warm inharmonic iron bell modes!
     const strikes = Math.random() < 0.6 ? 2 : 1;
@@ -1026,7 +1161,7 @@ export function installHyperFoleyV4(AudioClass) {
       ], {
         startTime: t + dt,
         gain: 0.046 * amp * (s === 0 ? 1.0 : 0.72),
-        pan, reverb: 0.48, space: 'valley',
+        pan: safePan, reverb: 0.48, space: 'valley',
         strikerDur: 0.003, strikerHz: 4800,
         ringMix: 0.58, directMix: 0.04,
         pitchMul: randRange(0.97, 1.03),
@@ -1035,8 +1170,9 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playShishiOdoshi = function (pan = 0, proximity = 0.85) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(proximity, 0.15, 1.0);
     // 1. Water tipping out of bamboo tube
     playGranularScatter(this, {
@@ -1045,7 +1181,7 @@ export function installHyperFoleyV4(AudioClass) {
       count: 7, spreadSec: 0.22,
       grainDurLo: 0.020, grainDurHi: 0.050,
       freqLo: 950, freqHi: 2600,
-      gain: 0.055 * amp, pan, panSpread: 0.12, reverb: 0.32, space: 'valley',
+      gain: 0.055 * amp, pan: safePan, panSpread: 0.12, reverb: 0.32, space: 'valley',
     });
     // 2. Iconic hollow seasoned bamboo tube tipping back and striking wet garden stone ("カコーン！")
     playModalBody(this, [
@@ -1056,7 +1192,7 @@ export function installHyperFoleyV4(AudioClass) {
     ], {
       startTime: t + 0.26,
       gain: 0.135 * amp,
-      pan, reverb: 0.52, space: 'valley',
+      pan: safePan, reverb: 0.52, space: 'valley',
       strikerDur: 0.005, strikerHz: 3200,
       ringMix: 0.42, directMix: 0.16,
       pitchMul: randRange(0.96, 1.04),
@@ -1064,25 +1200,27 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playDistantWaterfallSurge = function (intensity = 0.5, pan = 0) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.15, 1.0);
+    const safePan = clamp(pan, -0.9, 0.9);
     const src = this.ctx.createBufferSource();
     src.buffer = this.brownBuf;
     const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 320 + amp * 260;
+    lp.type = 'lowpass'; lp.frequency.value = safeNyquistFreq(this.ctx, 320 + amp * 260);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.036 * amp, t + 0.95);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 2.6);
     src.connect(lp); lp.connect(g);
-    this._connectSfx(g, pan, 0.32, 'valley');
-    src.start(t, randRange(0, 1.5), 2.7);
+    connectAndCleanup(this, src, g, [src, lp, g], safePan, 0.32, 'valley');
+    startBufferSafely(this, src, this.brownBuf, t, 2.7);
   };
 
   P.playTreeCreakWind = function (pan = 0, intensity = 0.7) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(intensity, 0.2, 1.1);
     // Ancient Sugi trunk slow stick-slip wood groan in strong mountain wind
     const o = this.ctx.createOscillator();
@@ -1091,29 +1229,35 @@ export function installHyperFoleyV4(AudioClass) {
     o.frequency.setValueAtTime(f0, t);
     o.frequency.linearRampToValueAtTime(f0 * 1.14, t + 0.42);
     o.frequency.exponentialRampToValueAtTime(f0 * 0.72, t + 1.18);
-    // Stick-slip AM modulation (14-22Hz slow fibrous wood chatter)
+
+    // Apply stick-slip AM modulation on a dedicated pre-envelope stage so depth scales cleanly
+    // with the master envelope (never overpowering g.gain or causing a harsh cutoff DC pop!)
+    const modStage = this.ctx.createGain();
+    modStage.gain.value = 0.68;
     const am = this.ctx.createOscillator();
     const amG = this.ctx.createGain();
     am.frequency.setValueAtTime(19, t);
     am.frequency.linearRampToValueAtTime(9, t + 1.15);
-    amG.gain.value = 0.35;
+    amG.gain.value = 0.28;
+    am.connect(amG); amG.connect(modStage.gain);
 
     const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass'; bp.frequency.value = 260; bp.Q.value = 4.2;
+    bp.type = 'bandpass'; bp.frequency.value = safeNyquistFreq(this.ctx, 260); bp.Q.value = 4.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.052 * amp, t + 0.25);
     g.gain.exponentialRampToValueAtTime(0.0003, t + 1.25);
-    am.connect(amG); amG.connect(g.gain);
-    o.connect(bp); bp.connect(g);
-    this._connectSfx(g, pan, 0.48, 'valley');
+
+    o.connect(bp); bp.connect(modStage); modStage.connect(g);
+    connectAndCleanup(this, o, g, [o, bp, am, amG, modStage, g], safePan, 0.48, 'valley');
     o.start(t); o.stop(t + 1.30);
     am.start(t); am.stop(t + 1.30);
   };
 
   P.playStreamPebbleRoll = function (pan = 0, intensity = 0.6) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(intensity, 0.2, 1.0);
     // Submerged smooth river cobbles tumbling underwater (muffled water-damped stone clicks)
     const knocks = 3 + Math.floor(Math.random() * 4);
@@ -1124,7 +1268,7 @@ export function installHyperFoleyV4(AudioClass) {
         [680, 0.022, 0.48, 12],
       ], {
         startTime: t + dt, gain: 0.048 * amp * randRange(0.6, 1.1),
-        pan: clamp(pan + randRange(-0.15, 0.15), -0.9, 0.9),
+        pan: clamp(safePan + randRange(-0.15, 0.15), -0.9, 0.9),
         reverb: 0.22, space: 'valley',
         strikerDur: 0.005, strikerHz: 1400, ringMix: 0.15,
         pitchMul: randRange(0.82, 1.25),
@@ -1137,33 +1281,34 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playWindGustHowl = function (intensity = 0.75, pan = 0) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.2);
+    const safePan = clamp(pan, -0.9, 0.9);
     // Sweeping alpine ridge wind gust with warm hollow ridge resonance (low-mid 190-540Hz)
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(195, t);
-    bp.frequency.exponentialRampToValueAtTime(480 + amp * 160, t + 1.15);
-    bp.frequency.exponentialRampToValueAtTime(175, t + 2.85);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 195), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 480 + amp * 160), t + 1.15);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 175), t + 2.85);
     bp.Q.value = 3.6;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.115 * amp, t + 0.95);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 2.95);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, pan, 0.45, 'valley');
-    src.start(t, randRange(0, 1.2), 3.05);
+    connectAndCleanup(this, src, g, [src, bp, g], safePan, 0.45, 'valley');
+    startBufferSafely(this, src, this.pinkBuf, t, 3.05);
   };
 
   P.playRainDrizzleLeaves = function (intensity = 0.65) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const amp = clamp(intensity, 0.2, 1.0);
     // Big rainwater drops pattering individually on broad maple/buna foliage overhead
     playGranularScatter(this, {
-      buffer: this.dropletBuf || this.crackleBuf,
+      buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
       count: 14, spreadSec: 0.85,
       grainDurLo: 0.014, grainDurHi: 0.036,
       freqLo: 900, freqHi: 3200,
@@ -1174,7 +1319,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playHailPatter = function (roofKind = 'metal', intensity = 0.75) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.2);
     // Ice pellets bouncing crisply off metal vehicle roof / glass / timber deck!
@@ -1198,7 +1343,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playDistantStormRumble = function (intensity = 0.6) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.0);
     // Low sub-bass distant thunderhead rolling behind mountain ridges
@@ -1206,20 +1351,21 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.brownBuf;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(118, t);
-    lp.frequency.exponentialRampToValueAtTime(42, t + 3.2);
+    lp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 118), t);
+    lp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 42), t + 3.2);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.18 * amp, t + 0.75);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 3.4);
     src.connect(lp); lp.connect(g);
-    this._connectSfx(g, randRange(-0.6, 0.6), 0.62, 'valley');
-    src.start(t, randRange(0, 0.8), 3.5);
+    connectAndCleanup(this, src, g, [src, lp, g], randRange(-0.6, 0.6), 0.62, 'valley');
+    startBufferSafely(this, src, this.brownBuf, t, 3.5);
   };
 
   P.playLightningArcSnap = function (pan = 0) {
-    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    if (!this._canSpawnVoice() || !this.whiteBuf) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Ultra-close (<200m) lightning leader ionization whip-crack + N-wave shockwave boom!
     playGranularScatter(this, {
       buffer: this.gritBuf || this.whiteBuf,
@@ -1228,7 +1374,7 @@ export function installHyperFoleyV4(AudioClass) {
       grainDurLo: 0.008, grainDurHi: 0.022,
       freqLo: 2200, freqHi: 8400,
       qLo: 0.7, qHi: 1.8,
-      gain: 0.18, pan, panSpread: 0.35, reverb: 0.55, space: 'valley',
+      gain: 0.18, pan: safePan, panSpread: 0.35, reverb: 0.55, space: 'valley',
     });
     const boom = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
@@ -1239,12 +1385,12 @@ export function installHyperFoleyV4(AudioClass) {
     bg.gain.linearRampToValueAtTime(0.32, t + 0.028);
     bg.gain.exponentialRampToValueAtTime(0.0005, t + 0.62);
     boom.connect(bg);
-    this._connectSfx(bg, pan, 0.65, 'valley');
+    connectAndCleanup(this, boom, bg, [boom, bg], safePan, 0.65, 'valley');
     boom.start(t + 0.015); boom.stop(t + 0.68);
   };
 
   P.playBridgeCableHum = function (intensity = 0.55) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.15, 1.0);
     // Aeolian wind harmonics singing softly through vermilion steel arch bridge trusses
@@ -1258,13 +1404,13 @@ export function installHyperFoleyV4(AudioClass) {
       g.gain.linearRampToValueAtTime((0.018 / (i + 1)) * amp, t + 0.65);
       g.gain.exponentialRampToValueAtTime(0.0002, t + 2.2);
       o.connect(g);
-      this._connectSfx(g, i === 1 ? 0 : (i === 0 ? -0.45 : 0.45), 0.42, 'valley');
+      connectAndCleanup(this, o, g, [o, g], i === 1 ? 0 : (i === 0 ? -0.45 : 0.45), 0.42, 'valley');
       o.start(t); o.stop(t + 2.28);
     });
   };
 
   P.playSnowBlizzardWhip = function (intensity = 0.7) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.1);
     // High-altitude (>1,000m ASL) dry spindrift snow crystals whipping over alpine granite ridge
@@ -1272,17 +1418,17 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.pinkBuf;
     const hp = this.ctx.createBiquadFilter();
     hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(1400, t);
-    hp.frequency.linearRampToValueAtTime(2800, t + 0.9);
-    hp.frequency.linearRampToValueAtTime(1100, t + 2.1);
+    hp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 1400), t);
+    hp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 2800), t + 0.9);
+    hp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 1100), t + 2.1);
     hp.Q.value = 1.6;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.075 * amp, t + 0.65);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 2.2);
     src.connect(hp); hp.connect(g);
-    this._connectSfx(g, randRange(-0.5, 0.5), 0.36, 'valley');
-    src.start(t, randRange(0, 1.5), 2.3);
+    connectAndCleanup(this, src, g, [src, hp, g], randRange(-0.5, 0.5), 0.36, 'valley');
+    startBufferSafely(this, src, this.pinkBuf, t, 2.3);
   };
 
   // -----------------------------------------------------------------------
@@ -1290,25 +1436,33 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playVehicleHorn = function (vehicleKey = 'camper', dur = 0.42) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const isArmor = vehicleKey === 'armor';
     const isKei = vehicleKey === 'kei';
     // Realistic dual-tone brass diaphragm / compressed-air trumpet chords with valley echo!
     const freqs = isArmor ? [212, 267, 318] : (isKei ? [488] : [396, 498]);
-    const hornDur = isArmor ? Math.max(0.55, dur) : (isKei ? Math.min(0.28, dur) : dur);
+    const baseDur = clamp(dur, 0.12, 4.0);
+    const hornDur = isArmor ? Math.max(0.55, baseDur) : (isKei ? clamp(baseDur, 0.14, 0.35) : baseDur);
+    const peakGain = isArmor ? 0.145 : (isKei ? 0.095 : 0.115);
+    const sustainGain = isArmor ? 0.135 : (isKei ? 0.088 : 0.105);
+    const tAtk = t + 0.022;
+    const tRelStart = Math.max(tAtk + 0.02, t + hornDur - 0.05);
+
     const out = this.ctx.createGain();
     out.gain.setValueAtTime(0.0001, t);
-    out.gain.linearRampToValueAtTime(isArmor ? 0.145 : (isKei ? 0.095 : 0.115), t + 0.022);
-    out.gain.setValueAtTime(isArmor ? 0.135 : 0.105, t + hornDur - 0.05);
+    out.gain.linearRampToValueAtTime(peakGain, tAtk);
+    out.gain.setValueAtTime(sustainGain, tRelStart);
     out.gain.exponentialRampToValueAtTime(0.0004, t + hornDur + 0.06);
 
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = isArmor ? 1450 : (isKei ? 2400 : 1950);
+    lp.frequency.value = safeNyquistFreq(this.ctx, isArmor ? 1450 : (isKei ? 2400 : 1950));
     lp.Q.value = 1.8;
     lp.connect(out);
 
+    const tracked = [out, lp];
+    let primaryOsc = null;
     freqs.forEach((f, idx) => {
       const o = this.ctx.createOscillator();
       o.type = 'sawtooth';
@@ -1319,24 +1473,27 @@ export function installHyperFoleyV4(AudioClass) {
       o.connect(fg);
       fg.connect(lp);
       o.start(t); o.stop(t + hornDur + 0.09);
+      tracked.push(o, fg);
+      if (!primaryOsc) primaryOsc = o;
     });
     // Compressed air burst attack on heavy Armor air horn
     if (isArmor && this.pinkBuf) {
       const air = this.ctx.createBufferSource();
       air.buffer = this.pinkBuf;
       const abp = this.ctx.createBiquadFilter();
-      abp.type = 'bandpass'; abp.frequency.value = 1400; abp.Q.value = 1.2;
+      abp.type = 'bandpass'; abp.frequency.value = safeNyquistFreq(this.ctx, 1400); abp.Q.value = 1.2;
       const ag = this.ctx.createGain();
       ag.gain.setValueAtTime(0.06, t);
       ag.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       air.connect(abp); abp.connect(ag); ag.connect(out);
-      air.start(t, randRange(0, 2.0), 0.14);
+      startBufferSafely(this, air, this.pinkBuf, t, 0.14);
+      tracked.push(air, abp, ag);
     }
-    this._connectSfx(out, 0, 0.58, 'valley');
+    connectAndCleanup(this, primaryOsc, out, tracked, 0, 0.58, 'valley');
   };
 
   P.playGearShift = function (upshift = true, profile = 'diesel') {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Heavy steel shift gate clunk + synchronized drivetrain thump + subtle turbo blow-off sigh
     playModalBody(this, [
@@ -1354,21 +1511,21 @@ export function installHyperFoleyV4(AudioClass) {
       pss.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(2200, t + 0.03);
-      bp.frequency.exponentialRampToValueAtTime(950, t + 0.19);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 2200), t + 0.03);
+      bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 950), t + 0.19);
       bp.Q.value = 2.4;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + 0.03);
       g.gain.linearRampToValueAtTime(0.046, t + 0.05);
       g.gain.exponentialRampToValueAtTime(0.0005, t + 0.21);
       pss.connect(bp); bp.connect(g);
-      this._connectSfx(g, 0, 0.15);
-      pss.start(t + 0.03, randRange(0, 2.5), 0.24);
+      connectAndCleanup(this, pss, g, [pss, bp, g], 0, 0.15);
+      startBufferSafely(this, pss, this.pinkBuf, t + 0.03, 0.24);
     }
   };
 
   P.playAirBrakeHiss = function (intensity = 0.8) {
-    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    if (!this._canSpawnVoice() || !this.whiteBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.25, 1.2);
     // Heavy truck pneumatic air-brake valve purge hiss ("プシュゥーッ！")
@@ -1376,20 +1533,20 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.whiteBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2800, t);
-    bp.frequency.exponentialRampToValueAtTime(1120, t + 0.42);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 2800), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 1120), t + 0.42);
     bp.Q.value = 1.45;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.115 * amp, t + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0005, t + 0.46);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.24, 'valley');
-    src.start(t, randRange(0, 2.0), 0.50);
+    connectAndCleanup(this, src, g, [src, bp, g], 0, 0.24, 'valley');
+    startBufferSafely(this, src, this.whiteBuf, t, 0.50);
   };
 
   P.playHandbrakeRatchet = function (engage = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Tactile 5-tooth steel parking brake ratchet ("カリカリカリッ！")
     const clicks = engage ? 5 : 2;
@@ -1408,7 +1565,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playWiperSweep = function (wetness = 0.8) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const wet = clamp(wetness, 0.2, 1.0);
     // Outward + return rubber blade wet sweep across windshield + quiet cabin wiper motor
@@ -1417,21 +1574,21 @@ export function installHyperFoleyV4(AudioClass) {
       src.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(idx === 0 ? 520 : 640, t + off);
-      bp.frequency.linearRampToValueAtTime(idx === 0 ? 920 : 480, t + off + 0.36);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, idx === 0 ? 520 : 640), t + off);
+      bp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, idx === 0 ? 920 : 480), t + off + 0.36);
       bp.Q.value = 2.6;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + off);
       g.gain.linearRampToValueAtTime(0.032 * wet, t + off + 0.06);
       g.gain.exponentialRampToValueAtTime(0.0003, t + off + 0.40);
       src.connect(bp); bp.connect(g);
-      this._connectSfx(g, idx === 0 ? -0.18 : 0.18, 0.08);
-      src.start(t + off, randRange(0, 2.5), 0.44);
+      connectAndCleanup(this, src, g, [src, bp, g], idx === 0 ? -0.18 : 0.18, 0.08);
+      startBufferSafely(this, src, this.pinkBuf, t + off, 0.44);
     });
   };
 
   P.playTurnSignalClick = function (highTick = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Authentic warm Japanese dashboard flasher relay ("カチッ / コチッ")
     playModalBody(this, [
@@ -1444,7 +1601,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playGravelUndercarriage = function (speedNorm = 0.6) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const amp = clamp(speedNorm, 0.2, 1.2);
     // Tiny loose stones kicked up by tires pinging crisply against wheel wells & steel skid plate
@@ -1466,30 +1623,32 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playWaterFordSurge = function (speedNorm = 0.6, depth = 0.3) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
-    const amp = clamp(0.4 + speedNorm * 0.6 + depth * 0.5, 0.3, 1.3);
+    const spd = clamp(speedNorm, 0, 2.0);
+    const dep = clamp(depth, 0, 2.0);
+    const amp = clamp(0.4 + spd * 0.6 + dep * 0.5, 0.3, 1.3);
     // Heavy twin-wheel bow wave & wheel-arch spray surging through shallow stream / puddles
     [-0.55, 0.55].forEach((side, i) => {
       const src = this.ctx.createBufferSource();
       src.buffer = this.pinkBuf;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1180, t + i * 0.04);
-      bp.frequency.exponentialRampToValueAtTime(420, t + 0.55 + i * 0.04);
+      bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 1180), t + i * 0.04);
+      bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 420), t + 0.55 + i * 0.04);
       bp.Q.value = 0.85;
       const g = this.ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + i * 0.04);
       g.gain.linearRampToValueAtTime(0.145 * amp, t + 0.08 + i * 0.04);
       g.gain.exponentialRampToValueAtTime(0.0005, t + 0.62 + i * 0.04);
       src.connect(bp); bp.connect(g);
-      this._connectSfx(g, side, 0.25, 'valley');
-      src.start(t + i * 0.04, randRange(0, 2.0), 0.68);
+      connectAndCleanup(this, src, g, [src, bp, g], side, 0.25, 'valley');
+      startBufferSafely(this, src, this.pinkBuf, t + i * 0.04, 0.68);
     });
   };
 
   P.playTurboSpool = function (boost = 0.7) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(boost, 0.2, 1.1);
     // Smooth aerodynamic turbocharger compressor spool-up on steep mountain ascent
@@ -1497,21 +1656,21 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1250, t);
-    bp.frequency.exponentialRampToValueAtTime(2480, t + 0.65);
-    bp.frequency.exponentialRampToValueAtTime(1500, t + 1.05);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 1250), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 2480), t + 0.65);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 1500), t + 1.05);
     bp.Q.value = 5.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.045 * amp, t + 0.35);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 1.10);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.14);
-    src.start(t, randRange(0, 2.0), 1.15);
+    connectAndCleanup(this, src, g, [src, bp, g], 0, 0.14);
+    startBufferSafely(this, src, this.pinkBuf, t, 1.15);
   };
 
   P.playSeatbeltLatch = function (buckle = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Crisp stainless steel seatbelt tongue latching into buckle ("カチャッ！")
     playModalBody(this, [
@@ -1530,7 +1689,7 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playK11PropFeather = function (climbing = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Variable-pitch ducted rotor blade angle servo whine + aerodynamic thrust bite
     const o = this.ctx.createOscillator();
@@ -1542,32 +1701,32 @@ export function installHyperFoleyV4(AudioClass) {
     g.gain.linearRampToValueAtTime(0.055, t + 0.08);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.50);
     o.connect(g);
-    this._connectSfx(g, 0, 0.20);
+    connectAndCleanup(this, o, g, [o, g], 0, 0.20);
     o.start(t); o.stop(t + 0.54);
   };
 
   P.playK11CabinPressurize = function () {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
     // Smooth high-altitude airship cabin pressure equalization valve + composite hull settle
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(880, t);
-    bp.frequency.exponentialRampToValueAtTime(340, t + 0.72);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 880), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 340), t + 0.72);
     bp.Q.value = 2.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.052, t + 0.14);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.78);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.16);
-    src.start(t, randRange(0, 2.0), 0.82);
+    connectAndCleanup(this, src, g, [src, bp, g], 0, 0.16);
+    startBufferSafely(this, src, this.pinkBuf, t, 0.82);
   };
 
   P.playK11WindShear = function (speedNorm = 0.8) {
-    if (!this.ctx || this.muted || !this.brownBuf) return;
+    if (!this._canSpawnVoice() || !this.brownBuf) return;
     const t = this.ctx.currentTime;
     const amp = clamp(speedNorm, 0.3, 1.2);
     // High-speed stratospheric slipstream gust buffeting K-11 composite fuselage
@@ -1575,21 +1734,21 @@ export function installHyperFoleyV4(AudioClass) {
     src.buffer = this.brownBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(160, t);
-    bp.frequency.linearRampToValueAtTime(360, t + 0.35);
-    bp.frequency.linearRampToValueAtTime(140, t + 0.95);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 160), t);
+    bp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 360), t + 0.35);
+    bp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 140), t + 0.95);
     bp.Q.value = 1.2;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.11 * amp, t + 0.22);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 1.02);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, randRange(-0.4, 0.4), 0.22);
-    src.start(t, randRange(0, 2.0), 1.08);
+    connectAndCleanup(this, src, g, [src, bp, g], randRange(-0.4, 0.4), 0.22);
+    startBufferSafely(this, src, this.brownBuf, t, 1.08);
   };
 
   P.playSiloBlastKlaxon = function () {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Deep, warm, authoritative low brass bunker horn (138Hz + 207Hz — NEVER high-pitched beeping!)
     const out = this.ctx.createGain();
@@ -1598,8 +1757,10 @@ export function installHyperFoleyV4(AudioClass) {
     out.gain.setValueAtTime(0.095, t + 0.72);
     out.gain.exponentialRampToValueAtTime(0.0004, t + 1.15);
     const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 540;
+    lp.type = 'lowpass'; lp.frequency.value = safeNyquistFreq(this.ctx, 540);
     lp.connect(out);
+    const tracked = [out, lp];
+    let primaryOsc = null;
     [138, 207].forEach((f, i) => {
       const o = this.ctx.createOscillator();
       o.type = 'sawtooth';
@@ -1608,28 +1769,30 @@ export function installHyperFoleyV4(AudioClass) {
       fg.gain.value = i === 0 ? 0.65 : 0.42;
       o.connect(fg); fg.connect(lp);
       o.start(t); o.stop(t + 1.20);
+      tracked.push(o, fg);
+      if (!primaryOsc) primaryOsc = o;
     });
-    this._connectSfx(out, 0, 0.72, 'silo');
+    connectAndCleanup(this, primaryOsc, out, tracked, 0, 0.72, 'silo');
   };
 
   P.playSiloCryoPurge = function () {
-    if (!this.ctx || this.muted || !this.whiteBuf) return;
+    if (!this._canSpawnVoice() || !this.whiteBuf) return;
     const t = this.ctx.currentTime;
     // Massive high-pressure cryogenic vent steam purge echoing across 40m concrete launch cavern
     const src = this.ctx.createBufferSource();
     src.buffer = this.whiteBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2400, t);
-    bp.frequency.exponentialRampToValueAtTime(620, t + 1.45);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 2400), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, 620), t + 1.45);
     bp.Q.value = 0.95;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.135, t + 0.08);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 1.55);
     src.connect(bp); bp.connect(g);
-    this._connectSfx(g, 0, 0.74, 'silo');
-    src.start(t, randRange(0, 1.5), 1.65);
+    connectAndCleanup(this, src, g, [src, bp, g], 0, 0.74, 'silo');
+    startBufferSafely(this, src, this.whiteBuf, t, 1.65);
   };
 
   // -----------------------------------------------------------------------
@@ -1637,8 +1800,9 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playInteriorTimberSettle = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Authentic aged Hinoki timber beam slow thermal settle ("ミシッ…") in quiet Japanese interior
     playModalBody(this, [
       [132, 0.14, 0.55, 10],
@@ -1646,15 +1810,16 @@ export function installHyperFoleyV4(AudioClass) {
       [690, 0.055, 0.42, 16],
       [1480, 0.030, 0.25, 18],
     ], {
-      startTime: t, gain: 0.055, pan, reverb: 0.42, space: 'room',
+      startTime: t, gain: 0.055, pan: safePan, reverb: 0.42, space: 'room',
       strikerDur: 0.012, strikerHz: 1800, ringMix: 0.22,
       pitchMul: randRange(0.88, 1.12),
     });
   };
 
   P.playInteriorTatamiCreak = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Woven Igusa rush tatami mat subtle fiber shift & sub-floor wood sigh
     playGranularScatter(this, {
       buffer: this.foliageBuf || this.pinkBuf,
@@ -1662,13 +1827,14 @@ export function installHyperFoleyV4(AudioClass) {
       count: 6, spreadSec: 0.12,
       grainDurLo: 0.018, grainDurHi: 0.042,
       freqLo: 950, freqHi: 2600,
-      gain: 0.042, pan, panSpread: 0.15, reverb: 0.30, space: 'room',
+      gain: 0.042, pan: safePan, panSpread: 0.15, reverb: 0.30, space: 'room',
     });
   };
 
   P.playShrineBellSuzu = function (pan = 0, proximity = 0.85) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     const amp = clamp(proximity, 0.2, 1.0);
     // Traditional bronze Shinto Suzu bell rattle at Suginosato Mountain Shrine!
     for (let i = 0; i < 6; i++) {
@@ -1681,7 +1847,7 @@ export function installHyperFoleyV4(AudioClass) {
       ], {
         startTime: t + dt,
         gain: 0.058 * amp * Math.pow(0.88, i),
-        pan: clamp(pan + randRange(-0.12, 0.12), -0.88, 0.88),
+        pan: clamp(safePan + randRange(-0.12, 0.12), -0.88, 0.88),
         reverb: 0.55, space: 'valley',
         strikerDur: 0.003, strikerHz: 5200,
         ringMix: 0.44, pitchMul: randRange(0.95, 1.06),
@@ -1690,40 +1856,41 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playSpaWaterLadle = function (pan = 0) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Wooden Hinoki Oke ladle gently pouring warm thermal spring water across granite bath floor
     const pour = this.ctx.createBufferSource();
     pour.buffer = this.pinkBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1150, t);
-    bp.frequency.linearRampToValueAtTime(760, t + 0.65);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, 1150), t);
+    bp.frequency.linearRampToValueAtTime(safeNyquistFreq(this.ctx, 760), t + 0.65);
     bp.Q.value = 1.3;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.085, t + 0.12);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.72);
     pour.connect(bp); bp.connect(g);
-    this._connectSfx(g, pan, 0.58, 'spa');
-    pour.start(t, randRange(0, 2.0), 0.78);
+    connectAndCleanup(this, pour, g, [pour, bp, g], safePan, 0.58, 'spa');
+    startBufferSafely(this, pour, this.pinkBuf, t, 0.78);
 
     playGranularScatter(this, {
-      buffer: this.dropletBuf || this.crackleBuf,
+      buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
       startTime: t + 0.05,
       count: 10, spreadSec: 0.62,
       grainDurLo: 0.018, grainDurHi: 0.048,
       freqLo: 800, freqHi: 2500,
-      gain: 0.058, pan, panSpread: 0.24, reverb: 0.62, space: 'spa',
+      gain: 0.058, pan: safePan, panSpread: 0.24, reverb: 0.62, space: 'spa',
     });
   };
 
   P.playKettleSimmer = function (proximity = 0.8) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const amp = clamp(proximity, 0.15, 1.0);
     // Cast-iron Tetsubin kettle soft simmering steam bubbles over hearth
     playGranularScatter(this, {
-      buffer: this.dropletBuf || this.crackleBuf,
+      buffer: this.dropletBuf || this.crackleBuf || this.pinkBuf,
       count: 9, spreadSec: 0.75,
       grainDurLo: 0.018, grainDurHi: 0.045,
       freqLo: 1100, freqHi: 2800,
@@ -1733,7 +1900,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playGeneratorThrob = function (intensity = 0.6) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     const amp = clamp(intensity, 0.2, 1.0);
     // Deep B4F underground containment backup turbine slow harmonic pulse (55Hz + 110Hz)
@@ -1746,26 +1913,27 @@ export function installHyperFoleyV4(AudioClass) {
       g.gain.linearRampToValueAtTime((idx === 0 ? 0.055 : 0.025) * amp, t + 0.45);
       g.gain.exponentialRampToValueAtTime(0.0003, t + 1.45);
       o.connect(g);
-      this._connectSfx(g, 0, 0.48, 'silo');
+      connectAndCleanup(this, o, g, [o, g], 0, 0.48, 'silo');
       o.start(t); o.stop(t + 1.50);
     });
   };
 
   P.playGlassRainDrip = function (pan = 0) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
+    const safePan = clamp(pan, -0.9, 0.9);
     // Single crystal rainwater drop falling from timber eaves onto stone veranda / window glass
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     o.type = 'sine';
     const f0 = randRange(780, 1420);
-    o.frequency.setValueAtTime(f0, t);
-    o.frequency.exponentialRampToValueAtTime(f0 * 1.45, t + 0.042);
+    o.frequency.setValueAtTime(safeNyquistFreq(this.ctx, f0), t);
+    o.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, f0 * 1.45), t + 0.042);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.038, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0002, t + 0.055);
     o.connect(g);
-    this._connectSfx(g, pan, 0.44, 'room');
+    connectAndCleanup(this, o, g, [o, g], safePan, 0.44, 'room');
     o.start(t); o.stop(t + 0.065);
   };
 
@@ -1774,27 +1942,32 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playMapPaperUnfold = function (opening = true) {
-    if (!this.ctx || this.muted || !this.pinkBuf) return;
+    const buf = this.foliageBuf || this.pinkBuf;
+    if (!this._canSpawnVoice() || !buf) return;
     const t = this.ctx.currentTime;
     // Archival cotton topographic map parchment smooth unfold + gentle crease snap
     const src = this.ctx.createBufferSource();
-    src.buffer = this.foliageBuf || this.pinkBuf;
+    src.buffer = buf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(opening ? 1350 : 2250, t);
-    bp.frequency.exponentialRampToValueAtTime(opening ? 2550 : 1080, t + 0.16);
+    bp.frequency.setValueAtTime(safeNyquistFreq(this.ctx, opening ? 1350 : 2250), t);
+    bp.frequency.exponentialRampToValueAtTime(safeNyquistFreq(this.ctx, opening ? 2550 : 1080), t + 0.16);
     bp.Q.value = 1.55;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.072, t + 0.025);
     g.gain.exponentialRampToValueAtTime(0.0004, t + 0.19);
     src.connect(bp); bp.connect(g);
-    g.connect(this.uiBus);
-    src.start(t, randRange(0, 2.0), 0.22);
+    if (typeof this._connectUiAndTrack === 'function') {
+      this._connectUiAndTrack(src, g, [src, bp, g]);
+    } else if (this.uiBus) {
+      g.connect(this.uiBus);
+    }
+    startBufferSafely(this, src, buf, t, 0.22);
   };
 
   P.playMapZoomTick = function (zoomIn = true) {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Precision mechanical Leica-lens optical detent tick on map zoom buttons
     playModalBody(this, [
@@ -1807,7 +1980,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playMapWaypointLock = function () {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Magnetic brass compass needle detent + serene harmonic navigation confirmation
     playModalBody(this, [
@@ -1820,7 +1993,7 @@ export function installHyperFoleyV4(AudioClass) {
   };
 
   P.playCameraShutter = function () {
-    if (!this.ctx || this.muted) return;
+    if (!this._canSpawnVoice()) return;
     const t = this.ctx.currentTime;
     // Authentic dual-curtain precision SLR camera mirror & shutter click ("カシャッ")
     [0, 0.036].forEach((off, idx) => {
@@ -1839,92 +2012,94 @@ export function installHyperFoleyV4(AudioClass) {
   // -----------------------------------------------------------------------
 
   P.playById = function (id, opts = {}) {
-    if (!this.ctx) this.init();
-    if (!this.ctx || this.muted) return false;
-    const pan = opts.pan ?? 0;
-    const intensity = opts.intensity ?? 0.75;
+    if (!this._isAudioReady()) this.init();
+    if (!this._isAudioReady() || this.muted) return false;
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const pan = clamp(o.pan ?? 0, -0.9, 0.9);
+    const intensity = clamp(o.intensity ?? 0.75, 0.05, 1.5);
+    const loopActive = o.active !== false;
     switch (id) {
       // Original 69 SFX
-      case 'footstep_wood': return (this.playFootstep('wood', opts), true);
-      case 'footstep_tatami': return (this.playFootstep('tatami', opts), true);
-      case 'footstep_tile': return (this.playFootstep('tile', opts), true);
-      case 'footstep_wet_stone': return (this.playFootstep('wet_stone', opts), true);
-      case 'footstep_metal': return (this.playFootstep('metal', opts), true);
-      case 'footstep_earth': return (this.playFootstep('earth', opts), true);
-      case 'footstep_gravel': return (this.playFootstep('gravel', opts), true);
-      case 'footstep_grass': return (this.playFootstep('grass', opts), true);
-      case 'footstep_bridge': return (this.playFootstep('bridge', opts), true);
-      case 'footstep_water': return (this.playFootstep('water', opts), true);
-      case 'jump_pushoff': return (this.playJump(opts.surface || 'earth'), true);
-      case 'land_impact': return (this.playLand(opts.surface || 'earth', intensity), true);
-      case 'crouch_rustle': return (this.playCrouch(opts.down !== false), true);
-      case 'stair_step': return (this.playStairStep(opts.material || 'wood', true), true);
-      case 'door_wood_swing': return (this.playDoor('wood_swing', true), true);
-      case 'door_shoji_slide': return (this.playDoor('shoji', true), true);
-      case 'door_airtight_bunker': return (this.playDoor('airtight', true), true);
-      case 'door_glass_slide': return (this.playDoor('glass', true), true);
-      case 'door_vehicle_cab': return (this.playDoor('vehicle', true), true);
-      case 'door_liftgate_strut': return (this.playDoor('liftgate', true), true);
-      case 'door_armor_airlock': return (this.playDoor('armor_airlock', true), true);
-      case 'door_k11_airlock': return (this.playDoor('k11_airlock', true), true);
-      case 'garage_rollup_shutter': return (this.playShutterClank(true, 'garage_rollup'), true);
-      case 'armor_storm_shutter': return (this.playShutterClank(true, 'armor_shutter'), true);
-      case 'flashlight_click': return (this.playClick(true, 'flashlight'), true);
-      case 'lamp_switch': return (this.playClick(true, 'lamp'), true);
-      case 'washi_lantern_toggle': return (this.playClick(true, 'washi_lantern'), true);
-      case 'fireplace_toggle': return (this.playFireplaceToggle(true), true);
-      case 'sauna_loyly_steam': return (this.playSaunaLoyly(false), true);
-      case 'thermal_console_cmd': return (this.playThermalConsole(true), true);
-      case 'cooling_plenum_boost': return (this.playCoolingPlenum(true), true);
-      case 'lab_uv_mode': return (this.playLabUvMode(true), true);
-      case 'lab_containment_overdrive': return (this.playLabContainment(true), true);
-      case 'tow_hitch_couple': return (this.playTowHitch(true), true);
+      case 'footstep_wood': return (this.playFootstep('wood', o), true);
+      case 'footstep_tatami': return (this.playFootstep('tatami', o), true);
+      case 'footstep_tile': return (this.playFootstep('tile', o), true);
+      case 'footstep_wet_stone': return (this.playFootstep('wet_stone', o), true);
+      case 'footstep_metal': return (this.playFootstep('metal', o), true);
+      case 'footstep_earth': return (this.playFootstep('earth', o), true);
+      case 'footstep_gravel': return (this.playFootstep('gravel', o), true);
+      case 'footstep_grass': return (this.playFootstep('grass', o), true);
+      case 'footstep_bridge': return (this.playFootstep('bridge', o), true);
+      case 'footstep_water': return (this.playFootstep('water', o), true);
+      case 'jump_pushoff': return (this.playJump(o.surface || 'earth'), true);
+      case 'land_impact': return (this.playLand(o.surface || 'earth', intensity), true);
+      case 'crouch_rustle': return (this.playCrouch(o.down !== false), true);
+      case 'stair_step': return (this.playStairStep(o.material || 'wood', o.ascending !== false), true);
+      case 'door_wood_swing': return (this.playDoor('wood_swing', o.opening !== false), true);
+      case 'door_shoji_slide': return (this.playDoor('shoji', o.opening !== false), true);
+      case 'door_airtight_bunker': return (this.playDoor('airtight', o.opening !== false), true);
+      case 'door_glass_slide': return (this.playDoor('glass', o.opening !== false), true);
+      case 'door_vehicle_cab': return (this.playDoor('vehicle', o.opening !== false), true);
+      case 'door_liftgate_strut': return (this.playDoor('liftgate', o.opening !== false), true);
+      case 'door_armor_airlock': return (this.playDoor('armor_airlock', o.opening !== false), true);
+      case 'door_k11_airlock': return (this.playDoor('k11_airlock', o.opening !== false), true);
+      case 'garage_rollup_shutter': return (this.playShutterClank(o.closing !== false, 'garage_rollup'), true);
+      case 'armor_storm_shutter': return (this.playShutterClank(o.closing !== false, 'armor_shutter'), true);
+      case 'flashlight_click': return (this.playClick(o.high !== false, 'flashlight'), true);
+      case 'lamp_switch': return (this.playClick(o.high !== false, 'lamp'), true);
+      case 'washi_lantern_toggle': return (this.playClick(o.high !== false, 'washi_lantern'), true);
+      case 'fireplace_toggle': return (this.playFireplaceToggle(o.isOn !== false), true);
+      case 'sauna_loyly_steam': return (this.playSaunaLoyly(Boolean(o.isPrivate)), true);
+      case 'thermal_console_cmd': return (this.playThermalConsole(o.highMode !== false), true);
+      case 'cooling_plenum_boost': return (this.playCoolingPlenum(o.boost !== false), true);
+      case 'lab_uv_mode': return (this.playLabUvMode(o.covertOn !== false), true);
+      case 'lab_containment_overdrive': return (this.playLabContainment(o.overdrive !== false), true);
+      case 'tow_hitch_couple': return (this.playTowHitch(o.coupled !== false), true);
       case 'elevator_button': return (this.playElevatorButton(), true);
-      case 'elevator_brake': return (this.playElevatorBrake(false), true);
-      case 'elevator_door': return (this.playElevatorDoor(true), true);
-      case 'elevator_chime': return (this.playElevatorChime(1), true);
+      case 'elevator_brake': return (this.playElevatorBrake(Boolean(o.engaging)), true);
+      case 'elevator_door': return (this.playElevatorDoor(o.opening !== false), true);
+      case 'elevator_chime': return (this.playElevatorChime(o.dir ?? 1), true);
       case 'elevator_safety_cue': return (this.playElevatorSafetyBeep(), true);
-      case 'elevator_motor_loop': return (this.updateElevatorMotor(true, 0.5), true);
-      case 'silo_hydraulic_stage': return (this.playSiloHydraulic('unlock'), true);
+      case 'elevator_motor_loop': return (this.updateElevatorMotor(loopActive, loopActive ? (o.speed ?? 0.5) : 0), true);
+      case 'silo_hydraulic_stage': return (this.playSiloHydraulic(o.stage || 'unlock'), true);
       case 'k11_refuel_pump': return (this.playRefuelSound(), true);
-      case 'autopilot_cue': return (this.playAutopilotCue('engage'), true);
+      case 'autopilot_cue': return (this.playAutopilotCue(o.event || 'engage'), true);
       case 'engine_start_diesel': return (this.playEngineStart('diesel'), true);
       case 'engine_start_armor': return (this.playEngineStart('armor'), true);
       case 'engine_start_kei': return (this.playEngineStart('kei'), true);
       case 'engine_start_k11': return (this.playEngineStart('k11'), true);
-      case 'engine_shutdown': return (this.playEngineStop('diesel'), true);
-      case 'vehicle_engine_loop': return (this.updateEngine(true, 0.4, 'diesel', { onRoad: true }), true);
-      case 'tire_surface_loop': return (this.updateEngine(true, 0.5, 'diesel', { onBridge: true }), true);
-      case 'tire_hydroplane_skid': return (this.updateEngine(true, 0.6, 'diesel', { waterDepth: 0.25, slipSpeed: 2.2 }), true);
+      case 'engine_shutdown': return (this.playEngineStop(o.profile || 'diesel'), true);
+      case 'vehicle_engine_loop': return (this.updateEngine(loopActive, loopActive ? (o.speed ?? 0.4) : 0, o.profile || 'diesel', { onRoad: true }), true);
+      case 'tire_surface_loop': return (this.updateEngine(loopActive, loopActive ? (o.speed ?? 0.5) : 0, o.profile || 'diesel', { onBridge: true }), true);
+      case 'tire_hydroplane_skid': return (this.updateEngine(loopActive, loopActive ? (o.speed ?? 0.6) : 0, o.profile || 'diesel', { waterDepth: 0.25, slipSpeed: 2.2 }), true);
       case 'suspension_thud': return (this.playSuspensionThud(intensity), true);
       case 'bridge_expansion_joint': return (this.playBridgeJoint(intensity), true);
-      case 'vehicle_collision_impact': return (this.playBump('forest', intensity), true);
-      case 'vehicle_headlight_relay': return (this.playClick(true, 'headlight'), true);
+      case 'vehicle_collision_impact': return (this.playBump(o.reason || 'forest', intensity), true);
+      case 'vehicle_headlight_relay': return (this.playClick(o.high !== false, 'headlight'), true);
       case 'k11_takeoff_boost': return (this.playK11Takeoff(), true);
-      case 'k11_touchdown_struts': return (this.playK11Touchdown(false), true);
-      case 'k11_airship_flight_loop': return (this.updateAirshipEngine(true, 0.5, { climbRate: 2 }), true);
-      case 'forest_wind_ambience': return (this.updateOcclusion(0.85), true);
-      case 'river_rapids_ambience': return (this.updateEnvironment(0.016, { riverDist: 8, isOutdoors: true }), true);
-      case 'village_spring_ambience': return (this.updateEnvironment(0.016, { springDist: 3, isOutdoors: true }), true);
-      case 'hearth_fire_ambience': return (this.updateEnvironment(0.016, { fireDist: 2 }), true);
-      case 'sauna_spa_ambience': return (this.updateEnvironment(0.016, { inSpa: true }), true);
-      case 'underground_hvac_ambience': return (this.updateEnvironment(0.016, { inUnderground: true }), true);
-      case 'storm_rain_roof_ambience': return (this.updateStorm(0.7, 0.4, 'metal'), true);
-      case 'thunder_lightning_crack': return (this.playThunder(220), true);
+      case 'k11_touchdown_struts': return (this.playK11Touchdown(Boolean(o.dockedInSilo)), true);
+      case 'k11_airship_flight_loop': return (this.updateAirshipEngine(loopActive, loopActive ? (o.speed ?? 0.5) : 0, { climbRate: loopActive ? 2 : 0 }), true);
+      case 'forest_wind_ambience': return (this.updateOcclusion(loopActive ? (o.openness ?? 0.85) : 0.0), true);
+      case 'river_rapids_ambience': return (this.updateEnvironment(0.016, { riverDist: loopActive ? 8 : 999, isOutdoors: true }), true);
+      case 'village_spring_ambience': return (this.updateEnvironment(0.016, { springDist: loopActive ? 3 : 999, isOutdoors: true }), true);
+      case 'hearth_fire_ambience': return (this.updateEnvironment(0.016, { fireDist: loopActive ? 2 : 999 }), true);
+      case 'sauna_spa_ambience': return (this.updateEnvironment(0.016, { inSpa: loopActive }), true);
+      case 'underground_hvac_ambience': return (this.updateEnvironment(0.016, { inUnderground: loopActive }), true);
+      case 'storm_rain_roof_ambience': return (this.updateStorm(loopActive ? (o.intensity ?? 0.7) : 0, 0.4, o.roofKind || 'metal'), true);
+      case 'thunder_lightning_crack': return (this.playThunder(o.distanceM ?? 220), true);
       case 'landslide_rockfall': return (this.playLandslideRumble(intensity), true);
-      case 'wildlife_bird_owl_woodpecker': return (this.playBirdCall('uguisu', pan), true);
-      case 'ui_tactile_feedback': return (this.playUiSound('click'), true);
+      case 'wildlife_bird_owl_woodpecker': return (this.playBirdCall(o.species || 'uguisu', pan), true);
+      case 'ui_tactile_feedback': return (this.playUiSound(o.kind || 'click'), true);
 
       // 59 Brand-New V4 Ultra-Realistic SFX
-      case 'footstep_snow': return (this.playFootstepSnow(opts), true);
-      case 'footstep_mud': return (this.playFootstepMud(opts), true);
-      case 'footstep_leaves': return (this.playFootstepLeaves(opts), true);
-      case 'footstep_moss': return (this.playFootstepMoss(opts), true);
-      case 'footstep_asphalt': return (this.playFootstepAsphalt(opts), true);
-      case 'footstep_sand': return (this.playFootstepSand(opts), true);
+      case 'footstep_snow': return (this.playFootstepSnow(o), true);
+      case 'footstep_mud': return (this.playFootstepMud(o), true);
+      case 'footstep_leaves': return (this.playFootstepLeaves(o), true);
+      case 'footstep_moss': return (this.playFootstepMoss(o), true);
+      case 'footstep_asphalt': return (this.playFootstepAsphalt(o), true);
+      case 'footstep_sand': return (this.playFootstepSand(o), true);
       case 'body_cloth_brush': return (this.playBodyClothBrush(intensity, pan), true);
       case 'player_sprint_breath': return (this.playSprintBreath(intensity), true);
-      case 'ladder_climb_rung': return (this.playLadderRung(opts.metal !== false), true);
+      case 'ladder_climb_rung': return (this.playLadderRung(o.metal !== false), true);
       case 'water_wade_splash': return (this.playWaterWadeSplash(intensity), true);
       case 'wildlife_cuckoo': return (this.playCuckooCall(pan), true);
       case 'wildlife_crow': return (this.playCrowCaw(pan), true);
@@ -1942,24 +2117,24 @@ export function installHyperFoleyV4(AudioClass) {
       case 'wildlife_stream_pebble_roll': return (this.playStreamPebbleRoll(pan, intensity), true);
       case 'weather_wind_gust_howl': return (this.playWindGustHowl(intensity, pan), true);
       case 'weather_rain_drizzle_leaves': return (this.playRainDrizzleLeaves(intensity), true);
-      case 'weather_hail_patter': return (this.playHailPatter(opts.roofKind || 'metal', intensity), true);
+      case 'weather_hail_patter': return (this.playHailPatter(o.roofKind || 'metal', intensity), true);
       case 'weather_distant_rumble': return (this.playDistantStormRumble(intensity), true);
       case 'weather_lightning_arc_snap': return (this.playLightningArcSnap(pan), true);
       case 'weather_bridge_cable_hum': return (this.playBridgeCableHum(intensity), true);
       case 'weather_snow_blizzard_whip': return (this.playSnowBlizzardWhip(intensity), true);
-      case 'vehicle_horn_rv': return (this.playVehicleHorn('camper'), true);
-      case 'vehicle_horn_armor': return (this.playVehicleHorn('armor'), true);
-      case 'vehicle_horn_kei': return (this.playVehicleHorn('kei'), true);
-      case 'vehicle_gear_shift': return (this.playGearShift(opts.upshift !== false, opts.profile || 'diesel'), true);
+      case 'vehicle_horn_rv': return (this.playVehicleHorn('camper', o.dur), true);
+      case 'vehicle_horn_armor': return (this.playVehicleHorn('armor', o.dur), true);
+      case 'vehicle_horn_kei': return (this.playVehicleHorn('kei', o.dur), true);
+      case 'vehicle_gear_shift': return (this.playGearShift(o.upshift !== false, o.profile || 'diesel'), true);
       case 'vehicle_air_brake_hiss': return (this.playAirBrakeHiss(intensity), true);
-      case 'vehicle_handbrake_ratchet': return (this.playHandbrakeRatchet(opts.engage !== false), true);
+      case 'vehicle_handbrake_ratchet': return (this.playHandbrakeRatchet(o.engage !== false), true);
       case 'vehicle_wiper_sweep': return (this.playWiperSweep(intensity), true);
-      case 'vehicle_turn_signal_click': return (this.playTurnSignalClick(opts.highTick !== false), true);
+      case 'vehicle_turn_signal_click': return (this.playTurnSignalClick(o.highTick !== false), true);
       case 'vehicle_gravel_undercarriage': return (this.playGravelUndercarriage(intensity), true);
-      case 'vehicle_water_ford_surge': return (this.playWaterFordSurge(intensity, opts.depth ?? 0.35), true);
+      case 'vehicle_water_ford_surge': return (this.playWaterFordSurge(intensity, o.depth ?? 0.35), true);
       case 'vehicle_turbo_spool': return (this.playTurboSpool(intensity), true);
-      case 'vehicle_seatbelt_latch': return (this.playSeatbeltLatch(opts.buckle !== false), true);
-      case 'k11_prop_pitch_feather': return (this.playK11PropFeather(opts.climbing !== false), true);
+      case 'vehicle_seatbelt_latch': return (this.playSeatbeltLatch(o.buckle !== false), true);
+      case 'k11_prop_pitch_feather': return (this.playK11PropFeather(o.climbing !== false), true);
       case 'k11_cabin_pressurize': return (this.playK11CabinPressurize(), true);
       case 'k11_altitude_wind_shear': return (this.playK11WindShear(intensity), true);
       case 'silo_blast_door_klaxon_low': return (this.playSiloBlastKlaxon(), true);
@@ -1971,8 +2146,8 @@ export function installHyperFoleyV4(AudioClass) {
       case 'interior_kettle_simmer': return (this.playKettleSimmer(intensity), true);
       case 'interior_generator_hum_throb': return (this.playGeneratorThrob(intensity), true);
       case 'interior_glass_rain_drip': return (this.playGlassRainDrip(pan), true);
-      case 'ui_map_paper_unfold': return (this.playMapPaperUnfold(opts.opening !== false), true);
-      case 'ui_map_zoom_tick': return (this.playMapZoomTick(opts.zoomIn !== false), true);
+      case 'ui_map_paper_unfold': return (this.playMapPaperUnfold(o.opening !== false), true);
+      case 'ui_map_zoom_tick': return (this.playMapZoomTick(o.zoomIn !== false), true);
       case 'ui_map_waypoint_lock': return (this.playMapWaypointLock(), true);
       case 'ui_camera_shutter': return (this.playCameraShutter(), true);
       default: return false;

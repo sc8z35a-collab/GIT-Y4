@@ -8,10 +8,16 @@
   --ink-muted: #9aa5b1;
   --amber: #f0ad5e;
   --emerald: #34d399;
-  --joy-size: min(285px, 68dvh);
+  --joy-size: min(285px, 68vh, 42vw);
   --joy-knob: calc(var(--joy-size) * 0.386);
   --font-sans: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --joy-size: min(285px, 68dvh, 42vw);
+  }
 }
 
 * {
@@ -36,7 +42,7 @@ html, body {
 
 .stage {
   position: relative;
-  width: 100vw;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
@@ -82,6 +88,7 @@ html, body {
   inset: 0;
   z-index: 90;
   background: rgba(5, 9, 14, 0.94);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   flex-direction: column;
   align-items: center;
@@ -259,6 +266,7 @@ html, body {
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   cursor: pointer;
 }
@@ -284,6 +292,7 @@ html, body {
   letter-spacing: 0.06em;
   padding: 6px 13px;
   border-radius: 999px;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   cursor: pointer;
   transition: background 0.14s, border-color 0.14s, transform 0.1s;
@@ -308,6 +317,7 @@ html, body {
   border-radius: 999px;
   background: var(--glass);
   border: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   z-index: 15;
   font-family: var(--font-mono);
@@ -332,13 +342,15 @@ html, body {
   position: absolute;
   top: calc(max(10px, env(safe-area-inset-top)) + 40px);
   right: max(12px, env(safe-area-inset-right));
-  width: min(268px, calc(100vw - 24px));
+  width: min(268px, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+  max-height: calc(100vh - max(10px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 50px);
   max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 50px);
   display: flex;
   flex-direction: column;
   border-radius: 14px;
   background: var(--glass-strong);
   border: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56);
   z-index: 30;
@@ -374,6 +386,9 @@ html, body {
   flex-direction: column;
   gap: 9px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 .setting-row {
@@ -409,6 +424,7 @@ html, body {
   accent-color: var(--amber);
   cursor: pointer;
   height: 4px;
+  touch-action: pan-x;
 }
 
 .setting-title-col {
@@ -426,13 +442,22 @@ html, body {
 }
 
 .setting-toggle {
+  position: relative;
   cursor: pointer;
 }
 
 .setting-toggle input {
   position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
   opacity: 0;
   pointer-events: none;
+}
+
+.setting-toggle input:focus-visible + .switch-track {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
 }
 
 .switch-track {
@@ -553,7 +578,7 @@ html, body {
   color: #fde68a;
 }
 
-/* Minimal Auto-Fading Status Notification Pill */
+/* Minimal Auto-Fading Status Notification Pill (Above 2D Map Modal z-index: 50) */
 .status-toast {
   position: absolute;
   left: 50%;
@@ -564,13 +589,14 @@ html, body {
   border-radius: 999px;
   border: 1px solid rgba(56, 189, 248, 0.55);
   background: rgba(8, 15, 26, 0.82);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   color: #e0f2fe;
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 700;
   text-align: center;
-  z-index: 40;
+  z-index: 60;
   pointer-events: none;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
 }
@@ -597,8 +623,9 @@ html, body {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right)));
   z-index: 18;
+  pointer-events: none;
 }
 
 .k11-flight-controls {
@@ -607,6 +634,14 @@ html, body {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
+  pointer-events: none;
+}
+
+.drive-hud-bar > button,
+.drive-hud-bar > .drive-speed-pill,
+.k11-flight-controls > button,
+.k11-flight-controls > .drive-tele-pill {
+  pointer-events: auto;
 }
 
 .drive-tele-pill {
@@ -618,6 +653,7 @@ html, body {
   border-radius: 999px;
   background: rgba(8, 16, 28, 0.68);
   border: 1px solid rgba(56, 189, 248, 0.45);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: #bae6fd;
   font-family: var(--font-mono);
@@ -641,6 +677,7 @@ html, body {
   border-radius: 999px;
   border: 1px solid var(--border);
   background: rgba(8, 12, 18, 0.56);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -684,17 +721,17 @@ html, body {
 
 .drive-speed-pill {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   height: 34px;
   padding: 0 12px;
   border-radius: 999px;
   background: rgba(8, 12, 18, 0.56);
   border: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: var(--ink);
   font-family: var(--font-mono);
-  align-items: center;
 }
 
 .drive-speed-pill strong {
@@ -711,6 +748,23 @@ html, body {
   color: var(--ink-muted);
 }
 
+@media (max-height: 460px) {
+  .drive-hud-bar {
+    max-width: min(58%, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+    gap: 4px;
+  }
+  .drive-action-btn,
+  .drive-tele-pill,
+  .drive-speed-pill {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 10.5px;
+  }
+  .drive-speed-pill strong {
+    font-size: 14px;
+  }
+}
+
 .autopilot-stop-chip {
   position: absolute;
   left: 50%;
@@ -721,6 +775,7 @@ html, body {
   border-radius: 999px;
   border: 1px solid rgba(56, 189, 248, 0.65);
   background: rgba(8, 22, 36, 0.74);
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   color: #bae6fd;
   font-family: var(--font-sans);

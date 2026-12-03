@@ -3,6 +3,7 @@ import { FirstPersonHouseExplorer } from './scene3d.js';
 
 const STORAGE_SENS_KEY = 'narrow50_cam_sens';
 const STORAGE_SM11S_KEY = 'narrow50_sm11s';
+const MAX_AI_WEIGHTS_BYTES = 32 * 1024 * 1024;
 
 const canvas3dEl = document.getElementById('canvas-3d');
 const webglErrorEl = document.getElementById('webgl-error');
@@ -66,6 +67,11 @@ const mapModal = document.getElementById('map-modal');
 const terreno2dPanel = document.getElementById('terreno-2d-panel');
 const btnCloseMap = document.getElementById('btn-close-map');
 
+const joyZone = document.getElementById('joy-zone');
+const joyBase = document.getElementById('joy-base');
+const joyKnob = document.getElementById('joy-knob');
+const lookZone = document.getElementById('look-zone');
+
 let mapVisible = false;
 let settingsVisible = false;
 let perfVisible = false;
@@ -75,6 +81,52 @@ let selectedAutopilotVehicle = 'camper'; // 'camper' | 'armor' | 'k11'
 let terrenoMap2d = null;
 let toastTimer = null;
 let lastPose = { floor: HOUSE.spawnFloor, sheetIndex: 4, floorCode: '1F', x: 1.62, z: 6.25, yaw: Math.PI, todId: 'day', dx: 0, dz: 1 };
+
+// Shared touch / climb state (reset on overlay open, blur, visibilitychange, or cancel)
+let joyTouchId = null;
+let joyOrigin = { x: 0, y: 0 };
+let lookTouchId = null;
+let lookLast = { x: 0, y: 0 };
+let lookMoved = 0;
+let activeClimbPointerId = null;
+let activeClimbBtn = null;
+
+function releaseClimbHold() {
+  activeClimbPointerId = null;
+  if (activeClimbBtn) {
+    activeClimbBtn.classList.remove('active');
+    activeClimbBtn = null;
+  }
+  if (btnK11Up) btnK11Up.classList.remove('active');
+  if (btnK11Down) btnK11Down.classList.remove('active');
+  if (explorer && typeof explorer.setK11ClimbInput === 'function') {
+    explorer.setK11ClimbInput(0);
+  }
+}
+
+function releaseAllTouchInputs() {
+  if (joyTouchId !== null) {
+    joyTouchId = null;
+    if (joyKnob) joyKnob.style.transform = 'translate(0px, 0px)';
+    if (joyBase) joyBase.classList.add('joy-base-idle');
+    if (explorer && typeof explorer.setVirtualMove === 'function') {
+      explorer.setVirtualMove(0, 0, false);
+    }
+  }
+  if (lookTouchId !== null) {
+    lookTouchId = null;
+    lookMoved = 0;
+  }
+  releaseClimbHold();
+}
+
+function exitPointerLockSafe() {
+  try {
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      document.exitPointerLock();
+    }
+  } catch (_) {}
+}
 
 function playUi(kind) {
   try {
@@ -86,7 +138,7 @@ function playUi(kind) {
 
 function showStatusToast(message, kind = 'info') {
   if (!statusToastEl || !message) return;
-  statusToastEl.textContent = message;
+  statusToastEl.textContent = String(message);
   statusToastEl.classList.remove('hidden', 'toast-warn', 'toast-ok');
   if (kind === 'warn' || kind === 'error') statusToastEl.classList.add('toast-warn');
   else if (kind === 'ok' || kind === 'success') statusToastEl.classList.add('toast-ok');
@@ -123,13 +175,16 @@ function isFullscreenActive() {
 }
 
 async function enterLandscapeFullscreen() {
+  let entered = isFullscreenActive();
   try {
-    if (!isFullscreenActive()) {
+    if (!entered) {
       const el = document.documentElement;
       if (el.requestFullscreen) {
         await el.requestFullscreen({ navigationUI: 'hide' });
+        entered = isFullscreenActive();
       } else if (el.webkitRequestFullscreen) {
         el.webkitRequestFullscreen();
+        entered = isFullscreenActive();
       }
     }
   } catch (_) {}
@@ -139,6 +194,7 @@ async function enterLandscapeFullscreen() {
     }
   } catch (_) {}
   syncFullscreenUi();
+  return entered;
 }
 
 async function toggleFullscreen() {
@@ -162,14 +218,34 @@ function syncFullscreenUi() {
 document.addEventListener('fullscreenchange', syncFullscreenUi);
 document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
 
-let autoFsAttempted = false;
-function tryAutoMobileFullscreen() {
-  if (autoFsAttempted || !isTouchDevice()) return;
-  autoFsAttempted = true;
-  enterLandscapeFullscreen();
+let autoFsAttempts = 0;
+let autoFsInFlight = false;
+function detachAutoFsListeners() {
+  window.removeEventListener('pointerdown', tryAutoMobileFullscreen);
+  window.removeEventListener('touchstart', tryAutoMobileFullscreen);
 }
-window.addEventListener('pointerdown', tryAutoMobileFullscreen, { passive: true });
-window.addEventListener('touchstart', tryAutoMobileFullscreen, { passive: true });
+async function tryAutoMobileFullscreen() {
+  if (autoFsInFlight || !isTouchDevice()) {
+    if (!isTouchDevice()) detachAutoFsListeners();
+    return;
+  }
+  if (isFullscreenActive() || autoFsAttempts >= 3) {
+    detachAutoFsListeners();
+    return;
+  }
+  autoFsInFlight = true;
+  autoFsAttempts++;
+  try {
+    const ok = await enterLandscapeFullscreen();
+    if (ok || autoFsAttempts >= 3) detachAutoFsListeners();
+  } finally {
+    autoFsInFlight = false;
+  }
+}
+if (isTouchDevice()) {
+  window.addEventListener('pointerdown', tryAutoMobileFullscreen, { passive: true });
+  window.addEventListener('touchstart', tryAutoMobileFullscreen, { passive: true });
+}
 if (btnEnterLandscape) {
   btnEnterLandscape.addEventListener('click', () => enterLandscapeFullscreen());
 }
@@ -179,23 +255,28 @@ let deferredInstallPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
-  btnInstall.classList.remove('hidden');
+  if (btnInstall) btnInstall.classList.remove('hidden');
 });
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
-  btnInstall.classList.add('hidden');
+  if (btnInstall) btnInstall.classList.add('hidden');
 });
-btnInstall.addEventListener('click', async () => {
-  if (!deferredInstallPrompt) return;
-  deferredInstallPrompt.prompt();
-  try { await deferredInstallPrompt.userChoice; } catch (_) {}
-  deferredInstallPrompt = null;
-  btnInstall.classList.add('hidden');
-});
+if (btnInstall) {
+  btnInstall.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    const promptEvt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    btnInstall.classList.add('hidden');
+    try {
+      await promptEvt.prompt();
+      await promptEvt.userChoice;
+    } catch (_) {}
+  });
+}
 
 // ---- Pinnacle 2D-Only Cartographic Map Controller ----
 function ensureMap2D() {
-  if (terrenoMap2d || !explorer || !explorer.terreno) return terrenoMap2d;
+  if (terrenoMap2d || !explorer || !explorer.terreno || !terreno2dPanel) return terrenoMap2d;
   terrenoMap2d = explorer.terreno.getOrCreateMap2D({
     onChangeAutopilotVehicle: (vehKey) => {
       playUi('ui_toggle');
@@ -230,38 +311,56 @@ function ensureMap2D() {
 
 function syncGameplayOverlayVisibility() {
   const hideGameplay = mapVisible;
-  hudTopEl.classList.toggle('hidden', hideGameplay);
-  touchLayerEl.classList.toggle('hidden', hideGameplay);
-  reticleEl.classList.toggle('hidden', hideGameplay);
+  if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
+  if (touchLayerEl) touchLayerEl.classList.toggle('hidden', hideGameplay);
+  if (reticleEl) reticleEl.classList.toggle('hidden', hideGameplay);
   if (hideGameplay) {
-    interactPromptEl.classList.add('hidden');
-    mobileActionsEl.classList.add('hidden');
-    driveHudEl.classList.add('hidden');
+    if (interactPromptEl) interactPromptEl.classList.add('hidden');
+    if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
+    if (driveHudEl) driveHudEl.classList.add('hidden');
     if (autopilotStopChip) autopilotStopChip.classList.add('hidden');
   } else {
-    driveHudEl.classList.toggle('hidden', !isDriving);
-    mobileActionsEl.classList.toggle('hidden', isDriving);
+    if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
+    if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
   }
 }
 
 function toggleSettings(force = null) {
-  const next = force !== null ? force : !settingsVisible;
+  const next = force !== null ? Boolean(force) : !settingsVisible;
   if (next !== settingsVisible) playUi('ui_toggle');
   settingsVisible = next;
-  settingsSheet.classList.toggle('hidden', !settingsVisible);
-  btnSettings.classList.toggle('active', settingsVisible);
-  if (settingsVisible && mapVisible) toggleMap(false);
+  if (settingsSheet) {
+    settingsSheet.classList.toggle('hidden', !settingsVisible);
+    settingsSheet.setAttribute('aria-hidden', String(!settingsVisible));
+  }
+  if (btnSettings) {
+    btnSettings.classList.toggle('active', settingsVisible);
+    btnSettings.setAttribute('aria-expanded', String(settingsVisible));
+  }
+  if (settingsVisible) {
+    releaseAllTouchInputs();
+    exitPointerLockSafe();
+    if (mapVisible) toggleMap(false);
+  }
 }
 
 function toggleMap(force = null) {
-  const next = force !== null ? force : !mapVisible;
+  const next = force !== null ? Boolean(force) : !mapVisible;
   if (next !== mapVisible) playUi(next ? 'map_open' : 'map_close');
   mapVisible = next;
-  mapModal.classList.toggle('hidden', !mapVisible);
-  btnMap.classList.toggle('active', mapVisible);
+  if (mapModal) {
+    mapModal.classList.toggle('hidden', !mapVisible);
+    mapModal.setAttribute('aria-hidden', String(!mapVisible));
+  }
+  if (btnMap) {
+    btnMap.classList.toggle('active', mapVisible);
+    btnMap.setAttribute('aria-expanded', String(mapVisible));
+  }
 
   if (mapVisible) {
+    releaseAllTouchInputs();
+    exitPointerLockSafe();
     if (settingsVisible) toggleSettings(false);
     if (explorer) {
       explorer.setMapOpen(true);
@@ -283,54 +382,76 @@ function toggleMap(force = null) {
   syncGameplayOverlayVisibility();
 }
 
+function makeTelemetrySpan(prefix, value, suffix = '') {
+  const span = document.createElement('span');
+  if (prefix) span.append(prefix);
+  const strong = document.createElement('strong');
+  strong.textContent = String(value);
+  span.append(strong);
+  if (suffix) span.append(suffix);
+  return span;
+}
+
 function renderTelemetry(t) {
-  let apexHtml = '';
-  if (explorer && explorer.getApexDriveTelemetry) {
+  if (!perfGrid || !t) return;
+  const frag = document.createDocumentFragment();
+  frag.append(
+    makeTelemetrySpan('', t.fps ?? '--', 'fps'),
+    makeTelemetrySpan('', t.frameMs ?? '--', 'ms'),
+    makeTelemetrySpan('', `${t.scale ?? '--'}×`, t.surfaceSuper ? ' SM1.1S' : ''),
+    makeTelemetrySpan('DC', t.drawCalls ?? '--'),
+  );
+  if (explorer && typeof explorer.getApexDriveTelemetry === 'function') {
     const at = explorer.getApexDriveTelemetry();
     if (at && at.active) {
-      apexHtml = `<span>AI<strong>${at.mode}</strong></span><span>LD<strong>${at.lidarFrontMinM.toFixed(0)}m</strong></span>`;
+      const modeTxt = String(at.mode ?? 'AUTO').slice(0, 18);
+      const lidarTxt = Number.isFinite(at.lidarFrontMinM) ? `${at.lidarFrontMinM.toFixed(0)}m` : '--m';
+      frag.append(
+        makeTelemetrySpan('AI', modeTxt),
+        makeTelemetrySpan('LD', lidarTxt),
+      );
     }
   }
-  perfGrid.innerHTML = `
-    <span><strong>${t.fps}</strong>fps</span>
-    <span><strong>${t.frameMs}</strong>ms</span>
-    <span><strong>${t.scale}×</strong>${t.surfaceSuper ? ' SM1.1S' : ''}</span>
-    <span>DC<strong>${t.drawCalls}</strong></span>
-    ${apexHtml}
-  `;
+  perfGrid.replaceChildren(frag);
 }
 
 function togglePerf(force = null) {
-  perfVisible = force !== null ? force : !perfVisible;
-  perfPanel.classList.toggle('hidden', !perfVisible);
+  perfVisible = force !== null ? Boolean(force) : !perfVisible;
+  if (perfPanel) perfPanel.classList.toggle('hidden', !perfVisible);
   if (togglePerfCb) togglePerfCb.checked = perfVisible;
   if (perfVisible && explorer && explorer.adaptive) {
     renderTelemetry({
       ...explorer.adaptive.getTelemetry(),
-      batch: explorer.house.batchStats,
+      batch: explorer.house?.batchStats || null,
       terreno: explorer.terreno ? explorer.terreno.getStats() : null,
     });
   }
 }
 
 function updateDriveHUD(driving, state = {}) {
-  isDriving = driving;
+  isDriving = Boolean(driving);
   hasActiveAutopilot = Boolean(state.autopilotActive);
-  const isK11 = driving && state.vehicle === 'k11';
+  const isK11 = isDriving && state.vehicle === 'k11';
+  if (!isK11 && activeClimbPointerId !== null) {
+    releaseClimbHold();
+  }
   if (!mapVisible) {
-    driveHudEl.classList.toggle('hidden', !driving);
-    mobileActionsEl.classList.toggle('hidden', driving);
+    if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
+    if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) {
-      autopilotStopChip.classList.toggle('hidden', driving || !hasActiveAutopilot);
+      autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
     }
   }
   if (k11FlightControls) k11FlightControls.classList.toggle('hidden', !isK11);
-  btnDriveExitSettings.classList.toggle('hidden', !driving);
-  if (driving) {
-    driveSpeedValEl.textContent = String(state.speedKmh ?? 0);
+  if (btnDriveExitSettings) btnDriveExitSettings.classList.toggle('hidden', !isDriving);
+  if (isDriving) {
+    if (driveSpeedValEl) driveSpeedValEl.textContent = String(state.speedKmh ?? 0);
     if (isK11) {
       if (k11AltValEl) k11AltValEl.textContent = String(state.altAgl ?? 0);
-      if (k11FuelValEl) k11FuelValEl.textContent = Number(state.fuelL ?? 100).toFixed(1);
+      if (k11FuelValEl) {
+        const fuelVal = Number(state.fuelL ?? 100);
+        k11FuelValEl.textContent = Number.isFinite(fuelVal) ? fuelVal.toFixed(1) : '100.0';
+      }
       if (k11WindValEl) k11WindValEl.textContent = String(state.windKmh ?? 0);
       if (btnK11Silo) btnK11Silo.classList.toggle('hidden', !state.nearSilo);
       if (btnK11Refuel) btnK11Refuel.classList.toggle('hidden', !state.canRefuel);
@@ -350,8 +471,11 @@ function updateDriveHUD(driving, state = {}) {
   } else {
     if (autopilotStopLabel && hasActiveAutopilot) {
       if (state.ridingAutopilot === 'k11') autopilotStopLabel.textContent = 'K-11 自動飛行中（乗船中）・停止';
+      else if (state.ridingAutopilot === 'armor') autopilotStopLabel.textContent = 'ARMOR-155 自動走行中（乗車中）・停止';
+      else if (state.ridingAutopilot === 'camper') autopilotStopLabel.textContent = 'キャンピングカー自動走行中（乗車中）・停止';
       else if (state.autopilotK11) autopilotStopLabel.textContent = 'K-11 自動飛行中・停止';
-      else if (state.ridingAutopilot) autopilotStopLabel.textContent = '自動走行中（乗船中）・停止';
+      else if (state.autopilotArmor && state.autopilotCamper) autopilotStopLabel.textContent = '複数車両 自動走行中・停止';
+      else if (state.autopilotArmor) autopilotStopLabel.textContent = 'ARMOR-155 自動走行中・停止';
       else autopilotStopLabel.textContent = 'キャンピングカー自動走行中・停止';
     }
     if (toggleLight && explorer) toggleLight.checked = Boolean(explorer.flashlightOn);
@@ -361,6 +485,7 @@ function updateDriveHUD(driving, state = {}) {
 // ---- Initialize 3D Explorer ----
 let explorer = null;
 try {
+  if (!canvas3dEl) throw new Error('Missing #canvas-3d container');
   explorer = new FirstPersonHouseExplorer(canvas3dEl, {
     onPoseUpdate: (pose) => {
       lastPose = pose;
@@ -370,14 +495,14 @@ try {
     },
     onAimChange: (aim) => {
       if (isDriving || mapVisible) {
-        reticleEl.classList.remove('aiming');
-        interactPromptEl.classList.add('hidden');
+        if (reticleEl) reticleEl.classList.remove('aiming');
+        if (interactPromptEl) interactPromptEl.classList.add('hidden');
         return;
       }
       const active = Boolean(aim);
-      reticleEl.classList.toggle('aiming', active);
-      interactPromptEl.classList.toggle('hidden', !active);
-      if (aim) {
+      if (reticleEl) reticleEl.classList.toggle('aiming', active);
+      if (interactPromptEl) interactPromptEl.classList.toggle('hidden', !active);
+      if (aim && interactLabelEl) {
         interactLabelEl.textContent = aim.prompt;
       }
     },
@@ -387,7 +512,7 @@ try {
       if (!isDriving && toggleLight) toggleLight.checked = Boolean(on);
     },
     onCrouchChange: (crouching) => {
-      mobCrouch.classList.toggle('active', crouching);
+      if (mobCrouch) mobCrouch.classList.toggle('active', Boolean(crouching));
     },
     onAudioChange: (active) => {
       if (toggleAudio) toggleAudio.checked = Boolean(active);
@@ -401,7 +526,10 @@ try {
     onWeatherChange: (st) => {
       if (!st) return;
       if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
-      if (weatherMetaEl) weatherMetaEl.textContent = `${st.nameJp} ${Math.round(st.localTempC)}℃`;
+      if (weatherMetaEl) {
+        const temp = Number.isFinite(st.localTempC) ? `${Math.round(st.localTempC)}℃` : '';
+        weatherMetaEl.textContent = temp ? `${st.nameJp} ${temp}` : String(st.nameJp || '');
+      }
       if (toggleAutoWeather) toggleAutoWeather.checked = Boolean(st.autoCycle);
     },
     onToggleMap: () => toggleMap(),
@@ -411,15 +539,25 @@ try {
     },
   });
 } catch (err) {
-  webglErrorEl.classList.remove('hidden');
-  webglErrorMsgEl.textContent = String(err?.message || err);
+  if (webglErrorEl) webglErrorEl.classList.remove('hidden');
+  if (webglErrorMsgEl) webglErrorMsgEl.textContent = String(err?.message || err);
+  if (hudTopEl) hudTopEl.classList.add('hidden');
+  if (touchLayerEl) touchLayerEl.classList.add('hidden');
+  if (reticleEl) reticleEl.classList.add('hidden');
+  if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
+  if (driveHudEl) driveHudEl.classList.add('hidden');
+  if (interactPromptEl) interactPromptEl.classList.add('hidden');
 }
 
 // ---- Restore Persisted Settings (Camera Sensitivity & SM1.1S) ----
 function applySensitivity(val, persist = true) {
-  const clamped = explorer ? explorer.setCameraSensitivity(val) : Math.max(0.2, Math.min(3.0, Number(val) || 1.0));
-  inputSens.value = String(clamped);
-  sensValEl.textContent = `${clamped.toFixed(1)}×`;
+  const num = Number(val);
+  const safeVal = Number.isFinite(num) ? num : 1.0;
+  const clamped = explorer
+    ? explorer.setCameraSensitivity(safeVal)
+    : Math.max(0.2, Math.min(3.0, safeVal));
+  if (inputSens) inputSens.value = String(clamped);
+  if (sensValEl) sensValEl.textContent = `${clamped.toFixed(1)}×`;
   if (persist) {
     try { localStorage.setItem(STORAGE_SENS_KEY, String(clamped)); } catch (_) {}
   }
@@ -427,7 +565,7 @@ function applySensitivity(val, persist = true) {
 
 function applySm11s(enabled, persist = true) {
   const on = Boolean(enabled);
-  toggleSm11s.checked = on;
+  if (toggleSm11s) toggleSm11s.checked = on;
   if (explorer) explorer.setSurfaceSuper(on);
   if (persist) {
     try { localStorage.setItem(STORAGE_SM11S_KEY, on ? '1' : '0'); } catch (_) {}
@@ -440,21 +578,79 @@ function applyStorm(enabled, instant = false) {
   if (explorer) explorer.setStormEnabled(on, instant);
 }
 
+function syncWeatherUi(st) {
+  if (!st) return;
+  if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
+  if (weatherMetaEl) {
+    const temp = Number.isFinite(st.localTempC) ? `${Math.round(st.localTempC)}℃` : '';
+    weatherMetaEl.textContent = temp ? `${st.nameJp} ${temp}` : String(st.nameJp || '');
+  }
+  if (toggleAutoWeather) toggleAutoWeather.checked = Boolean(st.autoCycle);
+}
+
+function syncApexAiUi() {
+  if (!explorer || !explorer.getApexNeuralMeta) return;
+  const meta = explorer.getApexNeuralMeta();
+  if (!meta) return;
+  if (apexAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    apexAiMetaEl.textContent = `${meta.labelJp || 'APEX'}${stepsTxt}`;
+  }
+  if (apexAiBadgeEl) {
+    apexAiBadgeEl.textContent = meta.isTitanV6 ? 'TITAN-v6' : (meta.isCustom ? 'L4-AI' : 'BASE');
+    apexAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnAiReset) {
+    btnAiReset.classList.toggle('hidden', !meta.isCustom);
+  }
+}
+
+function syncAllSettingsUi() {
+  syncFullscreenUi();
+  syncApexAiUi();
+  if (!explorer) return;
+  const wState = typeof explorer.getWeatherState === 'function'
+    ? explorer.getWeatherState()
+    : explorer.terreno?.weather?.getState?.(explorer.floorY);
+  if (wState) syncWeatherUi(wState);
+  if (toggleStorm) toggleStorm.checked = Boolean(explorer.terreno?.storm?.enabled);
+  if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted;
+  if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
+}
+
+function parseFiniteParam(raw) {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
 try {
-  const savedSens = localStorage.getItem(STORAGE_SENS_KEY);
-  if (savedSens !== null) applySensitivity(Number(savedSens), false);
+  const savedSens = parseFiniteParam(localStorage.getItem(STORAGE_SENS_KEY));
+  if (savedSens !== null) applySensitivity(savedSens, false);
   const savedSm11s = localStorage.getItem(STORAGE_SM11S_KEY);
   if (savedSm11s === '1') applySm11s(true, false);
 } catch (_) {}
 
 // ---- Wire HUD & Settings Events ----
-btnMap.addEventListener('click', () => toggleMap());
+if (btnMap) btnMap.addEventListener('click', () => toggleMap());
 if (btnCloseMap) btnCloseMap.addEventListener('click', () => toggleMap(false));
-btnSettings.addEventListener('click', () => toggleSettings());
-btnCloseSettings.addEventListener('click', () => toggleSettings(false));
+if (btnSettings) btnSettings.addEventListener('click', () => toggleSettings());
+if (btnCloseSettings) btnCloseSettings.addEventListener('click', () => toggleSettings(false));
 
-inputSens.addEventListener('input', () => applySensitivity(Number(inputSens.value), true));
-toggleSm11s.addEventListener('change', () => { playUi('ui_toggle'); applySm11s(toggleSm11s.checked, true); });
+if (inputSens) {
+  inputSens.addEventListener('input', () => applySensitivity(Number(inputSens.value), true));
+}
+if (toggleSm11s) {
+  toggleSm11s.addEventListener('change', () => {
+    playUi('ui_toggle');
+    applySm11s(toggleSm11s.checked, true);
+  });
+}
 if (selectWeather) {
   selectWeather.addEventListener('change', () => {
     playUi('ui_toggle');
@@ -468,66 +664,83 @@ if (toggleAutoWeather) {
   });
 }
 if (toggleStorm) {
-  toggleStorm.addEventListener('change', () => { playUi('ui_toggle'); applyStorm(toggleStorm.checked, false); });
+  toggleStorm.addEventListener('change', () => {
+    playUi('ui_toggle');
+    applyStorm(toggleStorm.checked, false);
+  });
 }
-toggleLight.addEventListener('change', () => {
-  if (!explorer) return;
-  if (isDriving) explorer.toggleVehicleHeadlights(toggleLight.checked);
-  else explorer.toggleFlashlight(toggleLight.checked);
-});
-toggleAudio.addEventListener('change', () => {
-  if (!explorer) return;
-  const active = explorer.toggleAudio();
-  toggleAudio.checked = active;
-});
-togglePerfCb.addEventListener('change', () => { playUi('ui_toggle'); togglePerf(togglePerfCb.checked); });
-btnFullscreen.addEventListener('click', () => { playUi('ui_toggle'); toggleFullscreen(); });
-btnDriveExitSettings.addEventListener('click', () => {
-  if (explorer && isDriving) {
-    explorer.interact();
-    toggleSettings(false);
-  }
-});
-
-function syncApexAiUi() {
-  if (!explorer || !explorer.getApexNeuralMeta) return;
-  const meta = explorer.getApexNeuralMeta();
-  if (apexAiMetaEl) {
-    const stepsTxt = meta.trainedSteps >= 1e9
-      ? ` • ${(meta.trainedSteps / 1e9).toFixed(2)}B steps`
-      : (meta.trainedSteps > 0 ? ` • ${(meta.trainedSteps / 1e6).toFixed(1)}M steps` : '');
-    apexAiMetaEl.textContent = `${meta.labelJp}${stepsTxt}`;
-  }
-  if (apexAiBadgeEl) {
-    apexAiBadgeEl.textContent = meta.isTitanV6 ? 'TITAN-v6' : (meta.isCustom ? 'L4-AI' : 'BASE');
-    apexAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
-  }
-  if (btnAiReset) {
-    btnAiReset.classList.toggle('hidden', !meta.isCustom);
-  }
+if (toggleLight) {
+  toggleLight.addEventListener('change', () => {
+    if (!explorer) return;
+    if (isDriving) explorer.toggleVehicleHeadlights(toggleLight.checked);
+    else explorer.toggleFlashlight(toggleLight.checked);
+  });
 }
-syncApexAiUi();
+if (toggleAudio) {
+  toggleAudio.addEventListener('change', () => {
+    if (!explorer) return;
+    const wantActive = Boolean(toggleAudio.checked);
+    const active = explorer.audio && typeof explorer.audio.setMuted === 'function'
+      ? explorer.audio.setMuted(!wantActive)
+      : explorer.toggleAudio();
+    toggleAudio.checked = Boolean(active);
+  });
+}
+if (togglePerfCb) {
+  togglePerfCb.addEventListener('change', () => {
+    playUi('ui_toggle');
+    togglePerf(togglePerfCb.checked);
+  });
+}
+if (btnFullscreen) {
+  btnFullscreen.addEventListener('click', () => {
+    playUi('ui_toggle');
+    toggleFullscreen();
+  });
+}
+if (btnDriveExitSettings) {
+  btnDriveExitSettings.addEventListener('click', () => {
+    if (explorer && isDriving) {
+      explorer.interact();
+      toggleSettings(false);
+    }
+  });
+}
 
+let aiImporting = false;
 if (btnAiImport && inputAiWeights) {
-  btnAiImport.addEventListener('click', () => inputAiWeights.click());
+  btnAiImport.addEventListener('click', () => {
+    if (!aiImporting) inputAiWeights.click();
+  });
   inputAiWeights.addEventListener('change', async () => {
     const file = inputAiWeights.files && inputAiWeights.files[0];
     inputAiWeights.value = '';
-    if (!file || !explorer) return;
+    if (!file || !explorer || aiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`AI重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    aiImporting = true;
     try {
       const text = await file.text();
       explorer.loadApexNeuralWeights(text);
       syncApexAiUi();
     } catch (err) {
       showStatusToast(`AI重み読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      aiImporting = false;
     }
   });
 }
 if (btnAiReset) {
   btnAiReset.addEventListener('click', () => {
     if (!explorer) return;
-    explorer.resetApexNeuralWeights();
-    syncApexAiUi();
+    try {
+      explorer.resetApexNeuralWeights();
+      syncApexAiUi();
+    } catch (err) {
+      showStatusToast(`AIリセットエラー：${err?.message || err}`, 'error');
+    }
   });
 }
 
@@ -550,23 +763,28 @@ if (btnDriveExit) {
     if (explorer && isDriving) explorer.interact();
   });
 }
+
 function bindClimbHold(btn, dir) {
   if (!btn) return;
   const start = (e) => {
+    if (activeClimbPointerId !== null && activeClimbPointerId !== e.pointerId) return;
     e.preventDefault();
     e.stopPropagation();
+    activeClimbPointerId = e.pointerId;
+    activeClimbBtn = btn;
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('active');
     if (explorer) explorer.setK11ClimbInput(dir);
   };
   const stop = (e) => {
+    if (e && e.pointerId !== activeClimbPointerId) return;
     if (e) e.stopPropagation();
-    btn.classList.remove('active');
-    if (explorer) explorer.setK11ClimbInput(0);
+    releaseClimbHold();
   };
   btn.addEventListener('pointerdown', start);
   btn.addEventListener('pointerup', stop);
-  btn.addEventListener('pointerleave', stop);
   btn.addEventListener('pointercancel', stop);
+  btn.addEventListener('lostpointercapture', stop);
 }
 bindClimbHold(btnK11Up, 1);
 bindClimbHold(btnK11Down, -1);
@@ -601,215 +819,294 @@ if (autopilotStopChip) {
     if (explorer) explorer.cancelAutopilot();
   });
 }
-interactPromptEl.addEventListener('click', () => explorer && explorer.interact());
-mobCrouch.addEventListener('click', () => explorer && !isDriving && explorer.toggleCrouch());
+if (interactPromptEl) {
+  interactPromptEl.addEventListener('click', () => explorer && explorer.interact());
+}
+if (mobCrouch) {
+  mobCrouch.addEventListener('click', () => explorer && !isDriving && explorer.toggleCrouch());
+}
+
+// ---- Overlay Dismiss & Lifecycle Guards (Desktop Escape / Outside Tap / Blur / Pagehide) ----
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (settingsVisible) {
+    e.preventDefault();
+    toggleSettings(false);
+  } else if (mapVisible) {
+    e.preventDefault();
+    toggleMap(false);
+  }
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (!settingsVisible || mapVisible) return;
+  if (settingsSheet && settingsSheet.contains(e.target)) return;
+  if (btnSettings && btnSettings.contains(e.target)) return;
+  toggleSettings(false);
+});
+
+window.addEventListener('blur', releaseAllTouchInputs);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseAllTouchInputs();
+});
+window.addEventListener('pagehide', (e) => {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  releaseAllTouchInputs();
+  if (!e.persisted && explorer && typeof explorer.dispose === 'function') {
+    explorer.dispose();
+  }
+});
 
 // ---- 2.3× Ergonomic Touch Dual-Thumb Joystick + Direct 3D Physical Button Tap ----
-const joyZone = document.getElementById('joy-zone');
-const joyBase = document.getElementById('joy-base');
-const joyKnob = document.getElementById('joy-knob');
-const lookZone = document.getElementById('look-zone');
+const getJoyMaxR = () => Math.max(48, ((joyBase && joyBase.offsetWidth) || 285) * 0.388);
 
-let joyTouchId = null;
-let joyOrigin = { x: 0, y: 0 };
-const getJoyMaxR = () => Math.max(48, (joyBase.offsetWidth || 285) * 0.388);
+if (joyZone && joyBase && joyKnob) {
+  joyZone.addEventListener('pointerdown', (e) => {
+    if (mapVisible || settingsVisible || joyTouchId !== null || !explorer) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    const rect = joyZone.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    e.preventDefault();
+    joyTouchId = e.pointerId;
+    try { joyZone.setPointerCapture(e.pointerId); } catch (_) {}
+    const half = (joyBase.offsetWidth || 285) * 0.5;
+    const padX = Math.min(half * 0.65, rect.width * 0.36);
+    const padY = Math.min(half * 0.55, rect.height * 0.36);
+    joyOrigin = {
+      x: Math.max(padX, Math.min(rect.width - padX * 0.45, e.clientX - rect.left)),
+      y: Math.max(padY, Math.min(rect.height - padY, e.clientY - rect.top)),
+    };
+    joyBase.classList.remove('joy-base-idle');
+    joyBase.style.left = `${joyOrigin.x}px`;
+    joyBase.style.top = `${joyOrigin.y}px`;
+    joyKnob.style.transform = 'translate(0px, 0px)';
+  });
 
-joyZone.addEventListener('pointerdown', (e) => {
-  if (mapVisible || settingsVisible || joyTouchId !== null || !explorer) return;
-  joyTouchId = e.pointerId;
-  try { joyZone.setPointerCapture(e.pointerId); } catch (_) {}
-  const rect = joyZone.getBoundingClientRect();
-  const half = (joyBase.offsetWidth || 285) * 0.5;
-  const padX = Math.min(half * 0.65, rect.width * 0.36);
-  const padY = Math.min(half * 0.55, rect.height * 0.36);
-  joyOrigin = {
-    x: Math.max(padX, Math.min(rect.width - padX * 0.45, e.clientX - rect.left)),
-    y: Math.max(padY, Math.min(rect.height - padY, e.clientY - rect.top)),
+  joyZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== joyTouchId || !explorer) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    const rect = joyZone.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    const maxR = getJoyMaxR();
+    let dx = (e.clientX - rect.left) - joyOrigin.x;
+    let dy = (e.clientY - rect.top) - joyOrigin.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 0) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const norm = Math.min(1, dist / maxR);
+    explorer.setVirtualMove(dx / maxR, dy / maxR, norm > 0.86);
+  });
+
+  const releaseJoy = (e) => {
+    if (e.pointerId !== joyTouchId) return;
+    joyTouchId = null;
+    joyKnob.style.transform = 'translate(0px, 0px)';
+    joyBase.classList.add('joy-base-idle');
+    if (explorer) explorer.setVirtualMove(0, 0, false);
   };
-  joyBase.classList.remove('joy-base-idle');
-  joyBase.style.left = `${joyOrigin.x}px`;
-  joyBase.style.top = `${joyOrigin.y}px`;
-  joyKnob.style.transform = 'translate(0px, 0px)';
-});
-
-joyZone.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== joyTouchId || !explorer) return;
-  const rect = joyZone.getBoundingClientRect();
-  const maxR = getJoyMaxR();
-  let dx = (e.clientX - rect.left) - joyOrigin.x;
-  let dy = (e.clientY - rect.top) - joyOrigin.y;
-  const dist = Math.hypot(dx, dy);
-  if (dist > maxR) {
-    dx = (dx / dist) * maxR;
-    dy = (dy / dist) * maxR;
-  }
-  joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-  const norm = Math.min(1, dist / maxR);
-  explorer.setVirtualMove(dx / maxR, dy / maxR, norm > 0.86);
-});
-
-function releaseJoy(e) {
-  if (e.pointerId !== joyTouchId) return;
-  joyTouchId = null;
-  joyKnob.style.transform = 'translate(0px, 0px)';
-  joyBase.classList.add('joy-base-idle');
-  if (explorer) explorer.setVirtualMove(0, 0, false);
+  joyZone.addEventListener('pointerup', releaseJoy);
+  joyZone.addEventListener('pointercancel', releaseJoy);
+  joyZone.addEventListener('lostpointercapture', releaseJoy);
 }
-joyZone.addEventListener('pointerup', releaseJoy);
-joyZone.addEventListener('pointercancel', releaseJoy);
 
-let lookTouchId = null;
-let lookLast = { x: 0, y: 0 };
-let lookMoved = 0;
+if (lookZone) {
+  lookZone.addEventListener('pointerdown', (e) => {
+    if (mapVisible || lookTouchId !== null || !explorer) return;
+    if (settingsVisible) {
+      toggleSettings(false);
+      return;
+    }
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    e.preventDefault();
+    lookTouchId = e.pointerId;
+    try { lookZone.setPointerCapture(e.pointerId); } catch (_) {}
+    lookLast = { x: e.clientX, y: e.clientY };
+    lookMoved = 0;
+  });
 
-lookZone.addEventListener('pointerdown', (e) => {
-  if (mapVisible || lookTouchId !== null || !explorer) return;
-  if (settingsVisible) {
-    toggleSettings(false);
-    return;
-  }
-  lookTouchId = e.pointerId;
-  try { lookZone.setPointerCapture(e.pointerId); } catch (_) {}
-  lookLast = { x: e.clientX, y: e.clientY };
-  lookMoved = 0;
-});
+  lookZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== lookTouchId || !explorer) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    const dx = e.clientX - lookLast.x;
+    const dy = e.clientY - lookLast.y;
+    lookMoved += Math.hypot(dx, dy);
+    lookLast = { x: e.clientX, y: e.clientY };
+    explorer.applyTouchLook(dx, dy);
+  });
 
-lookZone.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== lookTouchId || !explorer) return;
-  const dx = e.clientX - lookLast.x;
-  const dy = e.clientY - lookLast.y;
-  lookMoved += Math.hypot(dx, dy);
-  lookLast = { x: e.clientX, y: e.clientY };
-  explorer.applyTouchLook(dx, dy);
-});
-
-function releaseLook(e) {
-  if (e.pointerId !== lookTouchId) return;
-  lookTouchId = null;
-  if (lookMoved < 10 && explorer && !isDriving) {
-    explorer.interactAtScreenPoint(e.clientX, e.clientY);
-  }
+  const releaseLook = (e, allowTapInteract) => {
+    if (e.pointerId !== lookTouchId) return;
+    lookTouchId = null;
+    const moved = lookMoved;
+    lookMoved = 0;
+    if (
+      allowTapInteract &&
+      moved < 10 &&
+      explorer &&
+      !isDriving &&
+      !mapVisible &&
+      !settingsVisible &&
+      Number.isFinite(e.clientX) &&
+      Number.isFinite(e.clientY)
+    ) {
+      explorer.interactAtScreenPoint(e.clientX, e.clientY);
+    }
+  };
+  lookZone.addEventListener('pointerup', (e) => releaseLook(e, true));
+  lookZone.addEventListener('pointercancel', (e) => releaseLook(e, false));
+  lookZone.addEventListener('lostpointercapture', (e) => releaseLook(e, false));
 }
-lookZone.addEventListener('pointerup', releaseLook);
-lookZone.addEventListener('pointercancel', releaseLook);
 
 // ---- URL Parameters for Verification & Deep-Links ----
 const params = new URLSearchParams(window.location.search);
 if (explorer) {
-  if (params.has('sens')) applySensitivity(Number(params.get('sens')), false);
+  const sensParam = parseFiniteParam(params.get('sens'));
+  if (sensParam !== null) applySensitivity(sensParam, false);
   if (params.get('sm11s') === '1') applySm11s(true, false);
   if (params.get('storm') === '1') applyStorm(true, true);
-  if (params.has('elvFloor')) {
-    const ef = Number(params.get('elvFloor'));
-    const eOpen = params.get('elvDoors') !== 'closed';
-    if (!Number.isNaN(ef)) explorer.snapElevator(ef, eOpen);
+  const ef = parseFiniteParam(params.get('elvFloor'));
+  if (ef !== null) {
+    explorer.snapElevator(ef, params.get('elvDoors') !== 'closed');
   }
-  if (params.has('extElvFloor')) {
-    const xef = Number(params.get('extElvFloor'));
-    const xeOpen = params.get('extElvDoors') !== 'closed';
-    if (!Number.isNaN(xef)) explorer.snapExtElevator(xef, xeOpen);
+  const xef = parseFiniteParam(params.get('extElvFloor'));
+  if (xef !== null) {
+    explorer.snapExtElevator(xef, params.get('extElvDoors') !== 'closed');
   }
-  if (params.has('nullElvFloor')) {
-    const nef = Number(params.get('nullElvFloor'));
-    const neOpen = params.get('nullElvDoors') !== 'closed';
-    if (!Number.isNaN(nef)) explorer.snapNullElevator(nef, neOpen);
+  const nef = parseFiniteParam(params.get('nullElvFloor'));
+  if (nef !== null) {
+    explorer.snapNullElevator(nef, params.get('nullElvDoors') !== 'closed');
   }
   if (params.get('siloOpen') === '1') {
     explorer.snapNullSilo(true);
   }
   if (params.get('k11Pose')) {
-    const parts = params.get('k11Pose').split(',').map(Number);
-    if (!Number.isNaN(parts[0]) && !Number.isNaN(parts[2])) {
-      explorer.setK11Pose(parts[0], Number.isNaN(parts[1]) ? null : parts[1], parts[2], Number.isNaN(parts[3]) ? 0 : parts[3]);
+    const rawParts = params.get('k11Pose').split(',');
+    const kx = parseFiniteParam(rawParts[0]);
+    const ky = parseFiniteParam(rawParts[1]);
+    const kz = parseFiniteParam(rawParts[2]);
+    const kyaw = parseFiniteParam(rawParts[3]);
+    if (kx !== null && kz !== null) {
+      explorer.setK11Pose(kx, ky, kz, kyaw !== null ? kyaw : 0);
     }
   }
   if (params.get('camperPose')) {
     const parts = params.get('camperPose').split(',');
-    const cx = Number(parts[0]), cz = Number(parts[1]), cyaw = Number(parts[2]);
+    const cx = parseFiniteParam(parts[0]);
+    const cz = parseFiniteParam(parts[1]);
+    const cyaw = parseFiniteParam(parts[2]);
     const force = parts[3] === '1';
-    if (!Number.isNaN(cx) && !Number.isNaN(cz)) {
-      explorer.setCamperPose(cx, cz, Number.isNaN(cyaw) ? 0 : cyaw, force);
+    if (cx !== null && cz !== null) {
+      explorer.setCamperPose(cx, cz, cyaw !== null ? cyaw : 0, force);
     }
   }
   if (params.get('keiPose')) {
     const parts = params.get('keiPose').split(',');
-    const kx = Number(parts[0]), kz = Number(parts[1]), kyaw = Number(parts[2]);
+    const kx = parseFiniteParam(parts[0]);
+    const kz = parseFiniteParam(parts[1]);
+    const kyaw = parseFiniteParam(parts[2]);
     const force = parts[3] === '1';
-    if (!Number.isNaN(kx) && !Number.isNaN(kz)) {
-      explorer.setKeiPose(kx, kz, Number.isNaN(kyaw) ? 0 : kyaw, force);
+    if (kx !== null && kz !== null) {
+      explorer.setKeiPose(kx, kz, kyaw !== null ? kyaw : 0, force);
     }
   }
   if (params.get('armorPose')) {
     const parts = params.get('armorPose').split(',');
-    const ax = Number(parts[0]), az = Number(parts[1]), ayaw = Number(parts[2]);
+    const ax = parseFiniteParam(parts[0]);
+    const az = parseFiniteParam(parts[1]);
+    const ayaw = parseFiniteParam(parts[2]);
     const force = parts[3] === '1';
-    if (!Number.isNaN(ax) && !Number.isNaN(az)) {
-      explorer.setArmorPose(ax, az, Number.isNaN(ayaw) ? 0 : ayaw, force);
+    if (ax !== null && az !== null) {
+      explorer.setArmorPose(ax, az, ayaw !== null ? ayaw : 0, force);
     }
   }
   if (params.get('hitch') === '1') explorer.toggleArmorHitch(true);
   if (params.get('shutters') === '1') explorer.toggleArmorShutters(true);
-  const floorParam = params.has('floor') ? Number(params.get('floor')) : null;
+  const floorParam = parseFiniteParam(params.get('floor'));
+  const yawParam = parseFiniteParam(params.get('yaw'));
+  const pitchParam = parseFiniteParam(params.get('pitch'));
   if (params.get('b40') === '1') {
     explorer.snapNullElevator(-40, true);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : -Math.PI * 0.5;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : 0.08;
-    explorer.setPose(-16.5, 29910.0, yaw, pitch, -40);
+    explorer.setPose(
+      -16.5,
+      29910.0,
+      yawParam !== null ? yawParam : -Math.PI * 0.5,
+      pitchParam !== null ? pitchParam : 0.08,
+      -40,
+    );
   } else if (params.get('nullErea') === '1') {
     explorer.teleportToLandmark('null_erea');
-    if (params.has('yaw') || params.has('pitch')) {
-      const yw = params.has('yaw') ? Number(params.get('yaw')) : explorer.yaw;
-      const pt = params.has('pitch') ? Number(params.get('pitch')) : explorer.pitch;
-      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, 1);
+    if (yawParam !== null || pitchParam !== null) {
+      const yw = yawParam !== null ? yawParam : explorer.yaw;
+      const pt = pitchParam !== null ? pitchParam : explorer.pitch;
+      const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
+      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
     }
   } else if (params.get('boardK11') === '1') {
-    const kFloor = (explorer.house.airshipK11.dockedInSilo && explorer.house.nullErea && explorer.house.nullErea.silo.liftProgress < 0.5) ? -40 : 1;
-    const wPos = explorer.k11LocalToWorld(2.40, 5.20);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : explorer.house.airshipK11.pose.yaw;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : -0.02;
-    explorer.setPose(wPos.x, wPos.z, yaw, pitch, kFloor);
+    const k11 = explorer.house?.airshipK11;
+    if (k11) {
+      const kFloor = (k11.dockedInSilo && explorer.house?.nullErea?.silo && explorer.house.nullErea.silo.liftProgress < 0.5) ? -40 : 1;
+      const wPos = explorer.k11LocalToWorld(2.40, 5.20);
+      const yaw = yawParam !== null ? yawParam : (k11.pose?.yaw ?? 0);
+      const pitch = pitchParam !== null ? pitchParam : -0.02;
+      explorer.setPose(wPos.x, wPos.z, yaw, pitch, kFloor);
+    }
   } else if (params.get('landmark')) {
     explorer.teleportToLandmark(params.get('landmark'));
-    if (params.has('yaw') || params.has('pitch')) {
-      const yw = params.has('yaw') ? Number(params.get('yaw')) : explorer.yaw;
-      const pt = params.has('pitch') ? Number(params.get('pitch')) : explorer.pitch;
-      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, 1);
+    if (yawParam !== null || pitchParam !== null) {
+      const yw = yawParam !== null ? yawParam : explorer.yaw;
+      const pt = pitchParam !== null ? pitchParam : explorer.pitch;
+      const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
+      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
     }
   } else if (params.get('armorLocal')) {
-    const [lx, lz] = params.get('armorLocal').split(',').map(Number);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : 0;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : -0.04;
-    if (!Number.isNaN(lx) && !Number.isNaN(lz)) {
+    const parts = params.get('armorLocal').split(',');
+    const lx = parseFiniteParam(parts[0]);
+    const lz = parseFiniteParam(parts[1]);
+    const yaw = yawParam !== null ? yawParam : 0;
+    const pitch = pitchParam !== null ? pitchParam : -0.04;
+    if (lx !== null && lz !== null) {
       const wPos = explorer.armorLocalToWorld(lx, lz);
       explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
     }
   } else if (params.get('keiLocal')) {
-    const [lx, lz] = params.get('keiLocal').split(',').map(Number);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : 0;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : -0.05;
-    if (!Number.isNaN(lx) && !Number.isNaN(lz)) {
+    const parts = params.get('keiLocal').split(',');
+    const lx = parseFiniteParam(parts[0]);
+    const lz = parseFiniteParam(parts[1]);
+    const yaw = yawParam !== null ? yawParam : 0;
+    const pitch = pitchParam !== null ? pitchParam : -0.05;
+    if (lx !== null && lz !== null) {
       const wPos = explorer.keiLocalToWorld(lx, lz);
       explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
     }
   } else if (params.get('camperLocal')) {
-    const [lx, lz] = params.get('camperLocal').split(',').map(Number);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : 0;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : -0.04;
-    if (!Number.isNaN(lx) && !Number.isNaN(lz)) {
+    const parts = params.get('camperLocal').split(',');
+    const lx = parseFiniteParam(parts[0]);
+    const lz = parseFiniteParam(parts[1]);
+    const yaw = yawParam !== null ? yawParam : 0;
+    const pitch = pitchParam !== null ? pitchParam : -0.04;
+    if (lx !== null && lz !== null) {
       const wPos = explorer.camperLocalToWorld(lx, lz);
       explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
     }
   } else if (params.get('pos')) {
-    const [x, z] = params.get('pos').split(',').map(Number);
-    const yaw = params.has('yaw') ? Number(params.get('yaw')) : Math.PI - 0.24;
-    const pitch = params.has('pitch') ? Number(params.get('pitch')) : -0.04;
-    if (!Number.isNaN(x) && !Number.isNaN(z)) explorer.setPose(x, z, yaw, pitch, floorParam);
-  } else if (floorParam !== null && !Number.isNaN(floorParam)) {
+    const parts = params.get('pos').split(',');
+    const x = parseFiniteParam(parts[0]);
+    const z = parseFiniteParam(parts[1]);
+    const yaw = yawParam !== null ? yawParam : Math.PI - 0.24;
+    const pitch = pitchParam !== null ? pitchParam : -0.04;
+    if (x !== null && z !== null) explorer.setPose(x, z, yaw, pitch, floorParam);
+  } else if (floorParam !== null) {
     explorer.setPose(1.62, 6.25, Math.PI - 0.24, -0.04, floorParam);
   }
-  if (params.has('elvMidY')) {
-    const my = Number(params.get('elvMidY'));
-    if (!Number.isNaN(my)) explorer.snapElevatorMidShaft(my, 1);
+  const my = parseFiniteParam(params.get('elvMidY'));
+  if (my !== null) {
+    explorer.snapElevatorMidShaft(my, 1);
   }
   if (params.get('doors') === 'open') explorer.openDoors();
   if (params.get('drive') === '1') explorer.toggleCamperDrive(true);
@@ -818,19 +1115,21 @@ if (explorer) {
   if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
   if (params.get('flash') === '1') explorer.toggleFlashlight(true);
 }
+syncAllSettingsUi();
+
 if (params.get('perf') === '1') togglePerf(true);
 if (params.get('settings') === '1') toggleSettings(true);
 if (params.get('map') === '1') {
   toggleMap(true);
-  if (params.has('mapZoom')) {
-    const mz = Number(params.get('mapZoom'));
-    const mc = params.get('mapCenter') ? params.get('mapCenter').split(',').map(Number) : null;
-    if (!Number.isNaN(mz)) {
-      requestAnimationFrame(() => {
-        const m2d = ensureMap2D();
-        if (m2d) m2d.setView(mz, mc && !Number.isNaN(mc[0]) ? mc[0] : null, mc && !Number.isNaN(mc[1]) ? mc[1] : null);
-      });
-    }
+  const mz = parseFiniteParam(params.get('mapZoom'));
+  if (mz !== null) {
+    const mcParts = params.get('mapCenter') ? params.get('mapCenter').split(',') : null;
+    const mcx = mcParts ? parseFiniteParam(mcParts[0]) : null;
+    const mcz = mcParts ? parseFiniteParam(mcParts[1]) : null;
+    requestAnimationFrame(() => {
+      const m2d = ensureMap2D();
+      if (m2d) m2d.setView(mz, mcx, mcz);
+    });
   }
 }
 
