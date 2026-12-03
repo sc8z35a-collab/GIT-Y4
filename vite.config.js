@@ -1,5 +1,8 @@
 import { defineConfig } from 'vite';
-import { resolve } from 'path';
+import { dirname, resolve } from 'path';
+import { fileURLToPath } from 'url';
+
+const rootDir = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   base: './',
@@ -8,10 +11,10 @@ export default defineConfig({
     outDir: '.build_tmp',
     emptyOutDir: true,
     rollupOptions: {
-      input: resolve(__dirname, 'dev.html'),
+      input: resolve(rootDir, 'dev.html'),
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/three')) return 'three-vendor';
+          if (/[\\/]node_modules[\\/]three([\\/]|$)/.test(id)) return 'three-vendor';
         },
       },
     },
