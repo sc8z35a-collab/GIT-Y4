@@ -151,7 +151,8 @@ export function buildNullErea3D(ctx) {
   }
 
   function addLight(name, x, y, z, color, intensity, distance, building = 'null_hangar', floor = -40) {
-    const l = new THREE.PointLight(color, intensity, distance, 1.5);
+    const l = new THREE.PointLight(color, 0, distance, 1.5);
+    l.visible = false;
     l.position.set(x, y, z);
     l.userData.building = building;
     root.add(l);
@@ -226,11 +227,12 @@ export function buildNullErea3D(ctx) {
     [-11.2, 29932.0], [0.0, 29932.4], [11.2, 29932.0],
     [-11.2, 29910.0], [11.2, 29910.0],
   ];
+  const beaconDomeGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10);
   beaconCoords.forEach(([bx, bz]) => {
     addBox(staticGrp, 0.36, 1.05, 0.36, darkSteelMat, bx, GY + 0.525, bz, false);
     addBox(staticGrp, 0.42, 0.14, 0.42, hazardYellowMat, bx, GY + 0.98, bz, false);
     const dome = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10),
+      beaconDomeGeo,
       new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         emissive: new THREE.Color(0xf59e0b),
@@ -245,13 +247,16 @@ export function buildNullErea3D(ctx) {
 
   // Weather Anemometer / Windsock Mast on NE Apron (X: +15.5, Z: 29884)
   addBox(staticGrp, 0.22, 9.5, 0.22, brushedTiMat, 15.5, GY + 4.75, 29884.0, false);
+  const windsockPivot = new THREE.Group();
+  windsockPivot.position.set(15.5, GY + 9.2, 29884.0);
   const windsock = new THREE.Mesh(
     new THREE.ConeGeometry(0.45, 2.8, 10, 1, true),
     new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65, side: THREE.DoubleSide })
   );
-  windsock.rotation.z = Math.PI * 0.5;
-  windsock.position.set(16.9, GY + 9.2, 29884.0);
-  dynamicGrp.add(windsock);
+  windsock.rotation.z = -Math.PI * 0.5;
+  windsock.position.set(1.4, 0, 0);
+  windsockPivot.add(windsock);
+  dynamicGrp.add(windsockPivot);
 
   // Surface Silo Launch & Refuel Control Pedestal (X: -14.2, Z: 29910.0)
   addBox(staticGrp, 0.72, 1.38, 1.24, darkSteelMat, -14.2, GY + 0.69, OZ, false);
@@ -369,7 +374,7 @@ export function buildNullErea3D(ctx) {
   // ---- TIER 1: 16 Surface Armored Blast Louvers (8 West + 8 East) ----
   const t1Count = 8;
   const t1SpanZ = SA.length / t1Count; // 5.25m each
-  const t1Y = GY - 0.14;
+  const t1Y = GY - 0.16;
   for (let i = 0; i < t1Count; i++) {
     const cz = SA.minZ + t1SpanZ * (i + 0.5);
     [-1, 1].forEach((side) => {
@@ -390,11 +395,11 @@ export function buildNullErea3D(ctx) {
   for (let i = 0; i < t2Count; i++) {
     const cz = SA.minZ + t2SpanZ * (i + 0.5);
     [-1, 1].forEach((side) => {
-      // Hinge mounted at outer shaft wall X = ±10.0m!
+      // Recessed hinge mounted inside outer shaft wall pocket (X = ±10.20m) so 93° open blades clear 19.2m Mega-Lift!
       const hinge = new THREE.Group();
-      hinge.position.set(OX + side * 9.95, t2Y, cz);
-      const { group: plate } = buildMechaPlate(9.86, 0.24, t2SpanZ - 0.18, darkArmorMat, brushedTiMat, amberGlowMat, side);
-      plate.position.set(-side * 4.93, 0, 0);
+      hinge.position.set(OX + side * 10.20, t2Y, cz);
+      const { group: plate } = buildMechaPlate(10.10, 0.24, t2SpanZ - 0.18, darkArmorMat, brushedTiMat, amberGlowMat, side);
+      plate.position.set(-side * 5.05, 0, 0);
       hinge.add(plate);
       // Visible chrome hydraulic piston strut attached to underside of each iris plate
       const piston = addBox(hinge, 3.8, 0.16, 0.16, chromeMat, -side * 2.1, -0.34, 0, false);
@@ -434,14 +439,15 @@ export function buildNullErea3D(ctx) {
   for (let i = 0; i < t4Count; i++) {
     const cz = SA.minZ + t4SpanZ * (i + 0.5);
     [-1, 1].forEach((side) => {
+      // Recessed hinge at X = ±10.25m so 93° downward swing pockets jaws completely outside ±10.0m silo aperture!
       const jawHinge = new THREE.Group();
-      jawHinge.position.set(OX + side * 9.95, t4Y, cz);
-      const { group: plate } = buildMechaPlate(9.90, 0.42, t4SpanZ - 0.24, blastArmorMat, darkSteelMat, cyanGlowMat, side);
-      plate.position.set(-side * 4.95, 0, 0);
+      jawHinge.position.set(OX + side * 10.25, t4Y, cz);
+      const { group: plate } = buildMechaPlate(10.16, 0.42, t4SpanZ - 0.24, blastArmorMat, darkSteelMat, cyanGlowMat, side);
+      plate.position.set(-side * 5.08, 0, 0);
       jawHinge.add(plate);
       // Heavy steel jaw reinforcement ribs & underside hangar floodlight bar
-      addBox(jawHinge, 8.6, 0.22, 0.32, brushedTiMat, -side * 4.8, -0.32, 0, false);
-      addBox(jawHinge, 6.2, 0.08, 0.38, warmCeilGlowMat, -side * 5.0, -0.24, 0, false);
+      addBox(jawHinge, 8.6, 0.22, 0.32, brushedTiMat, -side * 4.9, -0.32, 0, false);
+      addBox(jawHinge, 6.2, 0.08, 0.38, warmCeilGlowMat, -side * 5.1, -0.24, 0, false);
       dynamicGrp.add(jawHinge);
       roofPlates.tier4.push({ jawHinge, side, idx: i });
     });
@@ -561,14 +567,14 @@ export function buildNullErea3D(ctx) {
     addBox(staticGrp, 8.0, 0.12, 0.38, warmCeilGlowMat, +16.8, B40Y + cavH - 0.62, z, false);
   }
 
-  // Dynamic Retractable Boarding Bridge (Spans X: -10.2 .. -2.3 at Z = 29910 when Lift is at -40m!)
+  // Dynamic Retractable Boarding Bridge (Spans X: -10.10 .. -2.45 aligned directly with K-11 West hatch DK11-W at Z = 29915.80!)
   const boardingBridge = new THREE.Group();
-  boardingBridge.position.set(-10.1, B40Y + 0.04, OZ);
-  addBox(boardingBridge, 7.8, 0.16, 2.8, brushedTiMat, 3.9, -0.06, 0, false);
-  addBox(boardingBridge, 7.8, 0.05, 0.14, cyanGlowMat, 3.9, 0.04, -1.32, false);
-  addBox(boardingBridge, 7.8, 0.05, 0.14, cyanGlowMat, 3.9, 0.04, 1.32, false);
-  addBox(boardingBridge, 7.8, 0.96, 0.06, glassMat, 3.9, 0.52, -1.34, false);
-  addBox(boardingBridge, 7.8, 0.96, 0.06, glassMat, 3.9, 0.52, 1.34, false);
+  boardingBridge.position.set(-10.1, B40Y + 0.04, OZ + 5.80);
+  addBox(boardingBridge, 7.65, 0.16, 2.6, brushedTiMat, 3.825, -0.06, 0, false);
+  addBox(boardingBridge, 7.65, 0.05, 0.14, cyanGlowMat, 3.825, 0.04, -1.22, false);
+  addBox(boardingBridge, 7.65, 0.05, 0.14, cyanGlowMat, 3.825, 0.04, 1.22, false);
+  addBox(boardingBridge, 7.65, 0.96, 0.06, glassMat, 3.825, 0.52, -1.24, false);
+  addBox(boardingBridge, 7.65, 0.96, 0.06, glassMat, 3.825, 0.52, 1.24, false);
   dynamicGrp.add(boardingBridge);
 
   // Dynamic Pit Safety Barriers along West & East Shaft Edges at -40m (rise automatically when lift ascends!)
@@ -696,6 +702,11 @@ export function buildNullErea3D(ctx) {
   addBox(staticGrp, E.shaft.width + 0.2, elvTotalH, 0.24, concreteMat, esCx, elvPitY + elvTotalH * 0.5, E.shaft.maxZ + 0.14, false);
   // East shaft wall between -37.5m and -0.2m (leaving GL and B40F East doorways cleanly open!)
   addBox(staticGrp, 0.20, 37.3, E.shaft.depth, concreteMat, E.shaft.maxX + 0.10, B40Y + 2.35 + 37.3 * 0.5, esCz, false);
+  // GL Surface East shaft door jamb piers & transom header framing ELV-NULL doorway (Z: 29909.35..29910.65, H: 2.24m)
+  const glJambW = (E.shaft.depth - E.door.width) * 0.5;
+  addBox(staticGrp, 0.20, elvTopY - GY, glJambW, concreteMat, E.shaft.maxX + 0.10, GY + (elvTopY - GY) * 0.5, E.shaft.minZ + glJambW * 0.5, false);
+  addBox(staticGrp, 0.20, elvTopY - GY, glJambW, concreteMat, E.shaft.maxX + 0.10, GY + (elvTopY - GY) * 0.5, E.shaft.maxZ - glJambW * 0.5, false);
+  addBox(staticGrp, 0.20, elvTopY - (GY + E.door.height), E.door.width, concreteMat, E.shaft.maxX + 0.10, GY + E.door.height + (elvTopY - (GY + E.door.height)) * 0.5, esCz, false);
   // Racing high-speed cyan LED light strips running 40m vertically inside shaft!
   addBox(staticGrp, 0.06, 40.0, 0.06, cyanGlowMat, E.shaft.minX + 0.12, B40Y + 20.0, E.shaft.minZ + 0.12, false);
   addBox(staticGrp, 0.06, 40.0, 0.06, cyanGlowMat, E.shaft.minX + 0.12, B40Y + 20.0, E.shaft.maxZ - 0.12, false);
@@ -748,8 +759,9 @@ export function buildNullErea3D(ctx) {
   const cabDoorLeft = addBox(cabGroup, 0.04, elvDoorH, elvLeafW, brushedTiMat, E.cab.maxX - 0.03, elvDoorH * 0.5, esCz - elvLeafW * 0.5, false);
   const cabDoorRight = addBox(cabGroup, 0.04, elvDoorH, elvLeafW, brushedTiMat, E.cab.maxX - 0.03, elvDoorH * 0.5, esCz + elvLeafW * 0.5, false);
 
-  // Cab Interior Light
-  const elvCabLight = new THREE.PointLight(0xe0f2fe, 2.2, 7.5, 1.5);
+  // Cab Interior Light (initialized off; adaptiveEngine modulates intensity/visibility by proximity)
+  const elvCabLight = new THREE.PointLight(0xe0f2fe, 0, 7.5, 1.5);
+  elvCabLight.visible = false;
   elvCabLight.position.set(esCx, cabH - 0.25, esCz);
   elvCabLight.userData.building = 'null_elv';
   cabGroup.add(elvCabLight);
@@ -774,7 +786,7 @@ export function buildNullErea3D(ctx) {
     const depthStr = `${relY >= -0.05 ? ' 0.0' : relY.toFixed(1)}m`;
     const kmhStr = `${Math.round(Math.abs(speedMs) * 3.6)} km/h`;
     const arrow = speedMs > 0.2 ? '▲' : (speedMs < -0.2 ? '▼' : '●');
-    const sig = `${depthStr}|${kmhStr}|${arrow}|${phase}`;
+    const sig = `${depthStr}|${kmhStr}|${arrow}|${phase}|${targetFloor}`;
     if (sig === lastOledSig) return;
     lastOledSig = sig;
     const c = oledCanvas.getContext('2d');
@@ -827,14 +839,17 @@ export function buildNullErea3D(ctx) {
     });
   });
 
-  // Physical 3D Hall Call Buttons at BOTH GL (0m) and B40F (-40m)
+  // Physical 3D Hall Call Buttons at BOTH GL (0m) and B40F (-40m) — mounted proud of concrete walls!
   const elvHallBtns = {};
   E.stops.forEach((st) => {
     const sy = GY + st.relY;
     const offMat = makeButtonMat('呼出', '#38bdf8', false);
     const litMat = makeButtonMat('呼出', '#38bdf8', true);
+    // B40F Hangar West concrete wall ends at X = HG.minX (-23.50); GL shaft East pier ends at X = E.shaft.maxX + 0.20 (-23.60)
+    const callFaceX = st.floor === -40 ? (HG.minX + 0.04) : (E.shaft.maxX + 0.24);
+    addBox(staticGrp, 0.03, 0.34, 0.32, darkSteelMat, callFaceX - 0.03, sy + 1.28, E.door.maxZ + 0.28, false);
     const cm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.24), offMat);
-    cm.position.set(E.door.x + 0.14, sy + 1.28, E.door.maxZ + 0.28);
+    cm.position.set(callFaceX, sy + 1.28, E.door.maxZ + 0.28);
     cm.userData.propId = `null_elv_call_${st.floor}`;
     dynamicGrp.add(cm);
     elvHallBtns[st.floor] = { mesh: cm, offMat, litMat };
@@ -873,7 +888,7 @@ export function buildNullErea3D(ctx) {
     velY: 0.0,
     currentStopFloor: 1,
     targetFloor: 1,
-    phase: 'IDLE_OPEN', // IDLE_OPEN | DOOR_CLOSING | RUNNING | DOOR_OPENING
+    phase: 'IDLE_OPEN', // IDLE_OPEN | IDLE_CLOSED | DOOR_CLOSING | RUNNING | DOOR_OPENING
     doorProgress: 1.0,
     doorHoldTimer: 4.0,
     queuedFloor: null,
@@ -902,14 +917,16 @@ export function buildNullErea3D(ctx) {
         r.scale.y = ropeLen;
         r.position.y = ropeBot + ropeLen * 0.5;
       });
+      const isActive = this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
       elvCopMats.forEach((entry) => {
-        const lit = entry.floor !== undefined && entry.floor === this.targetFloor && this.phase !== 'IDLE_OPEN';
+        const lit = entry.floor !== undefined
+          && ((isActive && entry.floor === this.targetFloor) || entry.floor === this.queuedFloor);
         entry.mesh.material = lit ? entry.litMat : entry.offMat;
       });
       E.stops.forEach((st) => {
         const hb = elvHallBtns[st.floor];
         if (!hb) return;
-        const lit = this.targetFloor === st.floor && this.phase !== 'IDLE_OPEN';
+        const lit = (isActive && this.targetFloor === st.floor) || this.queuedFloor === st.floor;
         hb.mesh.material = lit ? hb.litMat : hb.offMat;
       });
       drawElvOled(this.cabY - GY, this.velY, this.phase, this.targetFloor);
@@ -918,16 +935,26 @@ export function buildNullErea3D(ctx) {
     selectFloor(fl) {
       const st = this.getStopByFloor(fl);
       if (!st) return;
-      if (st.floor === this.currentStopFloor && (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING')) {
-        this.doorHoldTimer = 5.0;
+      if (st.floor === this.currentStopFloor && this.phase !== 'RUNNING') {
+        if (this.phase === 'DOOR_CLOSING' || this.phase === 'IDLE_CLOSED') {
+          this.targetFloor = st.floor;
+          this.phase = 'DOOR_OPENING';
+          this.doorHoldTimer = 5.0;
+          this._syncVisuals();
+        } else {
+          this.doorHoldTimer = 5.0;
+        }
         return;
       }
       if (this.phase === 'RUNNING') {
-        this.queuedFloor = st.floor;
+        if (st.floor !== this.targetFloor) {
+          this.queuedFloor = st.floor;
+          this._syncVisuals();
+        }
         return;
       }
       this.targetFloor = st.floor;
-      this.phase = 'DOOR_CLOSING';
+      this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
       this._syncVisuals();
     },
 
@@ -939,11 +966,17 @@ export function buildNullErea3D(ctx) {
       if (this.phase === 'RUNNING') return;
       this.phase = 'DOOR_OPENING';
       this.doorHoldTimer = 5.5;
+      this._syncVisuals();
     },
 
     closeDoorsNow() {
       if (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING') {
-        if (this.targetFloor !== this.currentStopFloor) this.phase = 'DOOR_CLOSING';
+        if (this.targetFloor === this.currentStopFloor && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+          this.targetFloor = this.queuedFloor;
+          this.queuedFloor = null;
+        }
+        this.phase = 'DOOR_CLOSING';
+        this._syncVisuals();
       }
     },
 
@@ -951,21 +984,23 @@ export function buildNullErea3D(ctx) {
       const st = this.getStopByFloor(fl);
       this.currentStopFloor = st.floor;
       this.targetFloor = st.floor;
+      this.queuedFloor = null;
       this.cabY = GY + st.relY;
       this.prevCabY = this.cabY;
       this.velY = 0;
       this.doorProgress = open ? 1.0 : 0.0;
-      this.phase = 'IDLE_OPEN';
+      this.phase = open ? 'IDLE_OPEN' : 'IDLE_CLOSED';
       this._syncVisuals();
     },
 
     update(dt) {
+      const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
       this.prevCabY = this.cabY;
       if (this.phase === 'DOOR_CLOSING') {
-        this.doorProgress = Math.max(0, this.doorProgress - dt * 1.45);
+        this.doorProgress = Math.max(0, this.doorProgress - cdt * 1.45);
         if (this.doorProgress <= 0.001) {
           this.doorProgress = 0;
-          this.phase = 'RUNNING';
+          this.phase = this.targetFloor !== this.currentStopFloor ? 'RUNNING' : 'IDLE_CLOSED';
         }
       } else if (this.phase === 'RUNNING') {
         const tgt = this.getStopByFloor(this.targetFloor);
@@ -976,11 +1011,13 @@ export function buildNullErea3D(ctx) {
         // Thrilling 12.5 m/s (45 km/h) linear-traction express profile!
         const desiredV = Math.min(E.maxSpeed, Math.sqrt(Math.max(0, 2 * 4.4 * dist)));
         const targetVel = dir * desiredV;
-        const accelStep = E.accel * dt;
+        const accelStep = E.accel * cdt;
         if (Math.abs(targetVel - this.velY) <= accelStep) this.velY = targetVel;
         else this.velY += Math.sign(targetVel - this.velY) * accelStep;
-        this.cabY += this.velY * dt;
-        if (dist < 0.06 && Math.abs(this.velY) < 0.65) {
+        this.cabY = Math.max(B40Y, Math.min(GY, this.cabY + this.velY * cdt));
+        const postDiff = tgtY - this.cabY;
+        const crossed = dir !== 0 && Math.sign(postDiff) !== dir;
+        if (crossed || (Math.abs(postDiff) < 0.06 && Math.abs(this.velY) < 0.65)) {
           this.cabY = tgtY;
           this.velY = 0;
           this.currentStopFloor = tgt.floor;
@@ -988,13 +1025,17 @@ export function buildNullErea3D(ctx) {
           this.doorHoldTimer = 5.5;
         }
       } else if (this.phase === 'DOOR_OPENING') {
-        this.doorProgress = Math.min(1.0, this.doorProgress + dt * 1.35);
+        this.doorProgress = Math.min(1.0, this.doorProgress + cdt * 1.35);
         if (this.doorProgress >= 0.999) {
           this.doorProgress = 1.0;
           this.phase = 'IDLE_OPEN';
         }
+      } else if (this.phase === 'IDLE_CLOSED' && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+        this.targetFloor = this.queuedFloor;
+        this.queuedFloor = null;
+        this.phase = 'RUNNING';
       } else if (this.phase === 'IDLE_OPEN' && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
-        this.doorHoldTimer -= dt;
+        this.doorHoldTimer -= cdt;
         if (this.doorHoldTimer <= 0) {
           this.targetFloor = this.queuedFloor;
           this.queuedFloor = null;
@@ -1002,7 +1043,7 @@ export function buildNullErea3D(ctx) {
         }
       }
       this._syncVisuals();
-      return this.phase !== 'IDLE_OPEN';
+      return this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
     },
   };
   nullElevator.snapToFloor(1, true);
@@ -1028,7 +1069,7 @@ export function buildNullErea3D(ctx) {
     liftY: B40Y,
     prevLiftY: B40Y,
     bridgeProgress: 1.0, // 1 = extended at -40m, 0 = retracted
-    stageEventPending: null, // 'unlock' | 'roof_open' | 'lift_start' | 'surface_lock' | 'stow_start' | 'roof_close' | null
+    stageEventPending: null, // 'unlock' | 'roof_open' | 'lift' | 'surface_lock' | 'stow_start' | 'roof_close' | null
     _lastSeqBucket: 0,
 
     getTogglePrompt() {
@@ -1068,6 +1109,8 @@ export function buildNullErea3D(ctx) {
     snapState(open = false) {
       this.state = open ? 'SURFACE_READY' : 'STORED_B40';
       this.seqProgress = open ? 1.0 : 0.0;
+      this._lastSeqBucket = open ? 10 : 0;
+      this.stageEventPending = null;
       this._applyKinematics(0);
       this.prevLiftY = this.liftY;
     },
@@ -1079,33 +1122,33 @@ export function buildNullErea3D(ctx) {
       boardingBridge.position.x = -10.1 - (1.0 - this.bridgeProgress) * 8.2;
 
       // Dynamic -40m pit safety railings rise smoothly as soon as lift leaves -40m!
-      const barLift = subPhase(u, 0.25, 0.36);
+      const barLift = subPhase(u, 0.38, 0.48);
       safetyBarrierGroup.position.y = barLift * 1.10;
 
-      // ---- 44-PLATE MULTI-LAYER CASCADE ROOF MOTION (u: 0.05 -> 0.68) ----
-      // Tier 1 (16 Surface Blast Louvers): Staggered N->S wave: tilt + lift then slide out!
+      // ---- 44-PLATE MULTI-LAYER CASCADE ROOF MOTION (u: 0.04 -> 0.50 — clears shaft BEFORE K-11 climbs!) ----
+      // Tier 1 (16 Surface Blast Louvers): Staggered N->S wave drops into sub-apron pockets (clears beacons, pedestal & Camper Dock!)
       let rSum = 0;
       roofPlates.tier1.forEach((p) => {
-        const stag = (p.idx / 7) * 0.14;
-        const pLift = subPhase(u, 0.05 + stag * 0.6, 0.16 + stag * 0.6);
-        const pSlide = subPhase(u, 0.13 + stag, 0.34 + stag);
-        p.pivot.position.x = p.baseX + p.side * (10.75 * pSlide);
-        p.pivot.position.y = p.baseY + 0.56 * pLift * (1.0 - pSlide * 0.35);
-        p.pivot.rotation.z = -p.side * (0.26 * pLift * (1.0 - pSlide * 0.65));
+        const stag = (p.idx / 7) * 0.08;
+        const pDrop = subPhase(u, 0.04 + stag * 0.5, 0.11 + stag * 0.5);
+        const pSlide = subPhase(u, 0.09 + stag, 0.22 + stag);
+        p.pivot.position.x = p.baseX + p.side * (10.45 * pSlide);
+        p.pivot.position.y = p.baseY - 0.56 * pDrop;
+        p.pivot.rotation.z = -p.side * (0.14 * pDrop * (1.0 - pSlide));
         rSum += pSlide;
       });
 
-      // Tier 2 (12 Hydraulic Folding Iris Blades): Staggered center-out 86° upward fold!
+      // Tier 2 (12 Hydraulic Folding Iris Blades): Staggered center-out 93° upward fold into recessed wall pockets!
       roofPlates.tier2.forEach((p) => {
         const distCenter = Math.abs(p.idx - 2.5) / 2.5;
-        const stag = distCenter * 0.11;
-        const pFold = subPhase(u, 0.20 + stag, 0.44 + stag);
-        p.hinge.rotation.z = -p.side * (Math.PI * 0.478 * pFold);
+        const stag = distCenter * 0.07;
+        const pFold = subPhase(u, 0.14 + stag, 0.30 + stag);
+        p.hinge.rotation.z = -p.side * (Math.PI * 0.517 * pFold);
         rSum += pFold;
       });
 
-      // Tier 3 (10 Pressurized Acoustic Bulkhead Slats): LED shifts red->amber->emerald + lateral retract!
-      const t3Gate = subPhase(u, 0.32, 0.56);
+      // Tier 3 (10 Pressurized Acoustic Bulkhead Slats): LED shifts red->amber->emerald + lateral sub-surface retract!
+      const t3Gate = subPhase(u, 0.22, 0.40);
       if (t3Gate < 0.12) {
         t3LedMat.color.setHex(0xf87171);
         t3LedMat.emissive.setHex(0xef4444);
@@ -1117,26 +1160,24 @@ export function buildNullErea3D(ctx) {
         t3LedMat.emissive.setHex(0x10b981);
       }
       roofPlates.tier3.forEach((p) => {
-        const stag = (Math.abs(p.idx - 2) / 2) * 0.10;
-        const pRetract = subPhase(u, 0.34 + stag, 0.56 + stag);
-        p.slat.position.x = p.baseX + p.side * (10.35 * pRetract);
+        const stag = (Math.abs(p.idx - 2) / 2) * 0.06;
+        const pRetract = subPhase(u, 0.22 + stag, 0.38 + stag);
+        p.slat.position.x = p.baseX + p.side * (10.40 * pRetract);
         rSum += pRetract;
       });
 
-      // Tier 4 (6 Heavy Vaulted Blast-Shield Jaws): Deep 92° downward/outward jaw swing!
+      // Tier 4 (6 Heavy Vaulted Blast-Shield Jaws): Deep 93° downward swing into recessed outer pockets (clears ±10.0m shaft & K-11!)
       roofPlates.tier4.forEach((p) => {
-        const stag = (p.idx === 1 ? 0.0 : 0.06);
-        const pJaw = subPhase(u, 0.46 + stag, 0.68 + stag);
-        p.jawHinge.rotation.z = p.side * (Math.PI * 0.51 * pJaw);
+        const stag = (p.idx === 1 ? 0.0 : 0.04);
+        const pJaw = subPhase(u, 0.30 + stag, 0.48 + stag);
+        p.jawHinge.rotation.z = p.side * (Math.PI * 0.517 * pJaw);
         rSum += pJaw;
       });
 
       this.roofProgress = rSum / 44.0;
 
-      // ---- GIANT 40m HYDRAULIC MEGA-LIFT ASCENT (u: 0.30 -> 1.00!) ----
-      // Notice the awesome dramatic overlap: as Tiers 2-4 swing open and daylight pours in,
-      // the giant floor ALREADY starts rising from -40m all the way flush to GL 0m!
-      this.liftProgress = subPhase(u, 0.30, 1.00);
+      // ---- GIANT 40m HYDRAULIC MEGA-LIFT ASCENT (u: 0.42 -> 1.00 — K-11 stays well below Tier 4 until fully retracted!) ----
+      this.liftProgress = subPhase(u, 0.42, 1.00);
       this.liftY = B40Y + this.liftProgress * 40.0;
       liftGroup.position.y = this.liftY;
 
@@ -1160,13 +1201,18 @@ export function buildNullErea3D(ctx) {
         hc.rod.position.y = (B40Y - 1.2) + extH * 0.5;
       });
 
-      const scSpanH = Math.max(0.6, this.liftProgress * 39.2);
-      const halfAngle = Math.asin(Math.min(0.95, scSpanH / 41.2));
-      const midY = B40Y - 0.6 + scSpanH * 0.5;
+      // Pin-anchor X-scissor trusses strictly between pit floor (B40Y - 1.20) and Mega-Lift deck underside (liftY - LM.thickness - 0.04)
+      const pitTopY = B40Y - 1.20;
+      const deckBotY = this.liftY - LM.thickness - 0.04;
+      const scSpanH = Math.max(0.06, deckBotY - pitTopY);
+      const midY = (pitTopY + deckBotY) * 0.5;
+      const horizSpan = 14.0;
+      const armLen = Math.hypot(scSpanH, horizSpan);
+      const halfAngle = Math.atan2(scSpanH, horizSpan);
+      const armThickScale = Math.min(1.0, Math.max(0.18, scSpanH / 0.60));
       scissorPairs.forEach((sp) => {
-        const armLen = Math.max(2.0, Math.min(41.5, Math.hypot(scSpanH, 14.0)));
-        sp.armA.scale.z = armLen / 22.0;
-        sp.armB.scale.z = armLen / 22.0;
+        sp.armA.scale.set(1.0, armThickScale, armLen / 22.0);
+        sp.armB.scale.set(1.0, armThickScale, armLen / 22.0);
         sp.armA.position.set(sp.xPos, midY, sp.zCenter);
         sp.armB.position.set(sp.xPos, midY, sp.zCenter);
         sp.armA.rotation.x = halfAngle;
@@ -1174,10 +1220,11 @@ export function buildNullErea3D(ctx) {
       });
 
       // Rotate / pulse surface perimeter warning beacons when sequence active!
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       const moving = this.state === 'LAUNCH_OPENING' || this.state === 'STOW_CLOSING';
-      const pulse = moving ? (0.85 + Math.sin(elapsed * 12.0) * 0.85) : (this.state === 'SURFACE_READY' ? 0.55 : 0.18);
+      const pulse = moving ? (0.85 + Math.sin(safeElapsed * 12.0) * 0.85) : (this.state === 'SURFACE_READY' ? 0.55 : 0.18);
       warningBeacons.forEach((b, idx) => {
-        b.material.emissiveIntensity = moving ? (0.4 + Math.max(0, Math.sin(elapsed * 10.0 + idx * 0.8)) * 2.2) : pulse;
+        b.material.emissiveIntensity = moving ? (0.4 + Math.max(0, Math.sin(safeElapsed * 10.0 + idx * 0.8)) * 2.2) : pulse;
       });
 
       // Update launch button glow on surface & hangar consoles
@@ -1187,16 +1234,18 @@ export function buildNullErea3D(ctx) {
     },
 
     update(dt, elapsed, wind = null) {
+      const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       this.prevLiftY = this.liftY;
       let animating = false;
       if (this.state === 'LAUNCH_OPENING') {
         animating = true;
-        this.seqProgress = Math.min(1.0, this.seqProgress + dt / NULL_SILO_MECHANISM.openDurationSec);
-        const bucket = this.seqProgress > 0.30 ? 2 : (this.seqProgress > 0.08 ? 1 : 0);
+        this.seqProgress = Math.min(1.0, this.seqProgress + cdt / NULL_SILO_MECHANISM.openDurationSec);
+        const bucket = this.seqProgress > 0.42 ? 2 : (this.seqProgress > 0.08 ? 1 : 0);
         if (bucket !== this._lastSeqBucket) {
           this._lastSeqBucket = bucket;
           if (bucket === 1) this.stageEventPending = 'roof_open';
-          else if (bucket === 2) this.stageEventPending = 'lift_start';
+          else if (bucket === 2) this.stageEventPending = 'lift';
         }
         if (this.seqProgress >= 0.9999) {
           this.seqProgress = 1.0;
@@ -1205,8 +1254,8 @@ export function buildNullErea3D(ctx) {
         }
       } else if (this.state === 'STOW_CLOSING') {
         animating = true;
-        this.seqProgress = Math.max(0.0, this.seqProgress - dt / NULL_SILO_MECHANISM.closeDurationSec);
-        const bucket = this.seqProgress < 0.32 ? 0 : 1;
+        this.seqProgress = Math.max(0.0, this.seqProgress - cdt / NULL_SILO_MECHANISM.closeDurationSec);
+        const bucket = this.seqProgress < 0.44 ? 0 : 1;
         if (bucket !== this._lastSeqBucket) {
           this._lastSeqBucket = bucket;
           if (bucket === 0) this.stageEventPending = 'roof_close';
@@ -1218,14 +1267,16 @@ export function buildNullErea3D(ctx) {
         }
       }
 
-      // Gentle windsock animation matching live wind
-      if (wind && (Math.abs(wind.x) > 0.2 || Math.abs(wind.z) > 0.2)) {
-        windsock.rotation.y = Math.atan2(wind.z, wind.x);
+      // Gentle windsock animation anchored around mast pivot at X=15.5, pointing cleanly downwind!
+      const wx = wind && Number.isFinite(wind.x) ? wind.x : 0;
+      const wz = wind && Number.isFinite(wind.z) ? wind.z : 0;
+      if (Math.abs(wx) > 0.2 || Math.abs(wz) > 0.2) {
+        windsockPivot.rotation.y = Math.atan2(-wz, wx);
       } else {
-        windsock.rotation.y = Math.sin(elapsed * 0.7) * 0.18;
+        windsockPivot.rotation.y = Math.sin(safeElapsed * 0.7) * 0.18;
       }
 
-      this._applyKinematics(elapsed);
+      this._applyKinematics(safeElapsed);
       return animating;
     },
   };

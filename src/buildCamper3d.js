@@ -260,17 +260,19 @@ export function buildCamper3D(ctx) {
   tireGeo.rotateZ(Math.PI / 2);
   const rimGeo = new THREE.CylinderGeometry(CAMPER.wheelRadius * 0.52, CAMPER.wheelRadius * 0.52, tireW + 0.018, 12);
   rimGeo.rotateZ(Math.PI / 2);
+  const lugAGeo = new THREE.BoxGeometry(tireW + 0.028, 0.055, 0.28);
+  const lugBGeo = new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055);
 
   CAMPER.axlesZ.forEach((az, axleIdx) => {
-    [-0.04, 2.74].forEach((wx) => {
+    [-0.105, 2.805].forEach((wx) => {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(rx(wx), yGround + CAMPER.wheelRadius, rz(az));
       const spinGroup = new THREE.Group();
       const tire = new THREE.Mesh(tireGeo, tireMat);
       tire.castShadow = true;
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      const lugA = new THREE.Mesh(new THREE.BoxGeometry(tireW + 0.028, 0.055, 0.28), mat.darkIron);
-      const lugB = new THREE.Mesh(new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055), mat.darkIron);
+      const lugA = new THREE.Mesh(lugAGeo, mat.darkIron);
+      const lugB = new THREE.Mesh(lugBGeo, mat.darkIron);
       spinGroup.add(tire, rim, lugA, lugB);
       steerPivot.add(spinGroup);
       camperDynamic.add(steerPivot);
@@ -279,8 +281,8 @@ export function buildCamper3D(ctx) {
     });
   });
 
-  // Mounted Rear Spare Expedition Wheel on back bumper
-  const spareTire = new THREE.Mesh(tireGeo, tireMat);
+  // Mounted Rear Spare Expedition Wheel on back bumper (dedicated cloned geometry for static batching)
+  const spareTire = new THREE.Mesh(tireGeo.clone(), tireMat);
   spareTire.rotation.y = Math.PI / 2;
   spareTire.position.set(rx(0.68), y1 + 0.85, rz(7.64));
   camperStatic.add(spareTire);
@@ -361,8 +363,9 @@ export function buildCamper3D(ctx) {
       const end = isH ? wall.x2 : wall.z2;
       const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
       const centerOrtho = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
-      const frontTex = wall.extTex || wall.texA;
-      const backTex = wall.intTex || wall.texB;
+      const isFarExt = wall.kind === 'ext' && (isH ? wall.z1 > 3.0 : wall.x1 > 1.35);
+      const frontTex = isFarExt ? wall.intTex : (wall.extTex || wall.texA);
+      const backTex = isFarExt ? wall.extTex : (wall.intTex || wall.texB);
       const ops = [...(wall.openings || [])].sort((a, b) => a.pos - b.pos);
 
       let cursor = start;
@@ -379,8 +382,9 @@ export function buildCamper3D(ctx) {
           }
         }
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
         if (opSill > 0.02) {
           if (isH) {
             addCWallBox(op.width, opSill, thick, opMid, baseY + opSill / 2, centerOrtho, frontTex, backTex, 'h');
@@ -389,6 +393,9 @@ export function buildCamper3D(ctx) {
             addCWallBox(thick, opSill, op.width, centerOrtho, baseY + opSill / 2, opMid, frontTex, backTex, 'v');
             addLocalCollider(level, wall.x1, op.pos, wall.x2, op.pos + op.width);
           }
+        } else if (!op.type.startsWith('door')) {
+          if (isH) addLocalCollider(level, op.pos, wall.z1, op.pos + op.width, wall.z2);
+          else addLocalCollider(level, wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
         if (opTop < wallH - 0.01) {
           const headH = wallH - opTop;
@@ -527,9 +534,9 @@ export function buildCamper3D(ctx) {
   addCBox(camperStatic, 0.24, 0.16, 0.36, steelMat, 2.44, y1 + 0.83, 1.48, false);
   addLocalCollider(1, 2.22, 1.27, 2.62, 2.03);
 
-  // --- C08: Walk-In Closet (クローゼット) ---
+  // --- C08: Walk-In Closet (クローゼット — mirror flush on North partition inside C08, strictly clear of WC_ED1 at Z=2.05..2.09!) ---
   addCBox(camperStatic, 0.36, 1.72, 0.72, makeFrontMat('folded_clothes'), 2.43, y1 + 0.87, 2.47, true);
-  addCBox(camperStatic, 0.03, 1.48, 0.46, mat.mirror, 2.20, y1 + 0.96, 2.12, false);
+  addCBox(camperStatic, 0.46, 1.48, 0.025, mat.mirror, 1.94, y1 + 0.96, 2.115, false);
   addLocalCollider(1, 2.23, 2.10, 2.62, 2.84);
 
   // --- C09: Gear & Supply Storage (保管室) ---
@@ -573,12 +580,13 @@ export function buildCamper3D(ctx) {
   addLocalCollider(2, 0.08, 0.08, 0.54, 0.72);
 
   // --- 2F LOFT ROOM 2 (CL02 後方展望＆収納ロフト) ---
-  addCBox(camperStatic, 0.68, 0.24, 0.48, mat.walnut, 2.02, y2 + 0.12, 5.95, true); // Low loft lounge table
-  addCBox(camperStatic, 0.44, 0.06, 0.44, makeFrontMat('zabuton_red'), 2.02, y2 + 0.04, 6.45, false);
-  addCBox(camperStatic, 0.48, 0.42, 0.48, crateMat, 0.38, y2 + 0.21, 5.65, true); // Expedition cargo bin
-  addCBox(camperStatic, 0.46, 0.38, 0.46, crateMat, 0.38, y2 + 0.19, 6.20, true);
-  addLocalCollider(2, 0.08, 5.36, 0.66, 6.48);
-  addLocalCollider(2, 1.66, 5.68, 2.38, 6.22);
+  // Repositioned so the West corridor to CL00 Skybridge (X=0.07..1.01) is 100% open & East lounge has >=0.47m clearance!
+  addCBox(camperStatic, 0.56, 0.24, 0.42, mat.walnut, 2.18, y2 + 0.12, 5.72, true); // Low loft lounge table
+  addCBox(camperStatic, 0.44, 0.06, 0.44, makeFrontMat('zabuton_red'), 1.82, y2 + 0.04, 6.18, false);
+  addCBox(camperStatic, 0.44, 0.42, 0.46, crateMat, 2.38, y2 + 0.21, 6.62, true); // Expedition cargo bin (East-Rear)
+  addCBox(camperStatic, 0.44, 0.38, 0.46, crateMat, 2.38, y2 + 0.19, 7.14, true);
+  addLocalCollider(2, 1.88, 5.49, 2.48, 5.95);
+  addLocalCollider(2, 2.16, 6.36, 2.62, 7.40);
 
   // =========================================================================
   // 6. CAMPER LIGHTING (building='camper', <= 5 active lights + Twin Headlights!)

@@ -122,18 +122,18 @@ export function buildExtElevator3D(ctx) {
     addBox(eStatic, 0.11, totalH, 0.11, blackSteelMat, cx, S.pitY + totalH * 0.5, cz, true);
   });
 
-  // Horizontal Steel Structural Tie Beams at every floor height (stopped cleanly between corner H-columns — ZERO corner Z-fighting!)
+  // Horizontal Steel Structural Tie Beams at every floor height (stopped cleanly between corner H-columns — ZERO corner Z-fighting & ZERO CWT clipping!)
   const tieYs = [0.00, 2.75, 5.50, 8.15, 10.50, 13.25, 16.10, 18.40, S.topY];
   tieYs.forEach((ty) => {
-    addBox(eStatic, shaftW - 0.22, 0.095, 0.085, blackSteelMat, shaftCx, ty, S.minZ + 0.05, false);
-    addBox(eStatic, shaftW - 0.22, 0.095, 0.085, blackSteelMat, shaftCx, ty, S.maxZ - 0.05, false);
+    addBox(eStatic, shaftW - 0.22, 0.095, 0.036, blackSteelMat, shaftCx, ty, S.minZ + 0.020, false);
+    addBox(eStatic, shaftW - 0.22, 0.095, 0.036, blackSteelMat, shaftCx, ty, S.maxZ - 0.020, false);
     addBox(eStatic, 0.085, 0.095, shaftD - 0.22, blackSteelMat, S.minX + 0.05, ty, shaftCz, false);
     addBox(eStatic, 0.085, 0.095, shaftD - 0.22, blackSteelMat, S.maxX - 0.05, ty, shaftCz, false);
   });
 
-  // Panoramic Tempered Glass Shaft Glazing Panels (North, South, & West above ground door!)
-  addBox(eStatic, shaftW - 0.22, totalH - 0.4, 0.018, glassShaftMat, shaftCx, S.pitY + totalH * 0.5, S.minZ + 0.04, false);
-  addBox(eStatic, shaftW - 0.22, totalH - 0.4, 0.018, glassShaftMat, shaftCx, S.pitY + totalH * 0.5, S.maxZ - 0.04, false);
+  // Panoramic Tempered Glass Shaft Glazing Panels (North, South, & West above ground door — seated cleanly inside outer shaft perimeter!)
+  addBox(eStatic, shaftW - 0.22, totalH - 0.4, 0.014, glassShaftMat, shaftCx, S.pitY + totalH * 0.5, S.minZ + 0.019, false);
+  addBox(eStatic, shaftW - 0.22, totalH - 0.4, 0.014, glassShaftMat, shaftCx, S.pitY + totalH * 0.5, S.maxZ - 0.019, false);
   addBox(eStatic, 0.018, S.topY - 2.20, shaftD - 0.22, glassShaftMat, S.minX + 0.04, 2.20 + (S.topY - 2.20) * 0.5, shaftCz, false);
 
   // Top MRL Traction Motor Housing Cap & Sheave Beam (Y = 18.85..19.45m)
@@ -143,9 +143,9 @@ export function buildExtElevator3D(ctx) {
   topMotor.position.set(shaftCx, S.topY - 0.34, shaftCz);
   eStatic.add(topMotor);
 
-  // Vertical T-Section Guide Rails (North & South inside shaft)
-  addBox(eStatic, 0.06, totalH - 0.3, 0.06, darkStainlessMat, cabCx, S.pitY + totalH * 0.5, S.minZ + 0.11, false);
-  addBox(eStatic, 0.06, totalH - 0.3, 0.06, darkStainlessMat, cabCx, S.pitY + totalH * 0.5, S.maxZ - 0.11, false);
+  // Vertical T-Section Guide Rails (North Z=0.442..0.466 & South Z=1.734..1.758 — strictly clear of CWT 0.394..0.438 & cab 0.470..1.730!)
+  addBox(eStatic, 0.05, totalH - 0.3, 0.024, darkStainlessMat, cabCx, S.pitY + totalH * 0.5, S.minZ + 0.104, false);
+  addBox(eStatic, 0.05, totalH - 0.3, 0.024, darkStainlessMat, cabCx, S.pitY + totalH * 0.5, S.maxZ - 0.104, false);
 
   // ---- 2. ARCHITECTURAL ZINC-CLAD ATTIC DORMER AT RF (Y = 16.10..18.45m, X = 0.00..1.45, Z = 0.35..1.85) ----
   const yRF = HOUSE.atticBaseY; // 16.10
@@ -180,9 +180,9 @@ export function buildExtElevator3D(ctx) {
   cabGroup.position.set(0, 0.0, 0);
   eDynamic.add(cabGroup);
 
-  // Cab floor platform (oak deck) & ceiling slab (with cleanly offset warm luminous soffit)
+  // Cab floor platform (oak deck) & ceiling slab (strictly bounded within cabD=1.26m so guide rails & CWT stay 100% clear!)
   addBox(cabGroup, cabW, 0.09, cabD, oakDeckMat, cabCx, -0.046, cabCz, false);
-  addBox(cabGroup, cabW + 0.04, 0.09, cabD + 0.04, blackSteelMat, cabCx, cabH + 0.046, cabCz, false);
+  addBox(cabGroup, cabW + 0.02, 0.09, cabD, blackSteelMat, cabCx, cabH + 0.046, cabCz, false);
   addBox(cabGroup, cabW - 0.22, 0.022, cabD - 0.22, cabCeilGlowMat, cabCx, cabH - 0.015, cabCz, false);
   // Cab corner mullions (cleanly bounded between floor & ceiling — zero slab fighting!)
   [
@@ -209,16 +209,17 @@ export function buildExtElevator3D(ctx) {
     },
   };
 
-  // Cab interior warm light
-  const cabLight = new THREE.PointLight(0xffe8c4, 1.35, 5.5, 1.6);
+  // Cab interior warm light (initialized off; adaptiveEngine modulates intensity/visibility by proximity)
+  const cabLight = new THREE.PointLight(0xffe8c4, 0, 5.5, 1.6);
+  cabLight.visible = false;
   cabLight.position.set(cabCx, cabH - 0.20, cabCz);
   cabGroup.add(cabLight);
   interiorLights.push({ name: 'ELV_EXT_Cab', floor: 1, zone: 'ext_elv', light: cabLight, baseInt: 1.35 });
 
-  // Moving Opposite-Phase Counterweight & Dynamic Steel Hoist Cables
+  // Moving Opposite-Phase Counterweight (compact steel plate stack Z=0.394..0.438, strictly clear of tie beams, guide rail & cab!)
   const cwtGroup = new THREE.Group();
   eDynamic.add(cwtGroup);
-  addBox(cwtGroup, 0.72, 1.65, 0.14, darkStainlessMat, cabCx, 0.85, S.minZ + 0.14, false);
+  addBox(cwtGroup, 0.72, 1.65, 0.044, darkStainlessMat, cabCx, 0.85, S.minZ + 0.066, false);
   const hoistCables = [];
   [-0.14, 0.0, 0.14].forEach((dx) => {
     const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.0, 6), cableMat);
@@ -258,14 +259,15 @@ export function buildExtElevator3D(ctx) {
     });
   });
 
-  // Physical 3D Hall Call Buttons at 1F Ground Exterior (X=-1.58, Z=1.68) AND RF Attic (X=0.17, Z=1.68)
+  // Physical 3D Hall Call Buttons at 1F Ground Exterior (X=-1.57, Z=1.64) AND RF Attic (X=0.17, Z=1.64 — strictly clear of dormer South wall Z=1.77..1.87 & doorway Z=0.65..1.55!)
   const hallCallButtons = {};
   EXT_ELEVATOR.stops.forEach((st) => {
     const bx = st.doorSide === 'west' ? S.minX - 0.02 : S.maxX + 0.17;
+    const bz = st.doorSide === 'west' ? S.maxZ - 0.16 : S.maxZ - 0.21;
     const offMat = makeButtonMat('呼出', '#38bdf8', false);
     const litMat = makeButtonMat('呼出', '#38bdf8', true);
-    const callMesh = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.19, 0.19), offMat);
-    callMesh.position.set(bx, st.y + 1.24, S.maxZ - 0.16);
+    const callMesh = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.18, 0.16), offMat);
+    callMesh.position.set(bx, st.y + 1.24, bz);
     callMesh.userData.propId = `ext_elv_call_${st.floor}`;
     eDynamic.add(callMesh);
     hallCallButtons[st.floor] = { mesh: callMesh, offMat, litMat };
@@ -292,7 +294,7 @@ export function buildExtElevator3D(ctx) {
     velY: 0.0,
     currentStopFloor: 1,
     targetFloor: 1,
-    phase: 'IDLE_OPEN', // IDLE_OPEN | DOOR_CLOSING | RUNNING | DOOR_OPENING
+    phase: 'IDLE_OPEN', // IDLE_OPEN | DOOR_CLOSING | RUNNING | DOOR_OPENING | IDLE_CLOSED
     doorProgress: 1.0,
     doorHoldTimer: 4.5,
     queuedFloor: null,
@@ -303,14 +305,16 @@ export function buildExtElevator3D(ctx) {
     },
 
     _syncButtonGlow() {
+      const isActive = this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
       copButtonMats.forEach((entry) => {
-        const lit = entry.floor !== undefined && (entry.floor === this.targetFloor && this.phase !== 'IDLE_OPEN');
+        const lit = entry.floor !== undefined
+          && ((isActive && entry.floor === this.targetFloor) || entry.floor === this.queuedFloor);
         entry.mesh.material = lit ? entry.litMat : entry.offMat;
       });
       EXT_ELEVATOR.stops.forEach((st) => {
         const hb = hallCallButtons[st.floor];
         if (!hb) return;
-        const lit = this.targetFloor === st.floor && this.phase !== 'IDLE_OPEN';
+        const lit = (isActive && this.targetFloor === st.floor) || this.queuedFloor === st.floor;
         hb.mesh.material = lit ? hb.litMat : hb.offMat;
       });
     },
@@ -354,16 +358,22 @@ export function buildExtElevator3D(ctx) {
     selectFloor(fl) {
       const st = this.getStopByFloor(fl);
       if (!st) return;
-      if (st.floor === this.currentStopFloor && (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING')) {
+      if (st.floor === this.currentStopFloor && this.phase !== 'RUNNING') {
+        if (this.phase === 'DOOR_CLOSING' || this.phase === 'IDLE_CLOSED') {
+          this.phase = 'DOOR_OPENING';
+        }
+        this.targetFloor = st.floor;
         this.doorHoldTimer = 5.0;
+        this._syncButtonGlow();
         return;
       }
       if (this.phase === 'RUNNING') {
         this.queuedFloor = st.floor;
+        this._syncButtonGlow();
         return;
       }
       this.targetFloor = st.floor;
-      this.phase = 'DOOR_CLOSING';
+      this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
       this._syncButtonGlow();
     },
 
@@ -379,9 +389,12 @@ export function buildExtElevator3D(ctx) {
 
     closeDoorsNow() {
       if (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING') {
-        if (this.targetFloor !== this.currentStopFloor) {
-          this.phase = 'DOOR_CLOSING';
+        if (this.targetFloor === this.currentStopFloor && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+          this.targetFloor = this.queuedFloor;
+          this.queuedFloor = null;
         }
+        this.phase = 'DOOR_CLOSING';
+        this._syncButtonGlow();
       }
     },
 
@@ -389,23 +402,35 @@ export function buildExtElevator3D(ctx) {
       const st = this.getStopByFloor(fl);
       this.currentStopFloor = st.floor;
       this.targetFloor = st.floor;
+      this.queuedFloor = null;
       this.cabY = st.y;
       this.prevCabY = st.y;
       this.velY = 0;
       this.doorProgress = open ? 1.0 : 0.0;
-      this.phase = 'IDLE_OPEN';
+      this.phase = open ? 'IDLE_OPEN' : 'IDLE_CLOSED';
       this._syncMechanics();
       this._syncDoorMeshes();
       this._syncButtonGlow();
     },
 
-    update(dt) {
+    update(rawDt) {
+      const dt = Math.max(0, Math.min(0.05, Number.isFinite(rawDt) ? rawDt : 0));
+      const minCabY = EXT_ELEVATOR.stops[0]?.y ?? 0;
+      const maxCabY = EXT_ELEVATOR.stops[EXT_ELEVATOR.stops.length - 1]?.y ?? 16.10;
       this.prevCabY = this.cabY;
-      if (this.phase === 'DOOR_CLOSING') {
+      if (this.phase === 'IDLE_CLOSED') {
+        if (this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+          this.targetFloor = this.queuedFloor;
+          this.queuedFloor = null;
+          this.phase = 'RUNNING';
+          this._syncButtonGlow();
+        }
+      } else if (this.phase === 'DOOR_CLOSING') {
         this.doorProgress = Math.max(0, this.doorProgress - dt * 1.15);
         if (this.doorProgress <= 0.001) {
           this.doorProgress = 0;
-          this.phase = 'RUNNING';
+          this.phase = this.targetFloor !== this.currentStopFloor ? 'RUNNING' : 'IDLE_CLOSED';
+          this._syncButtonGlow();
         }
       } else if (this.phase === 'RUNNING') {
         const tgt = this.getStopByFloor(this.targetFloor);
@@ -420,8 +445,9 @@ export function buildExtElevator3D(ctx) {
         if (Math.abs(targetVel - this.velY) <= accelStep) this.velY = targetVel;
         else this.velY += Math.sign(targetVel - this.velY) * accelStep;
 
-        this.cabY += this.velY * dt;
-        if (dist < 0.035 && Math.abs(this.velY) < 0.35) {
+        this.cabY = Math.max(minCabY, Math.min(maxCabY, this.cabY + this.velY * dt));
+        const postDiff = tgt.y - this.cabY;
+        if ((Math.abs(postDiff) < 0.035 && Math.abs(this.velY) < 0.35) || (dir !== 0 && Math.sign(postDiff) === -dir)) {
           this.cabY = tgt.y;
           this.velY = 0;
           this.currentStopFloor = tgt.floor;
@@ -435,20 +461,20 @@ export function buildExtElevator3D(ctx) {
           this.phase = 'IDLE_OPEN';
           this._syncButtonGlow();
         }
-      } else if (this.phase === 'IDLE_OPEN') {
+      } else if (this.phase === 'IDLE_OPEN' || this.phase === 'IDLE_CLOSED') {
         if (this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
           this.doorHoldTimer -= dt;
-          if (this.doorHoldTimer <= 0) {
+          if (this.phase === 'IDLE_CLOSED' || this.doorHoldTimer <= 0) {
             this.targetFloor = this.queuedFloor;
             this.queuedFloor = null;
-            this.phase = 'DOOR_CLOSING';
+            this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
             this._syncButtonGlow();
           }
         }
       }
       this._syncMechanics();
       this._syncDoorMeshes();
-      return this.phase !== 'IDLE_OPEN';
+      return this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
     },
   };
 

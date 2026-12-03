@@ -235,13 +235,11 @@ export function buildAirshipK113D(ctx) {
     addBox(fin, 4.6, 0.26, 0.55, goldTrimMat, 3.1, 0, -1.65, false);
     addBox(fin, 0.16, 0.16, 3.6, cyanGlowMat, 5.5, 0, 0.6, false);
     staticGrp.add(fin);
-    if (idx === 0 || idx === 3) {
-      // Dorsal/tail strobe light
-      const st = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), whiteStrobeMat);
-      st.position.set(envCx, envCy + 3.85, tailZ + 2.6);
-      if (idx === 0) dynamicGrp.add(st);
-    }
   });
+  // Dorsal/tail strobe light (allocated once — no leaked orphan geometry)
+  const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), whiteStrobeMat);
+  tailStrobe.position.set(envCx, envCy + 3.85, tailZ + 2.6);
+  dynamicGrp.add(tailStrobe);
   // Top Dorsal Fin extending cleanly to exact HULL.overallHeight (11.80m!)
   addBox(staticGrp, 0.22, 2.8, 5.6, hullDarkMat, envCx, envCy + 2.45, tailZ + 0.4, false);
   addBox(staticGrp, 0.26, 2.6, 0.42, cyanGlowMat, envCx, envCy + 2.45, tailZ + 3.0, false);
@@ -383,8 +381,10 @@ export function buildAirshipK113D(ctx) {
   // 1) West Boarding Airlock Door (DK11-W: slides along Z, sealed automatically while airborne!)
   const westDoorPivot = new THREE.Group();
   westDoorPivot.position.set(0.08, FY + 1.12, 13.60);
-  addBox(westDoorPivot, 0.09, 2.24, 1.18, brushedTiMat, 0, 0, 0, false);
-  addBox(westDoorPivot, 0.11, 0.72, 0.42, canopyGlassMat, 0, 0.32, 0, false);
+  const westDoorLeaf = addBox(westDoorPivot, 0.09, 2.24, 1.18, brushedTiMat, 0, 0, 0, false);
+  const westDoorGlass = addBox(westDoorPivot, 0.11, 0.72, 0.42, canopyGlassMat, 0, 0.32, 0, false);
+  westDoorLeaf.userData.doorId = 'DK11-W';
+  westDoorGlass.userData.doorId = 'DK11-W';
   dynamicGrp.add(westDoorPivot);
   interactiveDoors.push({
     id: 'DK11-W',
@@ -394,7 +394,7 @@ export function buildAirshipK113D(ctx) {
     kind: 'pocket',
     axis: 'z',
     pivot: westDoorPivot,
-    mesh: westDoorPivot.children[0],
+    mesh: westDoorLeaf,
     closedPos: { x: 0.08, z: 13.60 },
     slideDelta: -1.12,
     collider: { minX: -0.05, minZ: 12.98, maxX: 0.22, maxZ: 14.22 },
@@ -403,10 +403,11 @@ export function buildAirshipK113D(ctx) {
     autoHoldTimer: 0,
   });
 
-  // 2) Rear Boarding Airlock Hatch + Deployable Airstair Ramp (DK11-R: hinges outward down to ground when landed!)
+  // 2) Rear Boarding Airlock Hatch + Deployable Airstair Ramp (DK11-R: hinges outward flush to ground when landed!)
   const rearRampPivot = new THREE.Group();
   rearRampPivot.position.set(2.40, FY, 15.45);
   const rearDoorPanel = addBox(rearRampPivot, 1.18, 2.24, 0.10, brushedTiMat, 0, 1.12, 0, false);
+  rearDoorPanel.userData.doorId = 'DK11-R';
   addBox(rearRampPivot, 1.06, 0.04, 0.12, cyanGlowMat, 0, 0.50, 0.02, false);
   addBox(rearRampPivot, 1.06, 0.04, 0.12, cyanGlowMat, 0, 1.10, 0.02, false);
   addBox(rearRampPivot, 1.06, 0.04, 0.12, cyanGlowMat, 0, 1.70, 0.02, false);
@@ -419,7 +420,7 @@ export function buildAirshipK113D(ctx) {
     kind: 'liftgate',
     pivot: rearRampPivot,
     mesh: rearDoorPanel,
-    openAngle: Math.PI * 0.62, // Folds cleanly outward & down to form boarding ramp!
+    openAngle: Math.acos(-0.60 / 2.24), // Tip rests flush at localY ≈ +0.002m with zero underground clipping!
     collider: { minX: 1.78, minZ: 15.25, maxX: 3.02, maxZ: 15.65 },
     isOpen: false,
     progress: 0,
@@ -442,6 +443,7 @@ export function buildAirshipK113D(ctx) {
   const bathDoorPivot = new THREE.Group();
   bathDoorPivot.position.set(3.00, FY + 1.07, 10.925);
   const bathDoorMesh = addBox(bathDoorPivot, 0.06, 2.14, 0.86, walnutMat, 0, 0, 0, false);
+  bathDoorMesh.userData.doorId = 'DK11-B';
   dynamicGrp.add(bathDoorPivot);
   interactiveDoors.push({
     id: 'DK11-B',
@@ -489,11 +491,12 @@ export function buildAirshipK113D(ctx) {
   let lastMfdSig = '';
   function updateCockpitMFD(info) {
     if (!mfdCanvas || !mfdTex) return;
-    const spd = Math.round(info.speedKmh || 0);
-    const alt = Math.round(info.altAgl || 0);
-    const fuel = (info.fuelL ?? 100).toFixed(1);
-    const rng = Math.round((info.fuelL ?? 100) * 3.0);
-    const wKmh = Math.round(info.windKmh || 0);
+    const fuelVal = Number.isFinite(info.fuelL) ? Math.max(0, info.fuelL) : 100;
+    const spd = Math.round(Number.isFinite(info.speedKmh) ? info.speedKmh : 0);
+    const alt = Math.round(Number.isFinite(info.altAgl) ? info.altAgl : 0);
+    const fuel = fuelVal.toFixed(1);
+    const rng = Math.round(fuelVal * 3.0);
+    const wKmh = Math.round(Number.isFinite(info.windKmh) ? info.windKmh : 0);
     const autoTxt = info.autopilotActive ? 'AUTO: ENGAGED' : 'MANUAL FLIGHT';
     const sig = `${spd}|${alt}|${fuel}|${wKmh}|${autoTxt}|${info.siloState || ''}`;
     if (sig === lastMfdSig) return;
@@ -525,7 +528,7 @@ export function buildAirshipK113D(ctx) {
     c.textAlign = 'right';
     c.fillText(`${alt}m AGL`, 616, 108);
     // Fuel Bar (100L = 300km, 1L = 3km!)
-    const fPct = Math.max(0, Math.min(1, (info.fuelL ?? 100) / 100.0));
+    const fPct = Math.max(0, Math.min(1, fuelVal / 100.0));
     c.fillStyle = '#1e293b';
     c.fillRect(24, 148, 592, 24);
     c.fillStyle = fPct > 0.25 ? '#10b981' : (fPct > 0.12 ? '#f59e0b' : '#ef4444');
@@ -547,12 +550,15 @@ export function buildAirshipK113D(ctx) {
   // Captain's Ergonomic Pilot Chair ([E] 操縦)
   const seatGroup = new THREE.Group();
   seatGroup.position.set(envCx, FY, 1.58);
-  addBox(seatGroup, 0.64, 0.44, 0.62, carbonMat, 0, 0.22, 0, false);
+  const pilotBaseMesh = addBox(seatGroup, 0.64, 0.44, 0.62, carbonMat, 0, 0.22, 0, false);
   const pilotChairMesh = addBox(seatGroup, 0.68, 0.14, 0.64, leatherMat, 0, 0.50, 0, false);
-  addBox(seatGroup, 0.64, 0.88, 0.14, leatherMat, 0, 0.96, 0.26, false);
-  addBox(seatGroup, 0.48, 0.08, 0.08, goldTrimMat, 0, 1.44, 0.26, false);
-  pilotChairMesh.userData.propId = 'k11_pilot';
+  const pilotBackMesh = addBox(seatGroup, 0.64, 0.88, 0.14, leatherMat, 0, 0.96, 0.26, false);
+  const pilotHeadMesh = addBox(seatGroup, 0.48, 0.08, 0.08, goldTrimMat, 0, 1.44, 0.26, false);
+  [pilotBaseMesh, pilotChairMesh, pilotBackMesh, pilotHeadMesh].forEach((m) => {
+    m.userData.propId = 'k11_pilot';
+  });
   dynamicGrp.add(seatGroup);
+  addLocalCol(envCx - 0.36, 1.24, envCx + 0.36, 1.94);
   interactiveProps.push({
     id: 'k11_pilot',
     floor: 1,
@@ -631,16 +637,26 @@ export function buildAirshipK113D(ctx) {
 
   // ---- K05: PRESSURIZED SHOWER & LAVATORY POD (lx: 3.00..4.65, lz: 9.70..12.30) ----
   addBox(staticGrp, 0.05, 2.25, 1.10, canopyGlassMat, 3.65, FY + 1.125, 10.30, false); // Glass shower screen
+  addLocalCol(3.60, 9.74, 3.70, 10.86);
   addBox(staticGrp, 0.55, 0.84, 0.90, creamWallMat, 4.35, FY + 0.42, 11.55, false); // Vanity
   addBox(staticGrp, 0.04, 0.80, 0.72, brushedTiMat, 4.61, FY + 1.45, 11.55, false); // Mirror
   addLocalCol(4.06, 11.08, 4.64, 12.20);
+  // Pressurized Vacuum Aviation Toilet (SW corner of K05, clear of DK11-B lz=10.50..11.35 & East vanity!)
+  addBox(staticGrp, 0.38, 0.42, 0.46, creamWallMat, 3.38, FY + 0.21, 11.95, false);
+  addBox(staticGrp, 0.36, 0.68, 0.14, brushedTiMat, 3.38, FY + 0.34, 12.17, false);
+  addLocalCol(3.16, 11.68, 3.62, 12.22);
 
   // ---- K06: TF-E11 CUSTOM ENGINE GALLERY & LIVE 100L FUEL GAUGE (lz: 12.30..15.30) ----
-  // Glowing TF-E11 High-Efficiency Rotary-Turbo Hybrid Engine Core behind armored glass (East Rear Corner!)
+  // Glowing TF-E11 High-Efficiency Rotary-Turbo Hybrid Engine Core visible behind armored glass inside hollow alcove!
   const engineHousing = new THREE.Group();
-  engineHousing.position.set(3.85, FY + 1.25, 13.95);
+  engineHousing.position.set(3.88, FY + 1.32, 13.95);
   dynamicGrp.add(engineHousing);
-  addBox(staticGrp, 1.25, 2.65, 1.95, hullDarkMat, 3.95, FY + 1.325, 13.95, false);
+  // Open-fronted hollow engine bay framing (backplate, top header, bottom plinth, N/S side cheeks — zero core occlusion!)
+  addBox(staticGrp, 0.18, 2.65, 1.95, hullDarkMat, 4.49, FY + 1.325, 13.95, false); // Rear backing
+  addBox(staticGrp, 1.25, 0.42, 1.95, hullDarkMat, 3.95, FY + 0.21, 13.95, false);  // Lower plinth
+  addBox(staticGrp, 1.25, 0.38, 1.95, hullDarkMat, 3.95, FY + 2.46, 13.95, false);  // Upper header
+  addBox(staticGrp, 1.25, 1.85, 0.18, hullDarkMat, 3.95, FY + 1.35, 13.06, false);  // North cheek
+  addBox(staticGrp, 1.25, 1.85, 0.18, hullDarkMat, 3.95, FY + 1.35, 14.84, false);  // South cheek
   addBox(staticGrp, 0.06, 1.85, 1.60, canopyGlassMat, 3.30, FY + 1.35, 13.95, false);
   const engineCore = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.25, 14), cyanGlowMat);
   engineCore.rotation.x = Math.PI * 0.5;
@@ -657,15 +673,17 @@ export function buildAirshipK113D(ctx) {
   const fuelBarMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.66, 0.20), fuelBarMat);
   fuelBarMesh.position.set(0.44, FY + 1.25, 14.70);
   dynamicGrp.add(fuelBarMesh);
+  addLocalCol(0.18, 14.48, 0.54, 14.92);
 
-  // ---- K-11 INTERIOR LIGHTING (3 Curated Warm/Cyan Cabin Lights for POCO F7 GPU Budget!) ----
+  // ---- K-11 INTERIOR LIGHTING (3 Curated Warm/Cyan Cabin Lights — initialized off for GPU budget; adaptiveEngine activates on board!) ----
   const k11Lights = [
     { name: 'K11_Bridge', pos: [envCx, CY - 0.28, 2.10], col: 0xdbeafe, int: 2.2, dist: 10 },
     { name: 'K11_Salon',  pos: [envCx, CY - 0.28, 7.20], col: 0xffe8c8, int: 2.6, dist: 12 },
     { name: 'K11_Rear',   pos: [envCx, CY - 0.28, 12.6], col: 0xe0f2fe, int: 2.2, dist: 10 },
   ];
   k11Lights.forEach((cfg) => {
-    const l = new THREE.PointLight(cfg.col, cfg.int, cfg.dist, 1.5);
+    const l = new THREE.PointLight(cfg.col, 0, cfg.dist, 1.5);
+    l.visible = false;
     l.position.set(...cfg.pos);
     l.userData.building = 'k11';
     localOrigin.add(l);
@@ -700,12 +718,14 @@ export function buildAirshipK113D(ctx) {
     localColliders,
     batchStats,
 
-    // World Pose (cx, y, cz, yaw) — y = bottom of landing skids!
+    // World Pose (cx, y, cz, yaw, pitch, roll) — y = bottom of landing skids!
     pose: {
       cx: NULL_EREA.originX,
       y: b40Y,
       cz: NULL_EREA.originZ,
       yaw: AIRSHIP_K11.initialPose.yaw,
+      pitch: 0,
+      roll: 0,
     },
     velX: 0,
     velY: 0,
@@ -726,34 +746,48 @@ export function buildAirshipK113D(ctx) {
     windSpeedKmh: 0,
 
     syncTransform() {
-      root.position.set(this.pose.cx, this.pose.y, this.pose.cz);
-      root.rotation.y = this.pose.yaw;
-      tiltGroup.rotation.x = this.pitchAngle;
-      tiltGroup.rotation.z = this.rollAngle;
+      const cx = Number.isFinite(this.pose.cx) ? this.pose.cx : NULL_EREA.originX;
+      const py = Number.isFinite(this.pose.y) ? this.pose.y : b40Y;
+      const cz = Number.isFinite(this.pose.cz) ? this.pose.cz : NULL_EREA.originZ;
+      const yaw = Number.isFinite(this.pose.yaw) ? this.pose.yaw : 0;
+      this.pose.pitch = Number.isFinite(this.pitchAngle) ? this.pitchAngle : 0;
+      this.pose.roll = Number.isFinite(this.rollAngle) ? this.rollAngle : 0;
+      root.position.set(cx, py, cz);
+      root.rotation.y = yaw;
+      tiltGroup.rotation.x = this.pose.pitch;
+      tiltGroup.rotation.z = this.pose.roll;
     },
 
     updateVisuals(dt, elapsed, info = {}) {
+      const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
+      const vx = Number.isFinite(this.velX) ? this.velX : 0;
+      const vz = Number.isFinite(this.velZ) ? this.velZ : 0;
+      const safeAltAgl = Number.isFinite(this.altitudeAGL) ? this.altitudeAGL : 0;
       // 1. Vectoring Nacelles smoothly pitch from vertical (hover/VTOL) to horizontal (high-speed cruise!)
-      const spdNorm = Math.min(1.0, Math.hypot(this.velX, this.velZ) / AIRSHIP_K11.maxSpeedMs);
+      const spdNorm = Math.min(1.0, Math.hypot(vx, vz) / AIRSHIP_K11.maxSpeedMs);
       const targetNac = (1.0 - Math.min(1.0, spdNorm * 2.4)) * (Math.PI * 0.46);
-      this.nacellePitch += (targetNac - this.nacellePitch) * Math.min(1, dt * 4.5);
+      if (!Number.isFinite(this.nacellePitch)) this.nacellePitch = targetNac;
+      this.nacellePitch += (targetNac - this.nacellePitch) * Math.min(1, cdt * 4.5);
       nacelles.forEach((n) => { n.rotation.x = this.nacellePitch; });
 
       // 2. Spin Coaxial Propellers & TF-E11 Glowing Engine Core
-      const airborne = !this.dockedInSilo || this.altitudeAGL > 0.35;
+      const airborne = !this.dockedInSilo || safeAltAgl > 0.35;
       const propRate = airborne ? (10.0 + spdNorm * 34.0) : (info.isPiloted ? 4.5 : 0.4);
-      propellers.forEach((p) => { p.prop.rotation.z += p.dir * propRate * dt; });
-      engineRing.rotation.z += (1.2 + spdNorm * 8.0) * dt;
-      engineCore.material.emissiveIntensity = 1.1 + spdNorm * 1.4 + Math.sin(elapsed * 5.0) * 0.15;
+      propellers.forEach((p) => { p.prop.rotation.z += p.dir * propRate * cdt; });
+      engineRing.rotation.z += (1.2 + spdNorm * 8.0) * cdt;
+      engineCore.material.emissiveIntensity = 1.1 + spdNorm * 1.4 + Math.sin(safeElapsed * 5.0) * 0.15;
 
       // 3. Retractable Landing Skids (smoothly fold up above 6m AGL!)
-      const wantGear = (this.dockedInSilo || this.altitudeAGL < 6.0) ? 1.0 : 0.0;
-      this.gearDeploy += (wantGear - this.gearDeploy) * Math.min(1, dt * 2.6);
+      const wantGear = (this.dockedInSilo || safeAltAgl < 6.0) ? 1.0 : 0.0;
+      if (!Number.isFinite(this.gearDeploy)) this.gearDeploy = wantGear;
+      this.gearDeploy += (wantGear - this.gearDeploy) * Math.min(1, cdt * 2.6);
       landingGearGroup.position.y = (1.0 - this.gearDeploy) * 0.56;
       landingGearGroup.scale.y = 0.22 + 0.78 * this.gearDeploy;
 
       // 4. Update Live 100L Sight Gauge in K06 Engine Gallery
-      const fPct = Math.max(0.01, Math.min(1.0, this.fuelL / AIRSHIP_K11.maxFuelL));
+      const safeFuel = Number.isFinite(this.fuelL) ? this.fuelL : 0;
+      const fPct = Math.max(0.01, Math.min(1.0, safeFuel / AIRSHIP_K11.maxFuelL));
       fuelBarMesh.scale.y = fPct;
       fuelBarMesh.position.y = FY + 0.42 + (1.66 * fPct) * 0.5;
       if (fPct > 0.25) {
@@ -771,7 +805,7 @@ export function buildAirshipK113D(ctx) {
       updateCockpitMFD({
         speedKmh: this.groundSpeedKmh,
         altAgl: this.altitudeAGL,
-        fuelL: this.fuelL,
+        fuelL: safeFuel,
         windKmh: this.windSpeedKmh,
         autopilotActive: Boolean(info.autopilotActive),
         siloState: info.siloState || 'READY',

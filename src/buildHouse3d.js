@@ -88,18 +88,18 @@ export function buildHouse3D(scene, renderer = null) {
     return mesh;
   }
 
-  function addLight(name, floor, zone, color, intensity, distance, x, y, z) {
+  function addLight(name, floor, zone, color, intensity, distance, x, y, z, lightParent = root) {
     const startActive = floor === HOUSE.spawnFloor;
     const light = new THREE.PointLight(color, startActive ? intensity : 0, distance, 1.85);
     light.position.set(x, y, z);
     light.castShadow = false;
     light.visible = startActive;
-    root.add(light);
+    (lightParent || root).add(light);
     interiorLights.push({ name, floor, zone, light, baseInt: intensity });
     return light;
   }
 
-  function addInteractiveDoor(floorIdx, op, wall, baseY, jambParent = staticGroup) {
+  function addInteractiveDoor(floorIdx, op, wall, baseY, jambParent = staticGroup, pivotParent = dynamicGroup) {
     const isH = wall.axis === 'h';
     const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
     const centerOrtho = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
@@ -131,7 +131,7 @@ export function buildHouse3D(scene, renderer = null) {
     const edgeMat = frameMat;
 
     const pivot = new THREE.Group();
-    dynamicGroup.add(pivot);
+    (pivotParent || dynamicGroup).add(pivot);
 
     let mesh;
     let entry;
@@ -165,7 +165,8 @@ export function buildHouse3D(scene, renderer = null) {
       mesh.userData.doorId = op.id;
       pivot.add(mesh);
 
-      const openAngle = (op.swingDir || 1) * (hingeAtStart ? -1.42 : 1.42);
+      const axisSign = isH ? -1 : 1;
+      const openAngle = (op.swingDir || 1) * (hingeAtStart ? axisSign : -axisSign) * 1.42;
       const collider = isH
         ? { minX: op.pos, maxX: op.pos + doorW, minZ: wall.z1 - 0.02, maxZ: wall.z2 + 0.02 }
         : { minX: wall.x1 - 0.02, maxX: wall.x2 + 0.02, minZ: op.pos, maxZ: op.pos + doorW };
@@ -277,8 +278,9 @@ export function buildHouse3D(scene, renderer = null) {
         }
 
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
 
         if (opSill > 0.02) {
           if (isH) {
@@ -1043,8 +1045,8 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.42, 0.04, 0.54, mat.stainless, 4.58, 0.86, 4.48, false);
   addCollider(1, 4.32, 3.60, 4.85, 4.96);
 
-  // 1F LDK
-  addBox(staticGroup, 0.04, 2.48, 2.35, makeSurfaceMat('wood_slats', 2.35, 2.48), 0.18, 1.24, 8.30, false);
+  // 1F LDK (trim wood slats cleanly South of window W1-5 Z=6.20..7.15)
+  addBox(staticGroup, 0.04, 2.48, 2.26, makeSurfaceMat('wood_slats', 2.26, 2.48), 0.18, 1.24, 8.35, false);
   addBox(furnitureGroup, 0.36, 0.38, 1.85, mat.walnut, 0.38, 0.22, 8.30, true);
   addCollider(1, 0.16, 7.36, 0.58, 9.25);
   addBox(furnitureGroup, 0.05, 0.72, 1.24, mat.darkIron, 0.22, 1.18, 8.30, false);
@@ -1065,7 +1067,11 @@ export function buildHouse3D(scene, renderer = null) {
   });
   addCollider(1, 1.00, 7.85, 1.56, 8.85);
 
-  addBox(staticGroup, 0.03, 1.45, 2.85, makeSurfaceMat('tile_caramel_brick', 2.85, 1.45), 4.83, 1.55, 6.85, false);
+  // Split 1F kitchen caramel tile backsplash around East window W1-7 (Z=6.25..7.30, sill=1.10..2.15)
+  addBox(staticGroup, 0.03, 1.45, 0.795, makeSurfaceMat('tile_caramel_brick', 0.795, 1.45), 4.83, 1.55, 5.8225, false);
+  addBox(staticGroup, 0.03, 1.45, 0.945, makeSurfaceMat('tile_caramel_brick', 0.945, 1.45), 4.83, 1.55, 7.8025, false);
+  addBox(staticGroup, 0.03, 0.255, 1.11, makeSurfaceMat('tile_caramel_brick', 1.11, 0.255), 4.83, 0.9525, 6.775, false);
+  addBox(staticGroup, 0.03, 0.095, 1.11, makeSurfaceMat('tile_caramel_brick', 1.11, 0.095), 4.83, 2.2275, 6.775, false);
   addBox(furnitureGroup, 0.64, 0.84, 2.72, makeSurfaceMat('furniture_kitchen_cab', 2.72, 0.84), 4.50, 0.42, 6.85, true);
   addBox(furnitureGroup, 0.66, 0.04, 2.74, makeSurfaceMat('marble_white', 2.74, 0.66), 4.50, 0.86, 6.85, false);
   addBox(furnitureGroup, 0.42, 0.02, 0.62, mat.stainless, 4.48, 0.892, 6.15, false);
@@ -1082,6 +1088,9 @@ export function buildHouse3D(scene, renderer = null) {
   [6.18, 6.72].forEach((cz) => {
     addBox(furnitureGroup, 0.40, 0.04, 0.40, mat.oak, 2.38, 0.44, cz, true);
     addBox(furnitureGroup, 0.04, 0.42, 0.40, mat.oak, 2.20, 0.64, cz, true);
+    [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]].forEach(([lx, lz]) => {
+      addBox(furnitureGroup, 0.03, 0.42, 0.03, mat.darkIron, 2.38 + lx, 0.21, cz + lz, false);
+    });
   });
   addCollider(1, 2.35, 5.78, 3.42, 7.12);
   addFramedArt(furnitureGroup, 'prop_wall_clock', 0.34, 0.34, 2.75, 1.82, 5.32, 0);
@@ -1150,7 +1159,7 @@ export function buildHouse3D(scene, renderer = null) {
     toggle() { this.isOn = !this.isOn; studyBulbMat.emissiveIntensity = this.isOn ? 2.6 : 0.08; if (!this.isOn) studyLight.intensity = 0; },
   });
 
-  // 2F Washroom & Bath
+  // 2F Washroom & Bath (split wet granite accent wall around frosted window W2-4 Z=4.25..5.15, sill=1.35..2.05)
   addBox(furnitureGroup, 0.88, 0.80, 0.50, makeFrontMat('furniture_vanity_base'), 2.86, y2 + 0.40, 3.82, true);
   addBox(furnitureGroup, 0.92, 0.04, 0.52, makeSurfaceMat('marble_white', 0.92, 0.52), 2.86, y2 + 0.82, 3.82, false);
   addBox(furnitureGroup, 0.82, 0.72, 0.03, mat.mirror, 2.86, y2 + 1.42, 3.58, false);
@@ -1158,25 +1167,31 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.62, 0.86, 0.62, makeFrontMat('appliance_washer', { roughness: 0.28 }), 2.88, y2 + 0.43, 5.60, true);
   addCollider(2, 2.54, 5.28, 3.22, 5.94);
 
-  addBox(staticGroup, 0.03, 2.25, 2.35, makeSurfaceMat('stone_wet_granite', 2.35, 2.25), 4.83, y2 + 1.12, 4.75, false);
+  addBox(staticGroup, 0.03, 2.25, 0.645, makeSurfaceMat('stone_wet_granite', 0.645, 2.25), 4.83, y2 + 1.125, 3.8975, false);
+  addBox(staticGroup, 0.03, 2.25, 0.745, makeSurfaceMat('stone_wet_granite', 0.745, 2.25), 4.83, y2 + 1.125, 5.5525, false);
+  addBox(staticGroup, 0.03, 1.32, 0.96, makeSurfaceMat('stone_wet_granite', 0.96, 1.32), 4.83, y2 + 0.66, 4.70, false);
+  addBox(staticGroup, 0.03, 0.17, 0.96, makeSurfaceMat('stone_wet_granite', 0.96, 0.17), 4.83, y2 + 2.165, 4.70, false);
   addBox(furnitureGroup, 1.16, 0.54, 0.82, mat.ceramic, 4.22, y2 + 0.25, 5.48, true);
   addBox(furnitureGroup, 1.04, 0.04, 0.70, mat.water, 4.22, y2 + 0.48, 5.48, false);
   addBox(furnitureGroup, 0.03, 1.45, 0.03, mat.chrome, 4.78, y2 + 1.25, 4.40, false);
   addCollider(2, 3.62, 5.04, 4.84, 5.94);
 
-  // 2F Master Bedroom Suite
-  addBox(staticGroup, 4.65, 2.48, 0.03, makeSurfaceMat('wood_planks_dark', 4.65, 2.48), 2.50, y2 + 1.24, 6.08, false);
-  addBox(furnitureGroup, 2.25, 0.014, 2.45, makeSurfaceMat('carpet_beige', 2.25, 2.45), 2.65, y2 + 0.024, 7.65, false);
-  addBox(furnitureGroup, 1.62, 0.26, 2.08, mat.walnut, 2.88, y2 + 0.13, 7.16, true);
-  addBox(furnitureGroup, 1.56, 0.24, 2.02, makeSurfaceMat('fabric_floral_quilt', 1.56, 2.02), 2.88, y2 + 0.38, 7.16, true);
-  addBox(furnitureGroup, 0.56, 0.14, 0.34, makeFrontMat('fabric_rose_vintage'), 2.52, y2 + 0.55, 6.38, false);
-  addBox(furnitureGroup, 0.56, 0.14, 0.34, makeFrontMat('fabric_sakura'), 3.24, y2 + 0.55, 6.38, false);
-  addCollider(2, 2.04, 6.10, 3.72, 8.24);
-  [1.82, 3.94].forEach((bx) => {
+  // 2F Master Bedroom Suite (split dark plank accent wall around door D2-4 X=1.30..2.10, h=2.10; shift bed+nightstands East clear of D2-4!)
+  addBox(staticGroup, 1.085, 2.48, 0.03, makeSurfaceMat('wood_planks_dark', 1.085, 2.48), 0.7175, y2 + 1.24, 6.08, false);
+  addBox(staticGroup, 2.685, 2.48, 0.03, makeSurfaceMat('wood_planks_dark', 2.685, 2.48), 3.4825, y2 + 1.24, 6.08, false);
+  addBox(staticGroup, 0.88, 0.35, 0.03, makeSurfaceMat('wood_planks_dark', 0.88, 0.35), 1.70, y2 + 2.305, 6.08, false);
+  addBox(furnitureGroup, 2.25, 0.014, 2.45, makeSurfaceMat('carpet_beige', 2.25, 2.45), 3.05, y2 + 0.024, 7.65, false);
+  addBox(furnitureGroup, 1.62, 0.26, 2.08, mat.walnut, 3.34, y2 + 0.13, 7.16, true);
+  addBox(furnitureGroup, 1.56, 0.24, 2.02, makeSurfaceMat('fabric_floral_quilt', 1.56, 2.02), 3.34, y2 + 0.38, 7.16, true);
+  addBox(furnitureGroup, 0.56, 0.14, 0.34, makeFrontMat('fabric_rose_vintage'), 2.98, y2 + 0.55, 6.38, false);
+  addBox(furnitureGroup, 0.56, 0.14, 0.34, makeFrontMat('fabric_sakura'), 3.70, y2 + 0.55, 6.38, false);
+  addCollider(2, 2.50, 6.10, 4.18, 8.24);
+  [2.28, 4.40].forEach((bx) => {
     addBox(furnitureGroup, 0.42, 0.48, 0.42, mat.walnut, bx, y2 + 0.24, 6.36, true);
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.22, 12), mat.washiGlow);
     shade.position.set(bx, y2 + 0.66, 6.36);
     furnitureGroup.add(shade);
+    addCollider(2, bx - 0.19, 6.15, bx + 0.19, 6.57);
   });
   addBox(furnitureGroup, 0.58, 2.05, 1.95, makeFrontMat('furniture_wardrobe'), 0.46, y2 + 1.025, 7.45, true);
   addCollider(2, 0.15, 6.45, 0.78, 8.45);
@@ -1227,6 +1242,7 @@ export function buildHouse3D(scene, renderer = null) {
     const stoolLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.70, 8), mat.darkIron);
     stoolLeg.position.set(3.12, y3 + 0.35, bz);
     furnitureGroup.add(stoolLeg);
+    addCollider(3, 2.96, bz - 0.16, 3.28, bz + 0.16);
     addBox(furnitureGroup, 0.018, 0.72, 0.018, mat.darkIron, 3.78, y3 + 2.10, bz, false);
     const meshShade = new THREE.Mesh(
       new THREE.CylinderGeometry(0.11, 0.14, 0.24, 14),
@@ -1252,8 +1268,9 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.28, 0.06, 0.36, mat.darkIron, 0.38, y4f + 0.51, 0.82, false); // Turntable deck
   addBox(furnitureGroup, 0.22, 0.42, 0.22, mat.walnut, 0.38, y4f + 0.70, 0.42, false); // Studio Monitor L
   addBox(furnitureGroup, 0.22, 0.42, 0.22, mat.walnut, 0.38, y4f + 0.70, 1.22, false); // Studio Monitor R
-  addBox(furnitureGroup, 0.62, 0.34, 1.05, denimMat, 1.72, y4f + 0.17, 0.78, true); // Listening Low Lounge Seat
+  addBox(furnitureGroup, 0.60, 0.34, 0.86, denimMat, 1.72, y4f + 0.17, 0.64, true); // Listening Low Lounge Seat (clear of D4-1 at Z=1.50)
   addCollider(4, 0.15, 0.28, 0.60, 1.36);
+  addCollider(4, 1.42, 0.21, 2.02, 1.07);
 
   // Room 2: 4R02 NE Minimal Guest Bedroom (X=2.25..4.85, Z=0.15..3.45)
   addBox(furnitureGroup, 1.22, 0.22, 1.98, mat.oak, 4.18, y4f + 0.11, 1.65, true); // Low-profile platform bed (maximizes 2.15m CH feel!)
@@ -1270,6 +1287,7 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 1.45, 0.74, 0.42, makeSurfaceMat('marble_white', 1.45, 0.42), 3.65, y4f + 0.37, 5.72, true); // Vanity Desk
   addBox(furnitureGroup, 1.25, 0.82, 0.03, mat.mirror, 3.65, y4f + 1.24, 5.92, false); // Backlit Mirror
   addBox(furnitureGroup, 0.38, 0.42, 0.38, denimMat, 3.65, y4f + 0.21, 5.18, true); // Ottoman
+  addCollider(4, 3.46, 4.99, 3.84, 5.37);
   addCollider(4, 2.90, 5.48, 4.42, 5.94);
 
   // Room 4: 4R04 SW Treetop Library & Study (X=0.15..2.40, Z=6.05..9.85)
@@ -1283,6 +1301,7 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.04, 0.70, 0.52, mat.darkIron, 2.06, y4f + 0.35, 9.52, false);
   addCollider(4, 0.72, 9.22, 2.14, 9.84);
   addBox(furnitureGroup, 0.44, 0.44, 0.44, denimMat, 1.42, y4f + 0.22, 8.82, true);
+  addCollider(4, 1.20, 8.60, 1.64, 9.04);
 
   // Room 5: 4R05 SE Sky Lounge opening directly onto 1m×2m Forest Balcony (X=2.50..4.85, Z=6.05..9.85)
   addBox(furnitureGroup, 1.75, 0.014, 1.95, makeSurfaceMat('carpet_beige', 1.75, 1.95), 3.68, y4f + 0.024, 7.95, false);
@@ -1296,6 +1315,7 @@ export function buildHouse3D(scene, renderer = null) {
 
   // 4F Balcony Outdoor Accent Stool & Exterior Wall Sconce
   addBox(furnitureGroup, 0.36, 0.44, 0.36, mat.walnut, 4.35, y4f + 0.20, 10.50, true);
+  addCollider(4, 4.17, 10.32, 4.53, 10.68);
   const balSconceBulb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.08), mat.washiGlow);
   balSconceBulb.position.set(2.92, y4f + 1.55, 10.04);
   furnitureGroup.add(balSconceBulb);
@@ -1472,8 +1492,10 @@ export function buildHouse3D(scene, renderer = null) {
   });
   addCollider(5, 4.30, 2.98, 4.80, 3.44);
 
-  // 5R03: Hinoki Finnish Dry Sauna (X=2.25..3.50, Z=3.55..5.95)
-  addBox(staticGroup, 0.03, 2.28, 2.32, makeSurfaceMat('wood_slats', 2.32, 2.28), 2.28, y5f + 1.14, 4.74, false);
+  // 5R03: Hinoki Finnish Dry Sauna (X=2.25..3.50, Z=3.55..5.95 — split West slats around entrance D5-2 Z=4.10..4.90, h=2.05)
+  addBox(staticGroup, 0.03, 2.28, 0.49, makeSurfaceMat('wood_slats', 0.49, 2.28), 2.28, y5f + 1.14, 3.825, false);
+  addBox(staticGroup, 0.03, 2.28, 0.97, makeSurfaceMat('wood_slats', 0.97, 2.28), 2.28, y5f + 1.14, 5.415, false);
+  addBox(staticGroup, 0.03, 0.20, 0.86, makeSurfaceMat('wood_slats', 0.86, 0.20), 2.28, y5f + 2.18, 4.50, false);
   addBox(staticGroup, 1.22, 2.28, 0.03, makeSurfaceMat('wood_slats', 1.22, 2.28), 2.88, y5f + 1.14, 5.92, false);
   // Two-Tier Cantilevered Hinoki Sauna Benches along South Wall + Warm Under-Bench Strip
   addBox(furnitureGroup, 1.18, 0.055, 0.40, mat.oakLight, 2.88, y5f + 0.44, 5.18, true);
@@ -1516,8 +1538,11 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.045, 0.008, 0.008, mat.darkIron, 2.978, y5f + 1.552, 3.59, false);
   addCollider(5, 2.38, 3.56, 3.46, 4.02);
 
-  // 5R04: Canopy Hinoki & Black Granite Sky Bath (X=3.60..4.85, Z=3.55..5.95)
-  addBox(staticGroup, 0.03, 2.32, 2.36, makeSurfaceMat('stone_wet_granite', 2.36, 2.32), 4.83, y5f + 1.15, 4.75, false);
+  // 5R04: Canopy Hinoki & Black Granite Sky Bath (X=3.60..4.85, Z=3.55..5.95 — split East granite around window W5-5 Z=4.15..5.35, sill=1.10..2.15)
+  addBox(staticGroup, 0.03, 2.31, 0.55, makeSurfaceMat('stone_wet_granite', 0.55, 2.31), 4.83, y5f + 1.155, 3.845, false);
+  addBox(staticGroup, 0.03, 2.31, 0.55, makeSurfaceMat('stone_wet_granite', 0.55, 2.31), 4.83, y5f + 1.155, 5.655, false);
+  addBox(staticGroup, 0.03, 1.08, 1.26, makeSurfaceMat('stone_wet_granite', 1.26, 1.08), 4.83, y5f + 0.54, 4.75, false);
+  addBox(staticGroup, 0.03, 0.13, 1.26, makeSurfaceMat('stone_wet_granite', 1.26, 0.13), 4.83, y5f + 2.245, 4.75, false);
   // Deep Hinoki-Rimmed Black Granite Soaking Tub beneath East Canopy Window W5-5 (hollow 4-rail Hinoki rim revealing open water!)
   addBox(furnitureGroup, 1.18, 0.52, 0.90, makeSurfaceMat('stone_wet_granite', 1.18, 0.90), 4.22, y5f + 0.24, 5.46, true);
   // 4-sided hollow Hinoki timber coping rim framing the open shimmering bath water (mitered corners)
@@ -1556,8 +1581,11 @@ export function buildHouse3D(scene, renderer = null) {
   [6.95, 8.15, 9.35].forEach((bz) => {
     addBox(staticGroup, 4.70, 0.14, 0.10, mat.walnut, 2.50, y5f + 2.48, bz, false);
   });
-  // Living Vertical Moss/Fern Green Wall on East Wall
-  addBox(staticGroup, 0.04, 2.45, 2.35, makeSurfaceMat('green_wall', 2.35, 2.45), 4.82, y5f + 1.24, 8.15, false);
+  // Living Vertical Moss/Fern Green Wall on East Wall (split around window W5-9 Z=7.45..8.60, sill=0.95..2.20)
+  addBox(staticGroup, 0.04, 2.45, 0.445, makeSurfaceMat('green_wall', 0.445, 2.45), 4.82, y5f + 1.24, 7.1975, false);
+  addBox(staticGroup, 0.04, 2.45, 0.695, makeSurfaceMat('green_wall', 0.695, 2.45), 4.82, y5f + 1.24, 8.9775, false);
+  addBox(staticGroup, 0.04, 0.905, 1.21, makeSurfaceMat('green_wall', 1.21, 0.905), 4.82, y5f + 0.4675, 8.025, false);
+  addBox(staticGroup, 0.04, 0.235, 1.21, makeSurfaceMat('green_wall', 1.21, 0.235), 4.82, y5f + 2.3475, 8.025, false);
   // 3-Tier Steel & Oak Botanical Grow Rack along North-East Conservatory Wall with Full-Spectrum Grow LEDs!
   [2.92, 4.64].forEach((gx) => {
     [6.14, 6.56].forEach((gz) => {
@@ -1622,6 +1650,7 @@ export function buildHouse3D(scene, renderer = null) {
   const teakSide = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.44, 14), mat.walnut);
   teakSide.position.set(2.02, y5f + 0.22, 9.12);
   furnitureGroup.add(teakSide);
+  addCollider(5, 1.84, 8.94, 2.20, 9.30);
   const carafe = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.052, 0.20, 10), mat.glassClear);
   carafe.position.set(2.02, y5f + 0.54, 9.12);
   carafe.userData.noBatch = true;
@@ -1635,6 +1664,7 @@ export function buildHouse3D(scene, renderer = null) {
   dynamicGroup.add(consLanternMesh);
   excludeBatch.add(consLanternMesh);
   addBox(furnitureGroup, 0.24, 0.06, 0.24, mat.walnut, 0.46, y5f + 0.04, 9.52, false);
+  addCollider(5, 0.30, 9.36, 0.62, 9.68);
   const consLight = addLight('5F_Conservatory_Lamp', 5, 'south', 0xffaa50, 2.05, 7.6, 1.35, y5f + 1.45, 8.65);
   interactiveProps.push({
     id: 'lamp_5f_conservatory', floor: 5, mesh: consLanternMesh, isOn: true,
@@ -1646,6 +1676,7 @@ export function buildHouse3D(scene, renderer = null) {
   addBox(furnitureGroup, 0.56, 0.42, 0.46, mat.oak, -0.56, y5f + 0.19, 6.52, true);
   addCollider(5, -0.92, 6.22, -0.20, 6.80);
   addBox(furnitureGroup, 0.36, 0.44, 0.36, mat.walnut, -0.58, y5f + 0.20, 8.50, true);
+  addCollider(5, -0.76, 8.32, -0.40, 8.68);
   const deck5Lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.20, 10), mat.washiGlow);
   deck5Lantern.position.set(-0.58, y5f + 0.52, 8.50);
   furnitureGroup.add(deck5Lantern);
@@ -1699,6 +1730,7 @@ export function buildHouse3D(scene, renderer = null) {
   addCollider(6, 2.82, 2.75, 3.98, 3.42);
   // Recessed Tokonoma Display Plinth with Ceramic Ikebana Vase & Cedar Sprig + Hanging Scroll
   addBox(furnitureGroup, 0.40, 0.12, 0.68, mat.walnut, 4.62, y6f + 0.06, 3.02, true);
+  addCollider(6, 4.42, 2.68, 4.82, 3.36);
   const ikebanaVase = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.24, 12), mat.ceramic);
   ikebanaVase.position.set(4.62, y6f + 0.24, 3.02);
   furnitureGroup.add(ikebanaVase);
@@ -1904,28 +1936,28 @@ export function buildHouse3D(scene, renderer = null) {
   addPottedPlant(2.18, y6f + 0.38, 8.44, 0.55, mat.ceramic);
   addCollider(6, 1.15, 8.12, 2.35, 8.68);
 
-  // HERO SHOWPIECE 3: 6F Italian Dual-Boiler Espresso & Pour-Over Sky Bar along East Wall!
-  addBox(furnitureGroup, 0.62, 0.96, 1.84, mat.walnut, 4.50, y6f + 0.48, 7.42, true);
-  addBox(furnitureGroup, 0.66, 0.045, 1.88, makeSurfaceMat('marble_white', 1.88, 0.66), 4.50, y6f + 0.98, 7.42, false);
+  // HERO SHOWPIECE 3: 6F Italian Dual-Boiler Espresso & Pour-Over Sky Bar along East Wall (shifted +0.40m South to leave full 0.81m landing before D6-3!)
+  addBox(furnitureGroup, 0.62, 0.96, 1.84, mat.walnut, 4.50, y6f + 0.48, 7.82, true);
+  addBox(furnitureGroup, 0.66, 0.045, 1.88, makeSurfaceMat('marble_white', 1.88, 0.66), 4.50, y6f + 0.98, 7.82, false);
   // Chrome Dual-Boiler Italian Espresso Machine (Grouphead, Portafilter Handle, Steam Wand, Twin Gauges!)
-  addBox(furnitureGroup, 0.34, 0.36, 0.32, mat.chrome, 4.56, y6f + 1.18, 7.12, true);
-  addBox(furnitureGroup, 0.10, 0.08, 0.12, mat.chrome, 4.36, y6f + 1.20, 7.12, false); // E61 Grouphead
-  addBox(furnitureGroup, 0.14, 0.026, 0.026, mat.walnut, 4.26, y6f + 1.14, 7.12, false); // Portafilter handle
-  addBox(furnitureGroup, 0.28, 0.03, 0.28, mat.darkIron, 4.44, y6f + 1.02, 7.12, false); // Drip tray
+  addBox(furnitureGroup, 0.34, 0.36, 0.32, mat.chrome, 4.56, y6f + 1.18, 7.52, true);
+  addBox(furnitureGroup, 0.10, 0.08, 0.12, mat.chrome, 4.36, y6f + 1.20, 7.52, false); // E61 Grouphead
+  addBox(furnitureGroup, 0.14, 0.026, 0.026, mat.walnut, 4.26, y6f + 1.14, 7.52, false); // Portafilter handle
+  addBox(furnitureGroup, 0.28, 0.03, 0.28, mat.darkIron, 4.44, y6f + 1.02, 7.52, false); // Drip tray
   // Conical Burr Coffee Grinder with Bean Hopper
-  addBox(furnitureGroup, 0.16, 0.24, 0.16, mat.darkIron, 4.56, y6f + 1.12, 7.50, false);
+  addBox(furnitureGroup, 0.16, 0.24, 0.16, mat.darkIron, 4.56, y6f + 1.12, 7.90, false);
   const hopper = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.035, 0.16, 12), amberGlassMat);
-  hopper.position.set(4.56, y6f + 1.32, 7.50);
+  hopper.position.set(4.56, y6f + 1.32, 7.90);
   furnitureGroup.add(hopper);
   // 3 Glass Coffee-Bean Canisters + Pour-Over Glass Server
-  [7.78, 7.94, 8.10].forEach((cz, ci) => {
+  [8.18, 8.34, 8.50].forEach((cz, ci) => {
     const can = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14 + (ci % 2) * 0.03, 10), amberGlassMat);
     can.position.set(4.62, y6f + 1.08, cz);
     furnitureGroup.add(can);
   });
-  addCollider(6, 4.14, 6.46, 4.84, 8.38);
+  addCollider(6, 4.14, 6.86, 4.84, 8.78);
   // 2 Walnut & Dark-Iron Bar Stools + Dual Suspended Brass Globe Pendant Lamps
-  [6.98, 7.86].forEach((bz) => {
+  [7.38, 8.26].forEach((bz) => {
     const sTop = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.045, 14), mat.walnut);
     sTop.position.set(3.82, y6f + 0.68, bz);
     furnitureGroup.add(sTop);
@@ -1939,28 +1971,28 @@ export function buildHouse3D(scene, renderer = null) {
     furnitureGroup.add(globe);
   });
 
-  // Hi-Fi Vinyl Turntable Console + Upright LP Record Sleeves + Pair of Oak Audiophile Speakers along North Salon Wall!
-  addBox(furnitureGroup, 1.04, 0.64, 0.36, mat.walnut, 2.95, y6f + 0.32, 6.26, true);
-  addBox(furnitureGroup, 0.42, 0.06, 0.32, mat.darkIron, 2.74, y6f + 0.67, 6.26, false);
+  // Hi-Fi Vinyl Turntable Console + Upright LP Record Sleeves + Pair of Oak Audiophile Speakers along North Salon Wall (shifted -0.22m West clear of D6-3!)
+  addBox(furnitureGroup, 1.04, 0.64, 0.36, mat.walnut, 2.73, y6f + 0.32, 6.26, true);
+  addBox(furnitureGroup, 0.42, 0.06, 0.32, mat.darkIron, 2.52, y6f + 0.67, 6.26, false);
   const lpPlatter = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.012, 16), mat.wallCutCap);
-  lpPlatter.position.set(2.74, y6f + 0.708, 6.26);
+  lpPlatter.position.set(2.52, y6f + 0.708, 6.26);
   furnitureGroup.add(lpPlatter);
   const lpLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.015, 12), mat.terracotta);
-  lpLabel.position.set(2.74, y6f + 0.71, 6.26);
+  lpLabel.position.set(2.52, y6f + 0.71, 6.26);
   furnitureGroup.add(lpLabel);
   // Upright LP Vinyl Sleeves + Oak Floorstanding Speakers flanking console
   [bookNavyMat, bookOchreMat, mat.terracotta, denimMat, mat.oakLight].forEach((lm, li) => {
-    addBox(furnitureGroup, 0.025, 0.30, 0.28, lm, 3.10 + li * 0.05, y6f + 0.79, 6.26, false);
+    addBox(furnitureGroup, 0.025, 0.30, 0.28, lm, 2.88 + li * 0.05, y6f + 0.79, 6.26, false);
   });
-  [2.32, 3.58].forEach((sx) => {
+  [2.10, 3.36].forEach((sx) => {
     addBox(furnitureGroup, 0.22, 0.92, 0.26, mat.oak, sx, y6f + 0.46, 6.24, true);
     const woofer = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.02, 12), mat.darkIron);
     woofer.rotation.x = Math.PI / 2;
     woofer.position.set(sx, y6f + 0.66, 6.37);
     furnitureGroup.add(woofer);
   });
-  addFramedArt(furnitureGroup, 'art_posters_trio', 0.96, 0.54, 2.95, y6f + 1.66, 6.08, 0);
-  addCollider(6, 2.20, 6.06, 3.70, 6.46);
+  addFramedArt(furnitureGroup, 'art_posters_trio', 0.96, 0.54, 2.73, y6f + 1.66, 6.08, 0);
+  addCollider(6, 1.98, 6.06, 3.48, 6.46);
 
   // 6R07: Full-Width South Sky Observatory Terrace Outdoor Props (X=0.20..4.80, Z=10.00..11.10)
   // West & East Cedar Planter Boxes with Sculpted Evergreen Forest Shrubs
@@ -1977,6 +2009,7 @@ export function buildHouse3D(scene, renderer = null) {
   scopeHead.rotation.x = Math.PI / 2 - 0.18;
   scopeHead.position.set(1.05, y6f + 1.26, 10.82);
   furnitureGroup.add(scopeHead);
+  addCollider(6, 0.94, 10.67, 1.16, 10.89);
 
   // East Terrace Outdoor Café Set: Round White Marble Bistro Table + Glowing Hurricane Lantern + 2 Wine Glasses + Teak Lounge Chair!
   const bistroTop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.03, 16), makeSurfaceMat('marble_white', 0.5, 0.5));
@@ -2372,9 +2405,19 @@ export function buildHouse3D(scene, renderer = null) {
   addCollider(1, -26.35, 29908.65, -26.05, 29911.35); // ELV shaft West
   addCollider(1, -26.35, 29908.65, -23.75, 29908.95); // ELV shaft North
   addCollider(1, -26.35, 29911.05, -23.75, 29911.35); // ELV shaft South
+  addCollider(1, -23.95, 29908.65, -23.65, 29909.35); // ELV shaft East-North jamb
+  addCollider(1, -23.95, 29910.65, -23.65, 29911.35); // ELV shaft East-South jamb
   addCollider(1, -14.65, 29909.30, -13.75, 29910.70); // Surface Silo Control Pedestal
+  addCollider(1, 15.25, 29883.75, 15.75, 29884.25);   // Surface NE Windsock Mast
+  [
+    [-11.2, 29888.0], [11.2, 29888.0], [-11.2, 29901.0], [11.2, 29901.0],
+    [-11.2, 29910.0], [11.2, 29910.0], [-11.2, 29919.0], [11.2, 29919.0],
+    [-11.2, 29932.0], [11.2, 29932.0], [0.0, 29887.6], [0.0, 29932.4],
+  ].forEach(([bx, bz]) => {
+    addCollider(1, bx - 0.24, bz - 0.24, bx + 0.24, bz + 0.24); // Surface perimeter warning beacons
+  });
 
-  // B40F (-40) Underground Hangar Perimeter Walls, ELV Shaft, Consoles & Fuel Silos
+  // B40F (-40) Underground Hangar Perimeter Walls, ELV Shaft, 40m Silo Retaining Walls, Lift Towers, Consoles & Fuel Silos
   addCollider(-40, -26.35, 29908.65, -26.05, 29911.35); // ELV shaft West
   addCollider(-40, -26.35, 29908.65, -23.75, 29908.95); // ELV shaft North
   addCollider(-40, -26.35, 29911.05, -23.75, 29911.35); // ELV shaft South
@@ -2383,6 +2426,18 @@ export function buildHouse3D(scene, renderer = null) {
   addCollider(-40, +23.45, 29882.80, +24.10, 29937.20); // Hangar East wall
   addCollider(-40, -23.80, 29882.50, +23.80, 29883.15); // Hangar North wall
   addCollider(-40, -23.80, 29936.85, +23.80, 29937.50); // Hangar South wall
+  addCollider(-40, -10.80, 29888.18, +10.80, 29888.98); // 40m Silo North retaining wall
+  addCollider(-40, -10.80, 29931.02, +10.80, 29931.82); // 40m Silo South retaining wall
+  [
+    [-9.64, 29889.45], [9.64, 29889.45],
+    [-9.64, 29930.55], [9.64, 29930.55],
+  ].forEach(([rx, rz]) => {
+    addCollider(-40, rx - 0.36, rz - 0.36, rx + 0.36, rz + 0.36); // 4 Corner Rack-and-Pinion Lift Towers
+  });
+  for (let z = 29888; z <= 29932; z += 8.8) {
+    addCollider(-40, -23.25, z - 0.35, -22.55, z + 0.35); // West gallery arch portal columns
+    addCollider(-40, +22.55, z - 0.35, +23.25, z + 0.35); // East gallery arch portal columns
+  }
   addCollider(-40, -14.90, 29904.50, -13.50, 29907.50); // Hangar Launch Command Console
   // East 100L Fuel Tanks
   [29904.0, 29910.0, 29916.0].forEach((fz) => {

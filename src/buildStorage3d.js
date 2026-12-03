@@ -78,8 +78,13 @@ export function buildStorage3D(ctx) {
       const end = isH ? wall.x2 : wall.z2;
       const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
       const centerOrtho = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
-      const frontTex = rawWall.extTex || rawWall.texA;
-      const backTex = rawWall.intTex || rawWall.texB;
+      const isMinSide = isH ? rawWall.z1 < 0.2 : rawWall.x1 < 0.2;
+      const frontTex = rawWall.kind === 'ext'
+        ? (isMinSide ? rawWall.extTex : rawWall.intTex)
+        : rawWall.texA;
+      const backTex = rawWall.kind === 'ext'
+        ? (isMinSide ? rawWall.intTex : rawWall.extTex)
+        : rawWall.texB;
 
       const ops = (rawWall.openings || [])
         .map((op) => ({ ...op, pos: isH ? wx(op.pos) : wz(op.pos) }))
@@ -99,8 +104,9 @@ export function buildStorage3D(ctx) {
           }
         }
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
         if (opSill > 0.02) {
           if (isH) {
             addWallBox(staticGroup, op.width, opSill, thick, opMid, baseY + opSill / 2, centerOrtho, frontTex, backTex, 'h');
@@ -109,6 +115,9 @@ export function buildStorage3D(ctx) {
             addWallBox(staticGroup, thick, opSill, op.width, centerOrtho, baseY + opSill / 2, opMid, frontTex, backTex, 'v');
             addCollider(fIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
           }
+        } else if (op.type.startsWith('window')) {
+          if (isH) addCollider(fIdx, op.pos, wall.z1, op.pos + op.width, wall.z2);
+          else addCollider(fIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
         if (opTop < wallH - 0.01) {
           const headH = wallH - opTop;
@@ -147,6 +156,9 @@ export function buildStorage3D(ctx) {
   const stairW = sw.maxX - sw.minX - 0.04;
   const centerX = (sw.minX + sw.maxX) / 2;
 
+  // Ground-anchored concrete landing plinth bridging granite path (Y=-0.26) cleanly up to stair base (Y=0.00)
+  addBox(staticGroup, stairW + 0.08, 0.26, 0.42, concPadMat, centerX, -0.13, sw.bottomZ + 0.14, true);
+
   for (let i = 0; i < steps; i++) {
     const sy = (i + 1) * rise;
     const sz = sw.bottomZ - (i + 0.5) * run;
@@ -161,15 +173,21 @@ export function buildStorage3D(ctx) {
     str.rotation.x = pitchAngle;
     staticGroup.add(str);
   });
-  // Outer East steel stair handrail & safety posts
+  // Outer East steel stair handrail & safety posts (bottom post anchored down to plinth top / ground!)
   const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, slopeLen), mat.darkIron);
   sRail.position.set(sw.maxX - 0.025, y2 / 2 + 0.90, midZ);
   sRail.rotation.x = pitchAngle;
   staticGroup.add(sRail);
   [sw.bottomZ, midZ, sw.topZ].forEach((pz, idx) => {
-    const py = idx === 0 ? 0.0 : (idx === 1 ? y2 / 2 : y2);
-    addBox(staticGroup, 0.035, 0.88, 0.035, mat.darkIron, sw.maxX - 0.025, py + 0.44, pz, false);
+    if (idx === 0) {
+      addBox(staticGroup, 0.035, 1.14, 0.035, mat.darkIron, sw.maxX - 0.025, 0.31, pz, false);
+    } else {
+      const py = idx === 1 ? y2 / 2 : y2;
+      addBox(staticGroup, 0.035, 0.88, 0.035, mat.darkIron, sw.maxX - 0.025, py + 0.44, pz, false);
+    }
   });
+  // Guard under-stair low-headroom zone on 1F (north half beneath sloped treads, leaving south entry clear!)
+  addCollider(1, sw.minX, sw.topZ, sw.maxX, sw.topZ + 0.90);
 
   // 2F Exterior Steel Grating Catwalk Landing (X=7.00..9.40, Z=-1.96..-1.225 at Y=2.12)
   const ld = STORAGE.landing2FWorld;

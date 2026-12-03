@@ -103,16 +103,16 @@ function buildProceduralTextureCanvas(name) {
       ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(20,28,36,0.045)';
       ctx.fillRect(x, y, 2 + rng() * 5, 16 + rng() * 64);
     }
-    // Horizontal lap seam & hex fastener rows
-    [128, 384].forEach((y) => {
+    // Horizontal lap seam & hex fastener rows scaled cleanly to S=256
+    [Math.round(S * 0.25), Math.round(S * 0.75)].forEach((y) => {
       ctx.fillStyle = 'rgba(18,22,28,0.38)';
-      ctx.fillRect(0, y, S, 3);
+      ctx.fillRect(0, y, S, 2.5);
       ctx.fillStyle = 'rgba(220,232,245,0.22)';
-      ctx.fillRect(0, y + 3, S, 2);
+      ctx.fillRect(0, y + 2.5, S, 1.5);
       for (let r = 0; r < ribs; r++) {
         ctx.fillStyle = '#333b44';
         ctx.beginPath();
-        ctx.arc(r * ribW + ribW * 0.32, y - 6, 2.6, 0, Math.PI * 2);
+        ctx.arc(r * ribW + ribW * 0.32, y - 5, 2.0, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -149,29 +149,30 @@ function buildProceduralTextureCanvas(name) {
     for (let i = 0; i < 1200; i++) {
       const x = rng() * S, y = rng() * S;
       ctx.fillStyle = rng() > 0.5 ? 'rgba(210,224,238,0.065)' : 'rgba(18,24,30,0.075)';
-      ctx.fillRect(x, y, 22 + rng() * 90, 1 + rng() * 2);
+      ctx.fillRect(x, y, 16 + rng() * 54, 1 + rng() * 1.5);
     }
-    // Welded armor plate subdivisions (2×2 heavy slabs)
-    const cells = [0, 256];
+    // Welded armor plate subdivisions (2×2 heavy slabs inside S×S)
+    const cell = S / 2;
+    const cells = [0, cell];
+    const offsets = [Math.round(cell * 0.10), Math.round(cell * 0.50), Math.round(cell * 0.90)];
     cells.forEach((cx) => {
       cells.forEach((cy) => {
         ctx.strokeStyle = 'rgba(16,21,27,0.82)';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(cx + 3, cy + 3, 250, 250);
+        ctx.lineWidth = 3;
+        ctx.strokeRect(cx + 2, cy + 2, cell - 4, cell - 4);
         ctx.strokeStyle = 'rgba(186,202,220,0.32)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(cx + 7, cy + 7, 242, 242);
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx + 4.5, cy + 4.5, cell - 9, cell - 9);
         // Heavy recessed corner & edge armor hex bolts
-        const offsets = [22, 128, 234];
         offsets.forEach((ox) => {
-          [22, 234].forEach((oy) => {
+          [offsets[0], offsets[2]].forEach((oy) => {
             ctx.fillStyle = '#20262e';
             ctx.beginPath();
-            ctx.arc(cx + ox, cy + oy, 5.8, 0, Math.PI * 2);
+            ctx.arc(cx + ox, cy + oy, 3.2, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = '#8b99aa';
             ctx.beginPath();
-            ctx.arc(cx + ox - 1.2, cy + oy - 1.2, 3.1, 0, Math.PI * 2);
+            ctx.arc(cx + ox - 0.7, cy + oy - 0.7, 1.7, 0, Math.PI * 2);
             ctx.fill();
           });
         });
@@ -258,8 +259,8 @@ function buildProceduralTextureCanvas(name) {
       ctx.fillRect(0, y0, S, 2.5);
       ctx.fillStyle = 'rgba(240,198,142,0.18)';
       ctx.fillRect(0, y0 + 2.5, S, 1.5);
-      // Staggered vertical plank butt joint
-      const jx = Math.round(((i * 193 + 77) % 420) + 46);
+      // Staggered vertical plank butt joint inside S=256 bounds
+      const jx = Math.round(((i * 97 + 39) % (S - 44)) + 22);
       ctx.fillStyle = 'rgba(42,20,8,0.48)';
       ctx.fillRect(jx, y0, 2, Math.ceil(pH));
     }
@@ -301,26 +302,28 @@ function buildProceduralTextureCanvas(name) {
     ctx.fillRect(0, 0, S, S);
     for (let i = 0; i < 1800; i++) {
       ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.08)';
-      ctx.fillRect(rng() * S, rng() * S, 4 + rng() * 34, 2 + rng() * 4);
+      ctx.fillRect(rng() * S, rng() * S, 4 + rng() * 24, 1.5 + rng() * 2.5);
     }
-    // Reinforced panel bays
+    // Reinforced 2×4 panel bays scaled cleanly to S×S
+    const cellW = S / 2;
+    const cellH = S / 4;
     for (let gy = 0; gy < 4; gy++) {
       for (let gx = 0; gx < 2; gx++) {
-        const px = gx * 256, py = gy * 128;
+        const px = gx * cellW, py = gy * cellH;
         ctx.fillStyle = (gx + gy) % 2 === 0 ? 'rgba(62,74,88,0.28)' : 'rgba(24,30,38,0.28)';
-        ctx.fillRect(px + 6, py + 6, 244, 116);
+        ctx.fillRect(px + 3, py + 3, cellW - 6, cellH - 6);
         ctx.strokeStyle = 'rgba(11,15,20,0.85)';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(px + 3, py + 3, 250, 122);
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(px + 1.5, py + 1.5, cellW - 3, cellH - 3);
         ctx.strokeStyle = 'rgba(154,174,196,0.20)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(px + 7, py + 7, 242, 114);
-        // Heavy hex corner bolts
-        [[px + 18, py + 18], [px + 238, py + 18], [px + 18, py + 110], [px + 238, py + 110]].forEach(([bx, by]) => {
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(px + 4, py + 4, cellW - 8, cellH - 8);
+        // Heavy hex corner bolts inside bay
+        [[px + 10, py + 10], [px + cellW - 10, py + 10], [px + 10, py + cellH - 10], [px + cellW - 10, py + cellH - 10]].forEach(([bx, by]) => {
           ctx.fillStyle = '#141920';
-          ctx.beginPath(); ctx.arc(bx, by, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(bx, by, 3.2, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#6f7e8f';
-          ctx.beginPath(); ctx.arc(bx - 1, by - 1, 3.6, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(bx - 0.6, by - 0.6, 1.8, 0, Math.PI * 2); ctx.fill();
         });
       }
     }
@@ -415,7 +418,9 @@ function buildNormalFromImage(img, strength = 1.5) {
       const gx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
       const gy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
       let nx = -gx * strength;
-      let ny = -gy * strength;
+      // Canvas Y increases downward while OpenGL/Three.js UV V increases upward (flipY=true),
+      // so dH/dV = -gy and outward normal ny = -dH/dV = +gy * strength.
+      let ny = gy * strength;
       const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + 1.0);
       nx *= invLen; ny *= invLen;
       const nz = invLen;
@@ -459,21 +464,29 @@ function ensureBaseTextures(name) {
       return base;
     }
     const url = `./textures/${name}.png`;
-    base = loader.load(url, (loadedTex) => {
-      if (NORMAL_STRENGTH[name] && loadedTex.image) {
-        try {
-          const nBase = buildNormalFromImage(loadedTex.image, NORMAL_STRENGTH[name]);
-          normalBaseCache.set(name, nBase);
-          const cbs = pendingNormalCallbacks.get(name);
-          if (cbs) {
-            cbs.forEach((cb) => cb(nBase));
+    base = loader.load(
+      url,
+      (loadedTex) => {
+        if (NORMAL_STRENGTH[name] && loadedTex.image) {
+          try {
+            const nBase = buildNormalFromImage(loadedTex.image, NORMAL_STRENGTH[name]);
+            normalBaseCache.set(name, nBase);
+            const cbs = pendingNormalCallbacks.get(name);
+            if (cbs) {
+              cbs.forEach((cb) => cb(nBase));
+              pendingNormalCallbacks.delete(name);
+            }
+          } catch (_) {
             pendingNormalCallbacks.delete(name);
           }
-        } catch (_) {
-          // Safe fallback if canvas readback restricted
         }
-      }
-    });
+      },
+      undefined,
+      () => {
+        // Release pending material callbacks on load error to prevent memory leaks
+        pendingNormalCallbacks.delete(name);
+      },
+    );
     base.colorSpace = THREE.SRGBColorSpace;
     base.minFilter = THREE.LinearMipmapLinearFilter;
     base.anisotropy = 4;
@@ -500,7 +513,7 @@ export function loadTex(name, repeatX = 1, repeatY = 1, options = {}) {
   return tex;
 }
 
-export function attachNormalMap(mat, name, rx, ry, clamp) {
+export function attachNormalMap(mat, name, rx, ry, clamp, rotation = 0) {
   if (!NORMAL_STRENGTH[name]) return;
   const apply = (nBase) => {
     const nt = nBase.clone();
@@ -509,6 +522,10 @@ export function attachNormalMap(mat, name, rx, ry, clamp) {
     nt.wrapS = wrap;
     nt.wrapT = wrap;
     nt.repeat.set(rx, ry);
+    if (rotation) {
+      nt.center.set(0.5, 0.5);
+      nt.rotation = rotation;
+    }
     mat.normalMap = nt;
     mat.normalScale = new THREE.Vector2(0.72, 0.72);
     mat.needsUpdate = true;
@@ -620,6 +637,10 @@ export const TILE_SCALE = {
   iron_shutter_slat: 1.20,
   container_corrugated: 1.60,
   secret_cedar_plank: 1.40,
+  airship_composite_hull: 2.20,
+  silo_blast_armor: 2.40,
+  silo_hazard_deck: 2.60,
+  airship_cabin_teak: 1.45,
 };
 
 export const MAT_PRESETS = {
@@ -673,43 +694,63 @@ export const MAT_PRESETS = {
   iron_shutter_slat: { roughness: 0.44, metalness: 0.52 },
   container_corrugated: { roughness: 0.50, metalness: 0.62 },
   secret_cedar_plank: { roughness: 0.46, metalness: 0.02 },
+  airship_composite_hull: { roughness: 0.34, metalness: 0.22 },
+  silo_blast_armor: { roughness: 0.44, metalness: 0.62 },
+  silo_hazard_deck: { roughness: 0.62, metalness: 0.30 },
+  airship_cabin_teak: { roughness: 0.38, metalness: 0.06 },
 };
+
+function colorCacheHex(col) {
+  if (col && col.isColor) return col.getHexString();
+  if (typeof col === 'number' && Number.isFinite(col)) return (col >>> 0).toString(16).padStart(6, '0');
+  try {
+    return new THREE.Color(col).getHexString();
+  } catch {
+    return 'ffffff';
+  }
+}
 
 export function makeSurfaceMat(texName, wMeters, hMeters, extra = {}) {
   const scale = TILE_SCALE[texName] || 1.0;
-  const q = (v) => Math.max(0.25, Math.round(v * 4) / 4);
-  const rx = extra.clamp ? 1 : q(wMeters / scale);
-  const ry = extra.clamp ? 1 : q(hMeters / scale);
+  const q = (v) => (Number.isFinite(v) && v > 0 ? Math.max(0.25, Math.round(v * 4) / 4) : 1.0);
+  const clamp = Boolean(extra.clamp);
+  const rx = clamp ? 1 : q((Number.isFinite(wMeters) && wMeters > 0 ? wMeters : scale) / scale);
+  const ry = clamp ? 1 : q((Number.isFinite(hMeters) && hMeters > 0 ? hMeters : scale) / scale);
   const preset = MAT_PRESETS[texName] || { roughness: 0.72, metalness: 0.02 };
   const roughness = extra.roughness ?? preset.roughness;
   const metalness = extra.metalness ?? preset.metalness;
-  const colorHex = extra.color ?? 0xffffff;
+  const colorVal = extra.color ?? 0xffffff;
+  const colorKey = colorCacheHex(colorVal);
   const side = extra.side ?? THREE.FrontSide;
-  const cacheKey = `surf|${texName}|${rx}|${ry}|${roughness}|${metalness}|${colorHex}|${side}|${extra.clamp ? 1 : 0}`;
+  const rotation = Number.isFinite(extra.rotation) ? extra.rotation : 0;
+  const opacity = Number.isFinite(extra.opacity) ? extra.opacity : 1.0;
+  const depthWrite = extra.depthWrite ?? true;
+  const cacheKey = `surf|${texName}|${rx}|${ry}|${roughness}|${metalness}|${colorKey}|${side}|${clamp ? 1 : 0}|${rotation}|${opacity}|${depthWrite ? 1 : 0}`;
 
   if (!extra.noCache && !extra.emissive && !extra.transparent && materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey);
   }
 
-  const tex = loadTex(texName, rx, ry, extra);
+  const tex = loadTex(texName, rx, ry, { ...extra, clamp, rotation });
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness,
     metalness,
-    color: colorHex,
+    color: colorVal,
     side,
     transparent: extra.transparent ?? false,
-    opacity: extra.opacity ?? 1.0,
+    opacity,
+    depthWrite,
     emissive: extra.emissive ? new THREE.Color(extra.emissive) : new THREE.Color(0x000000),
     emissiveIntensity: extra.emissiveIntensity ?? 0,
   });
-  attachNormalMap(mat, texName, rx, ry, Boolean(extra.clamp));
+  attachNormalMap(mat, texName, rx, ry, clamp, rotation);
   mat.userData.batchTex = {
     name: texName,
     rx,
     ry,
-    clamp: Boolean(extra.clamp),
-    rotation: extra.rotation || 0,
+    clamp,
+    rotation,
   };
 
   if (!extra.noCache && !extra.emissive && !extra.transparent) {
@@ -721,22 +762,34 @@ export function makeSurfaceMat(texName, wMeters, hMeters, extra = {}) {
 export function makeFrontMat(texName, extra = {}) {
   const roughness = extra.roughness ?? 0.45;
   const metalness = extra.metalness ?? 0.05;
-  const colorHex = extra.color ?? 0xffffff;
-  const cacheKey = `front|${texName}|${roughness}|${metalness}|${colorHex}|${extra.transparent ? 1 : 0}`;
+  const colorVal = extra.color ?? 0xffffff;
+  const colorKey = colorCacheHex(colorVal);
+  const side = extra.side ?? THREE.FrontSide;
+  const transparent = extra.transparent ?? false;
+  const opacity = Number.isFinite(extra.opacity) ? extra.opacity : 1.0;
+  const depthWrite = extra.depthWrite ?? true;
+  const clamp = extra.clamp ?? true;
+  const rotation = Number.isFinite(extra.rotation) ? extra.rotation : 0;
+  const emissiveKey = extra.emissive ? colorCacheHex(extra.emissive) : '000000';
+  const emissiveIntensity = extra.emissiveIntensity ?? 0;
+  const cacheKey = `front|${texName}|${roughness}|${metalness}|${colorKey}|${side}|${transparent ? 1 : 0}|${opacity}|${depthWrite ? 1 : 0}|${clamp ? 1 : 0}|${rotation}|${emissiveKey}|${emissiveIntensity}`;
   if (!extra.noCache && materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey);
   }
-  const tex = loadTex(texName, 1, 1, { clamp: true, ...extra });
+  const tex = loadTex(texName, 1, 1, { ...extra, clamp, rotation });
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness,
     metalness,
-    color: colorHex,
-    side: extra.side ?? THREE.FrontSide,
-    transparent: extra.transparent ?? false,
-    opacity: extra.opacity ?? 1.0,
+    color: colorVal,
+    side,
+    transparent,
+    opacity,
+    depthWrite,
+    emissive: extra.emissive ? new THREE.Color(extra.emissive) : new THREE.Color(0x000000),
+    emissiveIntensity,
   });
-  attachNormalMap(mat, texName, 1, 1, true);
+  attachNormalMap(mat, texName, 1, 1, clamp, rotation);
   if (!extra.noCache) materialCache.set(cacheKey, mat);
   return mat;
 }

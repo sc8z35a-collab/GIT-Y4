@@ -264,8 +264,9 @@ export function buildAnnex3D(ctx) {
         }
 
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
 
         if (opSill > 0.02) {
           if (isH) {
@@ -598,6 +599,7 @@ export function buildAnnex3D(ctx) {
   addCollider(1, wx(0.45), wz(0.18), wx(2.05), wz(0.90));
   addBox(furnitureGroup, 0.03, 0.85, 1.15, makeSurfaceMat('cork_board', 1.15, 0.85), wx(0.18), 1.38, wz(1.25), false);
   addBox(furnitureGroup, 0.48, 0.48, 0.48, crateMat, wx(0.46), 0.24, wz(1.80), true);
+  addCollider(1, wx(0.20), wz(1.54), wx(0.72), wz(2.06));
 
   addBox(furnitureGroup, 0.95, 0.80, 0.48, makeFrontMat('furniture_vanity_base'), wx(3.55), 0.40, wz(2.02), true);
   addBox(furnitureGroup, 0.98, 0.04, 0.50, makeSurfaceMat('marble_white', 0.98, 0.50), wx(3.55), 0.82, wz(2.02), false);
@@ -607,10 +609,11 @@ export function buildAnnex3D(ctx) {
   addCollider(1, wx(3.30), wz(3.18), wx(3.82), wz(3.90));
   addBox(furnitureGroup, 0.03, 1.55, 0.03, mat.chrome, wx(4.78), 1.25, wz(3.10), false);
 
-  addBox(staticGroup, 0.03, 1.35, 2.05, makeSurfaceMat('tile_caramel_brick', 2.05, 1.35), wx(4.83), 1.45, wz(5.15), false);
-  addBox(furnitureGroup, 0.62, 0.84, 1.95, makeSurfaceMat('furniture_kitchen_cab', 1.95, 0.84), wx(4.52), 0.42, wz(5.15), true);
-  addBox(furnitureGroup, 0.64, 0.04, 1.98, makeSurfaceMat('marble_white', 1.98, 0.64), wx(4.52), 0.86, wz(5.15), false);
-  addCollider(1, wx(4.18), wz(4.14), wx(4.85), wz(6.16));
+  // Cafe kitchen counter & backsplash tucked strictly North of courtyard window WA1-4 (lz=5.45..6.90)!
+  addBox(staticGroup, 0.03, 1.35, 1.34, makeSurfaceMat('tile_caramel_brick', 1.34, 1.35), wx(4.83), 1.45, wz(4.74), false);
+  addBox(furnitureGroup, 0.62, 0.84, 1.32, makeSurfaceMat('furniture_kitchen_cab', 1.32, 0.84), wx(4.52), 0.42, wz(4.74), true);
+  addBox(furnitureGroup, 0.64, 0.04, 1.34, makeSurfaceMat('marble_white', 1.34, 0.64), wx(4.52), 0.86, wz(4.74), false);
+  addCollider(1, wx(4.18), wz(4.06), wx(4.85), wz(5.42));
   addBox(furnitureGroup, 0.86, 0.04, 1.18, mat.oak, wx(2.85), 0.73, wz(5.85), true);
   [[-0.35, -0.48], [0.35, -0.48], [-0.35, 0.48], [0.35, 0.48]].forEach(([dx, dz]) => {
     addBox(furnitureGroup, 0.04, 0.71, 0.04, mat.darkIron, wx(2.85) + dx, 0.355, wz(5.85) + dz, false);
@@ -667,10 +670,14 @@ export function buildAnnex3D(ctx) {
   addCollider(2, wx(4.28), wz(5.95), wx(4.85), wz(7.55));
 
   // --- Annex 3F (Y = 5.50 — 6 Rooms + 3× 1.0m × 1.6m Balconies) ---
-  // A301 NW Mini Study
+  // A301 NW Mini Study (with steel trestle legs & chair collider)
   addBox(furnitureGroup, 1.15, 0.04, 0.52, mat.oak, wx(0.85), y3 + 0.72, wz(0.45), true);
+  [0.34, 1.36].forEach((lx) => {
+    addBox(furnitureGroup, 0.04, 0.70, 0.46, mat.darkIron, wx(lx), y3 + 0.35, wz(0.45), false);
+  });
   addBox(furnitureGroup, 0.42, 0.42, 0.42, denimMat, wx(0.85), y3 + 0.21, wz(1.02), true);
   addCollider(3, wx(0.24), wz(0.18), wx(1.46), wz(0.74));
+  addCollider(3, wx(0.62), wz(0.80), wx(1.08), wz(1.24));
   // A302 NE Forest Guest Room (leaves clear path to North Balcony DA3-B1!)
   addBox(furnitureGroup, 1.10, 0.22, 1.78, mat.oak, wx(4.24), y3 + 0.11, wz(1.18), true);
   addBox(furnitureGroup, 1.04, 0.18, 1.72, makeSurfaceMat('fabric_floral_quilt', 1.04, 1.72), wx(4.24), y3 + 0.30, wz(1.18), true);
@@ -682,8 +689,11 @@ export function buildAnnex3D(ctx) {
   addBox(furnitureGroup, 0.68, 0.30, 0.68, mat.walnut, wx(3.65), y3 + 0.15, wz(4.30), true);
   addBox(furnitureGroup, 0.48, 0.06, 0.48, makeFrontMat('zabuton_red'), wx(2.96), y3 + 0.048, wz(4.30), false);
   addCollider(3, wx(3.28), wz(3.94), wx(4.02), wz(4.66));
-  // A305 SW Forest Atelier (leaves clear path to West Balcony DA3-B2!)
+  // A305 SW Forest Atelier (with steel trestle legs; leaves clear path to West Balcony DA3-B2!)
   addBox(furnitureGroup, 1.15, 0.04, 0.55, mat.oak, wx(1.65), y3 + 0.74, wz(7.52), true);
+  [1.14, 2.16].forEach((lx) => {
+    addBox(furnitureGroup, 0.04, 0.72, 0.48, mat.darkIron, wx(lx), y3 + 0.36, wz(7.52), false);
+  });
   addBox(furnitureGroup, 0.03, 0.75, 1.05, makeSurfaceMat('cork_board', 1.05, 0.75), wx(2.33), y3 + 1.38, wz(6.75), false);
   addCollider(3, wx(1.04), wz(7.22), wx(2.26), wz(7.82));
   // A306 SE Sky Salon (leaves clear path to South Balcony DA3-B3!)
@@ -696,6 +706,7 @@ export function buildAnnex3D(ctx) {
   // AR01 NW Stargaze Nook
   addBox(furnitureGroup, 0.54, 0.07, 0.54, denimMat, wx(0.95), attY + 0.045, wz(0.65), false);
   addBox(furnitureGroup, 0.42, 0.36, 0.42, crateMat, wx(0.45), attY + 0.18, wz(0.45), false);
+  addCollider(4, wx(0.22), wz(0.22), wx(0.68), wz(0.68));
   // AR02 NE Archive Room
   addBox(furnitureGroup, 0.58, 0.54, 0.58, crateMat, wx(4.35), attY + 0.27, wz(0.75), true);
   addBox(furnitureGroup, 0.52, 0.48, 0.52, crateMat, wx(4.32), attY + 0.78, wz(0.78), true);

@@ -127,6 +127,7 @@ export function buildGarage3D(ctx) {
   const gateX2 = 6.65;
   const gateW = gateX2 - gateX1; // 5.80m
   const gateH = 4.22;
+  const bollardObstacles = [];
   [0.12, D - 0.12].forEach((ez, endIdx) => {
     // Left pier (0..0.85)
     addCorrugatedSegment(gateX1, wallH, 0.24, gateX1 / 2, y0 + wallH / 2, ez);
@@ -139,40 +140,67 @@ export function buildGarage3D(ctx) {
       const jambOff = gx === gateX1 ? 0.04 : -0.04;
       addGBox(gStatic, 0.08, gateH, 0.28, steelBeamMat, gx + jambOff, y0 + gateH / 2, ez, false);
       const bollardZ = endIdx === 0 ? -0.35 : D + 0.35;
+      const bollardX = gx + (gx < 3 ? -0.18 : 0.18);
       const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.92, 10), safetyYellowMat);
-      bollard.position.set(ox + gx + (gx < 3 ? -0.18 : 0.18), y0 + 0.46, oz + bollardZ);
+      bollard.position.set(ox + bollardX, y0 + 0.46, oz + bollardZ);
       gStatic.add(bollard);
+      bollardObstacles.push({
+        minX: ox + bollardX - 0.10, maxX: ox + bollardX + 0.10,
+        minZ: oz + bollardZ - 0.10, maxZ: oz + bollardZ + 0.10,
+      });
     });
     // Cylindrical galvanized shutter housing drum box right above doorway
     addGBox(gStatic, gateW + 0.24, 0.34, 0.32, steelBeamMat, (gateX1 + gateX2) / 2, y0 + gateH + 0.08, ez + (endIdx === 0 ? 0.30 : -0.30), false);
 
-    // Motorized Rolling Steel Overhead Shutter Leaf (auto-opens upward for protagonist & vehicles!)
+    // Motorized Rolling Steel Overhead Shutter Leaf (coils smoothly into overhead drum — zero roof breakthrough!)
     const doorId = endIdx === 0 ? 'DG-N' : 'DG-S';
     const shutterPivot = new THREE.Group();
-    shutterPivot.position.set(ox + (gateX1 + gateX2) / 2, y0 + gateH / 2, oz + ez);
+    const closedY = y0 + gateH / 2;
+    const openLiftY = gateH - 0.22;
+    const fullLeafH = gateH - 0.04;
+    const topPinY = y0 + gateH;
+    shutterPivot.position.set(ox + (gateX1 + gateX2) / 2, closedY, oz + ez);
     gDynamic.add(shutterPivot);
 
     const shutterMat = makeSurfaceMat('iron_shutter_slat', gateW, gateH);
-    const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, gateH - 0.04, 0.07), shutterMat);
+    const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, fullLeafH, 0.07), shutterMat);
     shutterMesh.castShadow = true;
     shutterMesh.receiveShadow = true;
     shutterMesh.userData.doorId = doorId;
     shutterPivot.add(shutterMesh);
-    // Yellow/black safety bottom edge bar on shutter
+    // Yellow/black safety bottom edge bar rides upward cleanly with the curtain bottom
     const bottomBar = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, 0.14, 0.09), safetyYellowMat);
-    bottomBar.position.set(0, -gateH / 2 + 0.09, 0);
+    bottomBar.position.set(0, -fullLeafH / 2 + 0.07, 0);
     shutterPivot.add(bottomBar);
+
+    let actualPivotY = closedY;
+    Object.defineProperty(shutterPivot.position, 'y', {
+      configurable: true,
+      enumerable: true,
+      get() { return actualPivotY; },
+      set(val) {
+        const openFrac = Math.max(0, Math.min(1, (val - closedY) / openLiftY));
+        const scaleY = Math.max(0.03, 1.0 - openFrac * 0.95);
+        const curH = fullLeafH * scaleY;
+        actualPivotY = topPinY - curH * 0.5;
+        shutterMesh.scale.y = scaleY;
+        bottomBar.position.y = -curH * 0.5 + 0.07;
+        shutterMesh.updateMatrix();
+        bottomBar.updateMatrix();
+      },
+    });
 
     interactiveDoors.push({
       id: doorId,
       floor: 1,
+      building: 'garage',
       isGarageGate: true,
       kind: 'rollup',
       label: endIdx === 0 ? '北大型車庫シャッター' : '南大型車庫シャッター',
       pivot: shutterPivot,
       mesh: shutterMesh,
-      closedY: y0 + gateH / 2,
-      openLiftY: gateH - 0.22,
+      closedY,
+      openLiftY,
       isOpen: false,
       progress: 0,
       collider: {
@@ -190,6 +218,10 @@ export function buildGarage3D(ctx) {
   addCorrugatedSegment(0.24, 3.30, pedZ1 - 0.24, 0.12, y0 + 1.65, 0.24 + (pedZ1 - 0.24) / 2);
   addCorrugatedSegment(0.24, 3.30 - pedH, pedZ2 - pedZ1, 0.12, y0 + pedH + (3.30 - pedH) / 2, (pedZ1 + pedZ2) / 2);
   addCorrugatedSegment(0.24, 3.30, D - 0.24 - pedZ2, 0.12, y0 + 1.65, pedZ2 + (D - 0.24 - pedZ2) / 2);
+  // Steel jamb & lintel frame around pedestrian door DG-W
+  addGBox(gStatic, 0.28, pedH - 0.05, 0.05, steelBeamMat, 0.12, y0 + (pedH - 0.05) / 2, pedZ1 + 0.025, false);
+  addGBox(gStatic, 0.28, pedH - 0.05, 0.05, steelBeamMat, 0.12, y0 + (pedH - 0.05) / 2, pedZ2 - 0.025, false);
+  addGBox(gStatic, 0.28, 0.05, pedZ2 - pedZ1, steelBeamMat, 0.12, y0 + pedH - 0.025, (pedZ1 + pedZ2) / 2, false);
   // Upper clerestory translucent polycarbonate daylight band along West wall (y0+3.30..y0+3.95)
   addGBox(gStatic, 0.06, 0.65, D - 0.60, skylightMat, 0.12, y0 + 3.62, D / 2, false);
   addCorrugatedSegment(0.24, wallH - 3.95, D - 0.48, 0.12, y0 + 3.95 + (wallH - 3.95) / 2, D / 2);
@@ -213,6 +245,7 @@ export function buildGarage3D(ctx) {
   interactiveDoors.push({
     id: 'DG-W',
     floor: 1,
+    building: 'garage',
     kind: 'swing',
     label: '車庫スチール通用扉',
     pivot: pedPivot,
@@ -229,7 +262,7 @@ export function buildGarage3D(ctx) {
   addGBox(gStatic, 0.06, 0.65, D - 0.60, skylightMat, W - 0.12, y0 + 3.62, D / 2, false);
   addCorrugatedSegment(0.24, wallH - 3.95, D - 0.48, W - 0.12, y0 + 3.95 + (wallH - 3.95) / 2, D / 2);
 
-  // 4. Industrial High-Bay LED Lighting Fixtures + Practical Lights
+  // 4. Industrial High-Bay LED Lighting Fixtures + Practical Lights (tagged building='garage' for GPU budget!)
   const lightCoords = [
     [3.4, 4.0], [3.4, 10.0], [3.4, 16.0],
     [7.8, 3.5], [7.8, 12.0],
@@ -238,23 +271,25 @@ export function buildGarage3D(ctx) {
     addGBox(gStatic, 0.55, 0.08, 0.55, steelBeamMat, lx, yTop - 0.26, lz, false);
     addGBox(gStatic, 0.46, 0.03, 0.46, highBayLedMat, lx, yTop - 0.31, lz, false);
     if (idx === 1 || idx === 3) {
-      const pt = new THREE.PointLight(0xeef5ff, 2.2, 16.0, 1.55);
+      const pt = new THREE.PointLight(0xeef5ff, 0, 16.0, 1.55);
       pt.position.set(ox + lx, yTop - 0.50, oz + lz);
+      pt.visible = false;
+      pt.userData.building = 'garage';
       garageRoot.add(pt);
       interiorLights.push({ name: `Garage_HB_${idx}`, floor: 1, zone: 'garage', light: pt, baseInt: 2.2 });
     }
   });
 
   // 5. Authentic Warehouse Mechanic Workshop Props (NE Corner: lx = 6.2..9.65, lz = 0.4..5.6)
-  // Heavy Steel Mechanic Workbench + Butcher-Block Top + Vise
-  addGBox(gStatic, 0.85, 0.06, 3.20, mat.oak, 9.28, y0 + 0.90, 2.40, true);
-  [0.95, 2.40, 3.85].forEach((bz) => {
+  // Heavy Steel Mechanic Workbench + Butcher-Block Top + Vise (lz = 1.10..4.00 — strictly clear of NE pallet rack lz=0.26..0.98!)
+  addGBox(gStatic, 0.85, 0.06, 2.90, mat.oak, 9.28, y0 + 0.90, 2.55, true);
+  [1.25, 2.55, 3.85].forEach((bz) => {
     addGBox(gStatic, 0.78, 0.88, 0.08, steelBeamMat, 9.28, y0 + 0.44, bz, false);
   });
-  addGBox(gStatic, 0.80, 0.04, 3.12, steelBeamMat, 9.28, y0 + 0.26, 2.40, false);
-  addGBox(gStatic, 0.22, 0.18, 0.26, blueCompMat, 8.98, y0 + 1.02, 1.45, false); // Bench vise
+  addGBox(gStatic, 0.80, 0.04, 2.82, steelBeamMat, 9.28, y0 + 0.26, 2.55, false);
+  addGBox(gStatic, 0.22, 0.18, 0.26, blueCompMat, 8.98, y0 + 1.02, 1.65, false); // Bench vise
   // Wall Pegboard Tool Rack above Workbench
-  addGBox(gStatic, 0.04, 1.15, 2.95, makeSurfaceMat('pegboard_wood', 2.95, 1.15), 9.72, y0 + 1.72, 2.40, false);
+  addGBox(gStatic, 0.04, 1.15, 2.75, makeSurfaceMat('pegboard_wood', 2.75, 1.15), 9.72, y0 + 1.72, 2.55, false);
 
   // Red Rolling Mechanic Tool Chest
   addGBox(gStatic, 0.62, 1.05, 1.12, redChestMat, 9.32, y0 + 0.56, 4.75, true);
@@ -268,18 +303,18 @@ export function buildGarage3D(ctx) {
   compTank.castShadow = true;
   gStatic.add(compTank);
 
-  // 4-Tier Heavy Industrial Pallet / Parts Racking along North-East wall (lx = 6.9..9.6, lz = 0.55)
-  addGBox(gStatic, 2.45, 0.05, 0.72, steelBeamMat, 8.05, y0 + 0.50, 0.62, false);
-  addGBox(gStatic, 2.45, 0.05, 0.72, steelBeamMat, 8.05, y0 + 1.25, 0.62, false);
-  addGBox(gStatic, 2.45, 0.05, 0.72, steelBeamMat, 8.05, y0 + 2.05, 0.62, false);
-  [6.85, 8.05, 9.25].forEach((rx) => {
+  // 4-Tier Heavy Industrial Pallet / Parts Racking along North-East wall (lx = 6.75..8.79, lz = 0.26..0.98 — cleanly West of East workbench!)
+  addGBox(gStatic, 2.04, 0.05, 0.72, steelBeamMat, 7.77, y0 + 0.50, 0.62, false);
+  addGBox(gStatic, 2.04, 0.05, 0.72, steelBeamMat, 7.77, y0 + 1.25, 0.62, false);
+  addGBox(gStatic, 2.04, 0.05, 0.72, steelBeamMat, 7.77, y0 + 2.05, 0.62, false);
+  [6.78, 7.77, 8.76].forEach((rx) => {
     addGBox(gStatic, 0.07, 2.45, 0.72, steelBeamMat, rx, y0 + 1.22, 0.62, false);
   });
   // Crates & spare parts boxes on racks
-  addGBox(gStatic, 0.58, 0.42, 0.52, makeSurfaceMat('crate_wood', 0.58, 0.42), 7.42, y0 + 0.74, 0.62, false);
-  addGBox(gStatic, 0.58, 0.42, 0.52, makeSurfaceMat('crate_wood', 0.58, 0.42), 8.62, y0 + 0.74, 0.62, false);
-  addGBox(gStatic, 0.62, 0.46, 0.50, redChestMat, 7.45, y0 + 1.50, 0.62, false);
-  addGBox(gStatic, 0.54, 0.38, 0.48, safetyYellowMat, 8.55, y0 + 1.46, 0.62, false);
+  addGBox(gStatic, 0.58, 0.42, 0.52, makeSurfaceMat('crate_wood', 0.58, 0.42), 7.28, y0 + 0.74, 0.62, false);
+  addGBox(gStatic, 0.58, 0.42, 0.52, makeSurfaceMat('crate_wood', 0.58, 0.42), 8.26, y0 + 0.74, 0.62, false);
+  addGBox(gStatic, 0.62, 0.46, 0.50, redChestMat, 7.30, y0 + 1.50, 0.62, false);
+  addGBox(gStatic, 0.54, 0.38, 0.48, safetyYellowMat, 8.24, y0 + 1.46, 0.62, false);
 
   // Industrial Steel Oil Drums & Spare Giant Off-Road Tires along SE wall
   [16.6, 17.35, 18.1].forEach((dz, i) => {
@@ -309,10 +344,12 @@ export function buildGarage3D(ctx) {
     { minX: ox, maxX: ox + 0.28, minZ: oz + pedZ2, maxZ: oz + D },
     // East solid wall
     { minX: ox + W - 0.28, maxX: ox + W, minZ: oz, maxZ: oz + D },
-    // NE workshop bench + shelves + compressor + SE drums/tires
-    { minX: ox + 6.75, maxX: ox + W - 0.24, minZ: oz + 0.24, maxZ: oz + 1.05 },
-    { minX: ox + 8.78, maxX: ox + W - 0.24, minZ: oz + 0.80, maxZ: oz + 6.20 },
+    // NE workshop rack + bench + tool chest + compressor + SE drums/tires
+    { minX: ox + 6.72, maxX: ox + 8.82, minZ: oz + 0.24, maxZ: oz + 1.02 },
+    { minX: ox + 8.82, maxX: ox + W - 0.24, minZ: oz + 1.08, maxZ: oz + 6.10 },
     { minX: ox + 8.90, maxX: ox + W - 0.24, minZ: oz + 13.0, maxZ: oz + 18.7 },
+    // 4 exterior yellow hazard bumper bollards flanking DG-N / DG-S
+    ...bollardObstacles,
   ];
   vehicleWallObstacles.forEach((b) => addCollider(1, b.minX, b.minZ, b.maxX, b.maxZ));
 

@@ -248,16 +248,16 @@ export const CAMPER_1F = {
     {
       id: 'WC_COR_WN', axis: 'v', x1: 1.03, z1: 1.25, x2: 1.07, z2: 2.17, kind: 'int', wallH: 1.98, texA: 'wainscot_wood', texB: 'wood_slats',
       openings: [
-        { id: 'DC-02', type: 'door_pocket', pos: 1.42, width: 0.56, height: 1.88, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DC-02 座席室引戸' },
+        { id: 'DC-02', type: 'door_swing', pos: 1.30, width: 0.52, height: 1.88, sill: 0, tex: 'door_oak', hinge: 'left', swingDir: -1, label: 'DC-02 座席室扉' },
       ],
     },
     {
       id: 'WC_COR_WS', axis: 'v', x1: 1.03, z1: 2.81, x2: 1.07, z2: 7.43, kind: 'int', wallH: 1.98, texA: 'panel_white_vert', texB: 'wood_slats',
       openings: [
-        { id: 'DC-03', type: 'door_pocket', pos: 2.97, width: 0.56, height: 1.88, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DC-03 キッチン引戸' },
-        { id: 'DC-04', type: 'door_pocket', pos: 3.81, width: 0.56, height: 1.88, sill: 0, tex: 'door_white', slideDir: -1, label: 'DC-04 お風呂引戸' },
-        { id: 'DC-05', type: 'door_pocket', pos: 4.61, width: 0.56, height: 1.88, sill: 0, tex: 'door_glass_white', slideDir: -1, label: 'DC-05 シャワー室引戸' },
-        { id: 'DC-06', type: 'door_pocket', pos: 5.39, width: 0.56, height: 1.88, sill: 0, tex: 'door_white', slideDir: -1, label: 'DC-06 トイレ引戸' },
+        { id: 'DC-03', type: 'door_swing', pos: 2.97, width: 0.52, height: 1.88, sill: 0, tex: 'door_oak', hinge: 'right', swingDir: -1, label: 'DC-03 キッチン扉' },
+        { id: 'DC-04', type: 'door_swing', pos: 3.85, width: 0.48, height: 1.88, sill: 0, tex: 'door_white', hinge: 'left', swingDir: -1, label: 'DC-04 お風呂扉' },
+        { id: 'DC-05', type: 'door_swing', pos: 4.63, width: 0.52, height: 1.88, sill: 0, tex: 'door_glass_white', hinge: 'left', swingDir: -1, label: 'DC-05 シャワー室扉' },
+        { id: 'DC-06', type: 'door_swing', pos: 5.41, width: 0.52, height: 1.88, sill: 0, tex: 'door_white', hinge: 'left', swingDir: -1, label: 'DC-06 トイレ扉' },
         { id: 'DC-10', type: 'door_pocket', pos: 6.12, width: 0.52, height: 1.88, sill: 0, tex: 'exterior_siding_grey', slideDir: 1, label: 'DC-10 シェルター装甲引戸' },
       ],
     },
@@ -265,22 +265,22 @@ export const CAMPER_1F = {
     {
       id: 'WC_COR_EN', axis: 'v', x1: 1.63, z1: 1.25, x2: 1.67, z2: 2.09, kind: 'int', wallH: 1.98, texA: 'wood_slats', texB: 'panel_white_vert',
       openings: [
-        { id: 'DC-11', type: 'door_pocket', pos: 1.37, width: 0.56, height: 1.88, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DC-11 通信・ナビ室引戸' },
+        { id: 'DC-11', type: 'door_swing', pos: 1.37, width: 0.52, height: 1.88, sill: 0, tex: 'door_oak', hinge: 'left', swingDir: 1, label: 'DC-11 通信・ナビ室扉' },
       ],
     },
     {
       id: 'WC_COR_EM', axis: 'v', x1: 1.63, z1: 2.09, x2: 1.67, z2: 5.25, kind: 'int', wallH: 2.45, texA: 'wood_slats', texB: 'panel_white_vert',
       openings: [
-        { id: 'DC-08', type: 'door_pocket', pos: 2.19, width: 0.56, height: 1.92, sill: 0, tex: 'door_oak', slideDir: -1, label: 'DC-08 クローゼット引戸' },
-        { id: 'DC-09', type: 'door_pocket', pos: 3.01, width: 0.56, height: 1.92, sill: 0, tex: 'door_walnut', slideDir: -1, label: 'DC-09 保管室引戸' },
-        { id: 'DC-12', type: 'door_pocket', pos: 3.83, width: 0.56, height: 1.92, sill: 0, tex: 'door_white', slideDir: -1, label: 'DC-12 ランドリー引戸' },
-        { id: 'DC-13', type: 'door_pocket', pos: 4.61, width: 0.56, height: 1.92, sill: 0, tex: 'exterior_siding_grey', slideDir: -1, label: 'DC-13 発電・蓄電池室引戸' },
+        { id: 'DC-08', type: 'door_swing', pos: 2.24, width: 0.50, height: 1.92, sill: 0, tex: 'door_oak', hinge: 'right', swingDir: 1, label: 'DC-08 クローゼット扉' },
+        { id: 'DC-09', type: 'door_swing', pos: 3.03, width: 0.52, height: 1.92, sill: 0, tex: 'door_walnut', hinge: 'left', swingDir: 1, label: 'DC-09 保管室扉' },
+        { id: 'DC-12', type: 'door_swing', pos: 3.85, width: 0.50, height: 1.92, sill: 0, tex: 'door_white', hinge: 'left', swingDir: 1, label: 'DC-12 ランドリー扉' },
+        { id: 'DC-13', type: 'door_swing', pos: 4.63, width: 0.52, height: 1.92, sill: 0, tex: 'exterior_siding_grey', hinge: 'left', swingDir: 1, label: 'DC-13 発電・蓄電池室扉' },
       ],
     },
     {
       id: 'WC_COR_ES', axis: 'v', x1: 1.63, z1: 5.25, x2: 1.67, z2: 7.43, kind: 'int', wallH: 1.98, texA: 'wood_slats', texB: 'wainscot_wood',
       openings: [
-        { id: 'DC-14', type: 'door_pocket', pos: 5.39, width: 0.56, height: 1.88, sill: 0, tex: 'door_white', slideDir: -1, label: 'DC-14 応急・工作室引戸' },
+        { id: 'DC-14', type: 'door_swing', pos: 5.41, width: 0.52, height: 1.88, sill: 0, tex: 'door_white', hinge: 'left', swingDir: 1, label: 'DC-14 応急・工作室扉' },
         { id: 'DC-07', type: 'door_pocket', pos: 6.12, width: 0.52, height: 1.88, sill: 0, tex: 'door_walnut', slideDir: 1, label: 'DC-07 1F寝室引戸' },
       ],
     },

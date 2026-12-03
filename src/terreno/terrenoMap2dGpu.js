@@ -100,15 +100,24 @@ void main() {
   vec4 dem = sampleDemBicubic(tc);
   float hMacro = dem.r;
   float wetness = dem.g;
-  // Read uncorrupted lake surface plane from nearest texel (prevents -1e6 sentinel bleed across lake shores!)
-  ivec2 nearestCell = ivec2(clamp(floor(tc + 0.5), vec2(0.0), uDemSize - 1.0));
-  float natWaterY = texelFetch(uGeoTex, nearestCell, 0).b;
+  // Take 2x2 max of lake surface plane over surrounding cells (eliminates 117m square shoreline stairsteps & preserves smooth flood expansion without -1e6 sentinel bleed!)
+  ivec2 maxCell = ivec2(uDemSize) - ivec2(1);
+  ivec2 c00 = clamp(ivec2(floor(tc)), ivec2(0), maxCell);
+  ivec2 c10 = min(c00 + ivec2(1, 0), maxCell);
+  ivec2 c01 = min(c00 + ivec2(0, 1), maxCell);
+  ivec2 c11 = min(c00 + ivec2(1, 1), maxCell);
+  float natWaterY = max(
+    max(texelFetch(uGeoTex, c00, 0).b, texelFetch(uGeoTex, c10, 0).b),
+    max(texelFetch(uGeoTex, c01, 0).b, texelFetch(uGeoTex, c11, 0).b)
+  );
   float sup = dem.a;
 
   vec4 nrmPack = texture(uNormalTex, exactUv);
-  vec4 horz = texture(uHorizonTex, exactUv);
+  vec2 ecoSize = max(vec2(1.0), vec2(textureSize(uHorizonTex, 0)));
+  vec2 ecoUv = (safeUv * (ecoSize - 1.0) + 0.5) / ecoSize;
+  vec4 horz = texture(uHorizonTex, ecoUv);
   vec4 litho = texture(uLithoTex, exactUv);
-  vec4 eco = texture(uSoilEcoTex, exactUv);
+  vec4 eco = texture(uSoilEcoTex, ecoUv);
 
   vec2 nXZ = nrmPack.rg * 2.0 - 1.0;
   float nY = sqrt(max(0.02, 1.0 - dot(nXZ, nXZ)));
@@ -119,18 +128,22 @@ void main() {
   float skyViewAO = horz.b;
   float canopyDensity = horz.a;
 
-  // C1-smooth 2-Fetch Cliff & Strata Micro-Relief (matches 3D strata heights with ZERO sharp V-fold zebra bands!)
+  // 1:1 CPU/GPU Bit-Identical Cliff & Strata Micro-Relief (matches evalSharedCliffAndStrataRelief in terrenoClipmap.js)
   vec4 m0 = texture(uMicroTex, (worldXZ * 0.024 + 0.5) / 256.0);
   vec4 m1 = texture(uMicroTex, (worldXZ * 0.056 + vec2(7.4, -3.9) + 0.5) / 256.0);
-  float cliffT = clamp((macroSlope - 0.24) * 1.7241379, 0.0, 1.0);
-  float r1c = m1.r * 2.0 - 1.0;
-  float r2c = m1.b * 2.0 - 1.0;
-  float ridge1 = 1.0 - sqrt(r1c * r1c + 0.06);
-  float ridge2 = 1.0 - sqrt(r2c * r2c + 0.06);
-  float sp = hMacro * 0.11 + (m0.r - 0.5) * 1.35;
-  float strataWave = 0.5 - 0.5 * cos(sp * 6.2831853);
-  float microRaw = (m0.r - 0.5) * 1.10 + (m0.g - 0.5) * 0.48 + (m0.b - 0.5) * 0.20
-    + ((ridge1 * ridge1 - 0.36) * 4.4 + (ridge2 * ridge2 - 0.36) * 1.5 + (strataWave * strataWave * strataWave) * 2.1) * cliffT * cliffT;
+  float cliffT = clamp((macroSlope - 0.34) * 1.66666667, 0.0, 1.0);
+  float cliffSmooth = cliffT * cliffT * (3.0 - 2.0 * cliffT);
+  float d1 = m1.r * 2.0 - 1.0;
+  float ridge1 = 1.0 - d1 * d1;
+  float d2 = m1.b * 2.0 - 1.0;
+  float ridge2 = 1.0 - d2 * d2;
+  float crag = (ridge1 * ridge1 - 0.50) * 6.0 + (ridge2 * ridge2 - 0.50) * 2.1;
+  float sp = fract(hMacro * 0.105 + (m0.r - 0.5) * 1.35);
+  float uTri = 1.0 - abs(sp * 2.0 - 1.0);
+  float sWave = uTri * uTri * (3.0 - 2.0 * uTri);
+  float bench = (sWave * sWave * 2.0 - 0.65) * 2.35;
+  float microRaw = (m0.r - 0.5) * 1.15 + (m0.g - 0.5) * 0.52 + (m0.b - 0.5) * 0.22
+    + (crag + bench) * cliffSmooth;
   float microH = microRaw * (1.0 - sup) * smoothstep(2.0, 14.0, uZoom);
 
   float hLocal = hMacro + microH;
@@ -233,21 +246,29 @@ void main() {
   col = mix(col, contourInk, clamp(cSupp * 0.14 + cMinor * 0.26 + cMajor * 0.60, 0.0, 0.68));
 
   // Dendritic Mountain Brooks & Alpine Ravine Streams (extracted from hydraulic flow wetness + concave valleys!)
-  float brookFlow = smoothstep(0.56, 0.88, wetness) * smoothstep(0.54, 0.38, curv) * (1.0 - step(2780.0, asl) * 0.75);
-  col = mix(col, vec3(0.24, 0.68, 0.86), brookFlow * 0.62);
+  float floodT = clamp(uFloodRise / 7.5, 0.0, 1.0);
+  float brookFlow = smoothstep(0.56 - floodT * 0.14, 0.88 - floodT * 0.12, wetness) * smoothstep(0.54, 0.38, curv) * (1.0 - step(2780.0, asl) * 0.75);
+  vec3 brookCol = mix(vec3(0.24, 0.68, 0.86), vec3(0.52, 0.44, 0.30), floodT * 0.65);
+  col = mix(col, brookCol, brookFlow * (0.62 + floodT * 0.24));
 
-  // Exact Contour-Clipped Natural Basin Lakes + Bathymetric Depth Contours (等深線) + Shoal Rims!
-  float lakeDepth = max(0.0, natWaterY - hLocal);
+  // Exact Contour-Clipped Natural Basin Lakes + Storm Flood Surge + Bathymetric Depth Contours (等深線) + Shoal Rims!
+  float hasLakeSentinel = step(-1e4, natWaterY);
+  float effWaterY = natWaterY + uFloodRise * 0.55 * hasLakeSentinel;
+  float lakeDepth = max(0.0, effWaterY - hLocal) * hasLakeSentinel;
   float inLake = step(0.001, lakeDepth);
-  vec3 lakeCol = mix(vec3(0.28, 0.72, 0.82), vec3(0.06, 0.24, 0.48), clamp(lakeDepth * 0.032, 0.0, 1.0));
+  vec3 shallowCol = mix(vec3(0.28, 0.72, 0.82), vec3(0.48, 0.44, 0.32), floodT * 0.55);
+  vec3 deepCol = mix(vec3(0.06, 0.24, 0.48), vec3(0.16, 0.22, 0.26), floodT * 0.45);
+  vec3 lakeCol = mix(shallowCol, deepCol, clamp(lakeDepth * 0.032, 0.0, 1.0));
   float bathyStep = max(1.0, minorStep * 0.5);
   float cBathy = contourMask(lakeDepth, bathyStep, 0.85) * smoothstep(0.6, 3.0, lakeDepth);
   lakeCol = mix(lakeCol, vec3(0.52, 0.86, 0.96), cBathy * 0.36);
   // Crisp shoreline ink edge
   lakeCol = mix(lakeCol, vec3(0.04, 0.22, 0.34), (1.0 - smoothstep(0.0, 1.4, lakeDepth)) * 0.68);
   col = mix(col, lakeCol, inLake);
-  // Marsh & wet cobble flats outside lakes
-  col = mix(col, vec3(0.14, 0.42, 0.52), (1.0 - inLake) * clamp((wetness - 0.78) * 1.4, 0.0, 0.58));
+  // Marsh, cobble flats & storm floodplain inundation outside lakes
+  float marshMask = (1.0 - inLake) * clamp((wetness - (0.78 - floodT * 0.16)) * (1.4 + floodT * 0.8), 0.0, 0.72);
+  vec3 marshCol = mix(vec3(0.14, 0.42, 0.52), vec3(0.46, 0.39, 0.27), floodT * 0.70);
+  col = mix(col, marshCol, marshMask);
 
   col = mix(vec3(0.030, 0.046, 0.070), col, inBounds);
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -287,7 +308,15 @@ void main() {
 #ifdef USE_HW_FLOAT_LINEAR
   float hMacro = texture(uGeoTex, (tc + 0.5) / uDemSize).r;
 #else
-  float hMacro = texelFetch(uGeoTex, ivec2(tc), 0).r;
+  vec2 iFloor = floor(tc);
+  vec2 fFrac = tc - iFloor;
+  ivec2 i0 = ivec2(iFloor);
+  ivec2 i1 = min(i0 + 1, ivec2(uDemSize) - 1);
+  float h00 = texelFetch(uGeoTex, i0, 0).r;
+  float h10 = texelFetch(uGeoTex, ivec2(i1.x, i0.y), 0).r;
+  float h01 = texelFetch(uGeoTex, ivec2(i0.x, i1.y), 0).r;
+  float h11 = texelFetch(uGeoTex, i1, 0).r;
+  float hMacro = mix(mix(h00, h10, fFrac.x), mix(h01, h11, fFrac.x), fFrac.y);
 #endif
   float asl = uBaseASL + hMacro;
   float logZ = clamp(log2(max(1.0, uZoom)), 0.0, 11.6);
@@ -298,20 +327,23 @@ void main() {
   vec3 xrayBase = vec3(0.036, 0.062, 0.098) + vec3(0.05, 0.08, 0.11) * clamp((asl + 800.0) / 4800.0, 0.0, 1.0);
   xrayBase = mix(xrayBase, vec3(0.16, 0.30, 0.44), cMinor * 0.18 + cMajor * 0.46);
 
-  vec4 sub = texture(uSubTex, safeUv);
+  vec2 subSize = max(vec2(1.0), vec2(textureSize(uSubTex, 0)));
+  vec2 subUv = (safeUv * (subSize - 1.0) + 0.5) / subSize;
+  vec4 sub = texture(uSubTex, subUv);
   float m1 = step(uSubLayer, 1.5);
   float m2 = step(1.5, uSubLayer) * step(uSubLayer, 2.5);
   float m3 = step(2.5, uSubLayer);
   float voidVal = sub.r * m1 + sub.g * m2 + sub.b * m3;
   // Subtle ghost visibility of adjacent subterranean decks for true 3D multi-stratum spatial sense!
-  float ghostVal = (sub.g * 0.32) * m1 + (sub.r * 0.24 + sub.b * 0.28) * m2 + (sub.g * 0.30) * m3;
+  float ghostRaw = sub.g * m1 + max(sub.r, sub.b) * m2 + sub.g * m3;
+  float ghostMask = smoothstep(0.32, 0.76, ghostRaw) * 0.34;
   vec3 voidGlow = vec3(0.22, 0.86, 0.98) * m1 + vec3(0.98, 0.56, 0.22) * m2 + vec3(0.74, 0.42, 0.98) * m3;
   vec3 ghostCol = vec3(0.45, 0.65, 0.85) * m1 + vec3(0.32, 0.72, 0.88) * m2 + vec3(0.85, 0.52, 0.32) * m3;
 
   vec4 mic = texture(uMicroTex, (worldXZ * 0.025 + 0.5) / 256.0);
   float chamber = smoothstep(0.30, 0.78, voidVal + (mic.r * 0.5 + mic.b * 0.5 - 0.5) * 0.14);
   float wallEdge = contourMask(voidVal * 100.0, 12.0, 1.15) * smoothstep(0.22, 0.38, voidVal);
-  vec3 col = mix(xrayBase, ghostCol * 0.36, smoothstep(0.34, 0.75, ghostVal) * 0.45);
+  vec3 col = mix(xrayBase, ghostCol * 0.52, ghostMask);
   col = mix(col, voidGlow * (0.28 + 0.60 * chamber), chamber * 0.80) + voidGlow * wallEdge * 0.46;
   col = mix(col, vec3(0.48, 0.95, 1.0), smoothstep(0.55, 0.92, sub.a) * 0.62);
   col = mix(vec3(0.024, 0.038, 0.060), col, inBounds);
@@ -383,9 +415,32 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
   mapScene.add(triMesh);
 
   const _prevVP = new THREE.Vector4();
+  const _prevScissor = new THREE.Vector4();
   const _curSize = new THREE.Vector2();
 
   function renderTo2DContext(ctx2d, width, height, minX, minZ, spanX, spanZ, zoom, subLayer = 0, floodRise = 0) {
+    if (!ctx2d || !geomorph?.geoTexture || !(width > 0) || !(height > 0) || !(spanX > 0) || !(spanZ > 0)) return false;
+    const gl = typeof sharedRenderer.getContext === 'function' ? sharedRenderer.getContext() : null;
+    if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return false;
+
+    const dom = sharedRenderer.domElement;
+    const rw = dom ? dom.width : 0;
+    const rh = dom ? dom.height : 0;
+    if (!(rw > 0) || !(rh > 0)) return false;
+
+    sharedRenderer.getSize(_curSize);
+    if (!(_curSize.x > 0) || !(_curSize.y > 0)) return false;
+
+    // Fit an aspect-preserving viewport inside the shared backbuffer using renderer's exact pixelRatio so pixels stay 1:1 square
+    const pr = typeof sharedRenderer.getPixelRatio === 'function' && sharedRenderer.getPixelRatio() > 0
+      ? sharedRenderer.getPixelRatio()
+      : (rw / _curSize.x);
+    const fitScale = Math.min(1.0, rw / width, rh / height);
+    const vpPxW = Math.max(1, Math.min(rw, Math.floor(width * fitScale)));
+    const vpPxH = Math.max(1, Math.min(rh, Math.floor(height * fitScale)));
+    const vpCssW = vpPxW / pr;
+    const vpCssH = vpPxH / pr;
+
     sharedUniforms.uViewWorld.value.set(minX, minZ, spanX, spanZ);
     sharedUniforms.uZoom.value = zoom;
     sharedUniforms.uSubLayer.value = subLayer;
@@ -393,36 +448,52 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
     triMesh.material = subLayer > 0.5 ? getXrayMat() : surfaceMat;
 
     const prevRT = sharedRenderer.getRenderTarget();
+    const prevCubeFace = typeof sharedRenderer.getActiveCubeFace === 'function' ? sharedRenderer.getActiveCubeFace() : 0;
+    const prevMipmapLevel = typeof sharedRenderer.getActiveMipmapLevel === 'function' ? sharedRenderer.getActiveMipmapLevel() : 0;
     const prevTM = sharedRenderer.toneMapping;
     const prevAutoClear = sharedRenderer.autoClear;
-    const prevScissor = sharedRenderer.getScissorTest();
+    const prevScissorTest = sharedRenderer.getScissorTest();
+    const prevShadowAuto = sharedRenderer.shadowMap ? sharedRenderer.shadowMap.autoUpdate : false;
+    const prevShadowNeeds = sharedRenderer.shadowMap ? sharedRenderer.shadowMap.needsUpdate : false;
     sharedRenderer.getViewport(_prevVP);
-    sharedRenderer.getSize(_curSize);
-    const dom = sharedRenderer.domElement;
-    const rw = dom.width;
-    const rh = dom.height;
+    sharedRenderer.getScissor(_prevScissor);
 
-    sharedRenderer.setRenderTarget(null);
-    sharedRenderer.setScissorTest(false);
-    sharedRenderer.setViewport(0, 0, _curSize.x, _curSize.y);
-    sharedRenderer.toneMapping = THREE.NoToneMapping;
-    sharedRenderer.autoClear = false;
-    sharedRenderer.render(mapScene, mapCamera);
+    try {
+      if (sharedRenderer.shadowMap) {
+        sharedRenderer.shadowMap.autoUpdate = false;
+        sharedRenderer.shadowMap.needsUpdate = false;
+      }
+      sharedRenderer.setRenderTarget(null);
+      sharedRenderer.setScissorTest(false);
+      sharedRenderer.setViewport(0, 0, vpCssW, vpCssH);
+      sharedRenderer.toneMapping = THREE.NoToneMapping;
+      sharedRenderer.autoClear = false;
+      sharedRenderer.render(mapScene, mapCamera);
 
-    // Zero-copy GPU-to-2D canvas blit (~0.15 ms!)
-    ctx2d.drawImage(dom, 0, 0, rw, rh, 0, 0, width, height);
-
-    sharedRenderer.toneMapping = prevTM;
-    sharedRenderer.autoClear = prevAutoClear;
-    sharedRenderer.setViewport(_prevVP);
-    sharedRenderer.setScissorTest(prevScissor);
-    sharedRenderer.setRenderTarget(prevRT);
+      // Zero-copy GPU-to-2D canvas blit (~0.15 ms!) — WebGL y=0 is bottom, 2D canvas y=0 is top
+      ctx2d.drawImage(dom, 0, rh - vpPxH, vpPxW, vpPxH, 0, 0, width, height);
+    } finally {
+      if (sharedRenderer.shadowMap) {
+        sharedRenderer.shadowMap.autoUpdate = prevShadowAuto;
+        sharedRenderer.shadowMap.needsUpdate = prevShadowNeeds;
+      }
+      sharedRenderer.toneMapping = prevTM;
+      sharedRenderer.autoClear = prevAutoClear;
+      sharedRenderer.setRenderTarget(prevRT, prevCubeFace, prevMipmapLevel);
+      sharedRenderer.setViewport(_prevVP);
+      sharedRenderer.setScissor(_prevScissor);
+      sharedRenderer.setScissorTest(prevScissorTest);
+    }
+    return true;
   }
 
   function dispose() {
     triGeo.dispose();
     surfaceMat.dispose();
-    if (xrayMat) xrayMat.dispose();
+    if (xrayMat) {
+      xrayMat.dispose();
+      xrayMat = null;
+    }
   }
 
   return {

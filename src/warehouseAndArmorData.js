@@ -162,7 +162,7 @@ export const ARMOR_CAMPER = {
   floorWorldY: 0.62,
   interiorClearH: 2.76,     // Tall vaulted timber secret-base headroom!
   roofTopWorldY: 3.68,      // 3.68 - (-0.32) = 4.000 m EXACT!
-  wheelRadius: 0.56,
+  wheelRadius: 0.46,
   wheelWidth: 0.36,
   // 8×8 heavy off-road military expedition axles (front 2 steer, rear 2 drive!)
   axlesZ: [2.10, 4.10, 11.40, 13.30],
@@ -286,7 +286,7 @@ export const ARMOR_CAMPER_PLAN = {
     {
       id: 'WAM_POD_W', axis: 'v', x1: 1.38, z1: 8.65, x2: 1.48, z2: 10.55, kind: 'int', texA: 'secret_cedar_plank', texB: 'wood_slats',
       openings: [
-        { id: 'DAM-2', type: 'door_pocket', pos: 9.15, width: 0.80, height: 2.02, sill: 0, tex: 'door_walnut', slideDir: -1, label: 'DAM-2 檜浴室木製バーンドア' },
+        { id: 'DAM-2', type: 'door_pocket', pos: 8.85, width: 0.78, height: 2.02, sill: 0, tex: 'door_walnut', slideDir: 1, label: 'DAM-2 檜浴室木製バーンドア' },
       ],
     },
     {
@@ -344,7 +344,7 @@ export const TOW_CONTAINER = {
   interiorClearH: 2.18,
   roofTopWorldY: 2.68,
   drawbarLength: 1.25,     // Heavy steel A-frame tow tongue extending forward of container front wall
-  wheelRadius: 0.42,
+  wheelRadius: 0.36,
   wheelWidth: 0.26,
   axlesZ: [1.95, 2.95],
   gridAxes: {

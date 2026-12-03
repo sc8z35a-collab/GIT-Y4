@@ -129,7 +129,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -0.16,
       pairs: 8,
       plates: 16,
-      motionJp: '油圧ロック解除→+16°チルト上昇→南北波状カスケード水平展開',
+      motionJp: '油圧ロック解除→エプロン下ポケットへ-560mm降下＋南北波状スライド退避',
     },
     {
       tier: 2,
@@ -137,7 +137,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -2.00,
       pairs: 6,
       plates: 12,
-      motionJp: '油圧シリンダ伸長連動→86°垂直跳ね上げ格納ポケット収容',
+      motionJp: '油圧シリンダ伸長連動→93°上方格納ポケット収容',
     },
     {
       tier: 3,
@@ -153,7 +153,7 @@ export const NULL_SILO_MECHANISM = {
       relY: -6.40,
       pairs: 3,
       plates: 6,
-      motionJp: '重油圧アンラッチ→92°下方外開スイング完全開口',
+      motionJp: '重油圧アンラッチ→93°下方格納ポケット退避完全開口',
     },
   ],
   lift: {
@@ -236,7 +236,7 @@ export const AIRSHIP_K11 = {
   maxFuelL: 100.0,               // EXACT 100L max tank!
   maxRangeKm: 300.0,             // 100L × 3km/L = 300km!
   maxAltitudeAGL: 1200.0,
-  maxAltitudeASL: 3200.0,
+  maxAltitudeASL: 4600.0,
   cruiseAltitudeAGL: 92.0,
   pilotSeatLocal: { x: 2.40, z: 1.55 },
   initialPose: {
@@ -383,7 +383,7 @@ export const AIRSHIP_K11_PLAN = {
       nameJp: '⑤ 加圧シャワー＆航空洗面・トイレポッド',
       nameEn: 'Pressurized Shower & Lavatory Pod',
       x: 3.00, z: 9.70, w: 1.65, d: 2.60, area: 4.29, jo: 2.65, fl: 'KFL-20', ch: 'CH2,850',
-      floorTex: 'tile_bath', floorName: '防滑セラミックデッキ＋循環排水パン',
+      floorTex: 'tile_blue_bath', floorName: '防滑セラミックデッキ＋循環排水パン',
       wallName: 'ガラスシャワーブース・温水洗面化粧台・真空式航空トイレ・防湿スライド扉(DK11-B)', tint: '#d5e4e8', labelPos: [3.82, 11.00],
       notes: '完全住み込み仕様の中核となる水回りユニット。循環浄水システムにより長期遠征でも快適な入浴が可能',
     },

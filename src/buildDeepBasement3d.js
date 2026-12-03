@@ -144,8 +144,13 @@ export function buildDeepBasement3D(ctx) {
       const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
       const centerO = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
       const wallH = wall.wallH || defaultWallH;
-      const texFront = wall.kind.startsWith('ext') ? wall.extTex : wall.texA;
-      const texBack = wall.kind.startsWith('ext') ? wall.intTex : wall.texB;
+      const isMinSide = isH ? wall.z1 <= 4.0 : wall.x1 <= 1.5;
+      const texFront = wall.kind.startsWith('ext')
+        ? (isMinSide ? wall.extTex : wall.intTex)
+        : wall.texA;
+      const texBack = wall.kind.startsWith('ext')
+        ? (isMinSide ? wall.intTex : wall.extTex)
+        : wall.texB;
       const ops = [...(wall.openings || [])].sort((a, b) => a.pos - b.pos);
 
       let cursor = start;
@@ -162,8 +167,9 @@ export function buildDeepBasement3D(ctx) {
           }
         }
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
         if (opSill > 0.02) {
           if (isH) {
             addDWallBox(op.width, opSill, thick, opMid, baseY + opSill / 2, centerO, texFront, texBack, 'h');
@@ -172,6 +178,9 @@ export function buildDeepBasement3D(ctx) {
             addDWallBox(thick, opSill, op.width, centerO, baseY + opSill / 2, opMid, texFront, texBack, 'v');
             addCollider(floorIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
           }
+        } else if (op.type.startsWith('window')) {
+          if (isH) addCollider(floorIdx, op.pos, wall.z1, op.pos + op.width, wall.z2);
+          else addCollider(floorIdx, wall.x1, op.pos, wall.x2, op.pos + op.width);
         }
         if (opTop < wallH - 0.01) {
           const headH = wallH - opTop;
@@ -179,7 +188,7 @@ export function buildDeepBasement3D(ctx) {
           else addDWallBox(thick, headH, op.width, centerO, baseY + opTop + headH / 2, opMid, texFront, texBack, 'v');
         }
         if (op.type.startsWith('door')) {
-          addInteractiveDoor(floorIdx, op, wall, baseY);
+          addInteractiveDoor(floorIdx, op, wall, baseY, deepStatic, deepDynamic);
         } else {
           // Double-glazed acoustic studio observation window!
           const cy = baseY + opSill + op.height / 2;
@@ -260,11 +269,15 @@ export function buildDeepBasement3D(ctx) {
     addDBox(deepStatic, 0.05, 0.14, 0.22, warmGlowMat, st.minX + 0.03, (st.topY + st.bottomY) / 2 + 1.45, (st.topZ + st.bottomZ) / 2);
 
     // Colliders for upper landing (upperFloor) & lower vestibule (lowerFloor)
+    // Seal West, East divider, and opposite end-caps on BOTH floors while leaving active floor doorways open!
     addCollider(st.upperFloor, st.minX - 0.15, zMin, st.minX, zMax);
     addCollider(st.upperFloor, st.minX - 0.15, zMin, st.maxX + 0.15, landingZ0);
+    addCollider(st.upperFloor, st.maxX, st.topZ, st.maxX + 0.15, zMax);
+    addCollider(st.upperFloor, st.minX - 0.15, lowerVestZ1, st.maxX + 0.15, zMax);
     addCollider(st.lowerFloor, st.minX - 0.15, zMin, st.minX, zMax);
+    addCollider(st.lowerFloor, st.minX - 0.15, zMin, st.maxX + 0.15, landingZ0);
+    addCollider(st.lowerFloor, st.maxX, landingZ0, st.maxX + 0.15, st.bottomZ);
     addCollider(st.lowerFloor, st.minX - 0.15, lowerVestZ1, st.maxX + 0.15, zMax);
-    addCollider(st.lowerFloor, st.maxX, st.topZ, st.maxX + 0.15, st.bottomZ);
   }
 
   // =========================================================================
@@ -272,10 +285,12 @@ export function buildDeepBasement3D(ctx) {
   // =========================================================================
   const yB1 = -2.40;
   // B1F Elevator Vestibule connecting B01 North Wall (X=2.05..3.05, Z=2.70..2.85) -> ELV-1 Door (X=3.25, Z=1.30..2.20)
+  // East lobby ceiling clears ELV-1 2.10m door + hall OLED (+2.355m) under 1F slab (Y=0); West strip steps cleanly below 1F Genkan doma (-0.12m)!
   addDBox(deepStatic, 1.35, 0.16, 2.05, concCleanMat, 2.60, yB1 - 0.08, 1.85);
-  addDBox(deepStatic, 1.35, 0.14, 2.05, concPconMat, 2.60, yB1 + 2.09, 1.85);
-  addDWallBox(1.45, 2.02, 0.14, 2.55, yB1 + 1.01, 0.78, 'concrete_pcon', 'concrete_pcon', 'h');
-  addDWallBox(0.14, 2.02, 1.93, 1.88, yB1 + 1.01, 1.885, 'concrete_pcon', 'concrete_pcon', 'v');
+  addDBox(deepStatic, 0.96, 0.04, 2.05, concPconMat, 2.79, yB1 + 2.38, 1.85);
+  addDBox(deepStatic, 0.44, 0.04, 2.05, concPconMat, 2.10, yB1 + 2.24, 1.85);
+  addDWallBox(1.45, 2.36, 0.14, 2.55, yB1 + 1.18, 0.78, 'concrete_pcon', 'concrete_pcon', 'h');
+  addDWallBox(0.14, 2.22, 1.93, 1.88, yB1 + 1.11, 1.885, 'concrete_pcon', 'concrete_pcon', 'v');
   addCollider(0, 1.80, 0.70, 3.25, 0.85);
   addCollider(0, 1.80, 0.85, 1.95, 2.85);
   // Subtle illuminated sign over B1F -> B2F stair portal
@@ -433,7 +448,7 @@ export function buildDeepBasement3D(ctx) {
   addDBox(deepStatic, 2.15, 0.24, 2.65, concCleanMat, 2.25, yB3 - 0.12, 2.35);
   addDBox(deepStatic, 0.56, 0.02, 2.20, makeSurfaceMat('metal_grate', 0.6, 2.2), 1.60, yB3 + 0.01, 2.55);
   addDBox(deepStatic, 0.72, 0.02, 0.56, makeSurfaceMat('metal_grate', 0.7, 0.6), 2.25, yB3 + 0.01, 1.75);
-  addDBox(deepStatic, 0.65, 0.02, 1.15, makeSurfaceMat('tile_grey_stone', 0.7, 1.2), 2.95, yB3 + 0.01, 1.75);
+  addDBox(deepStatic, 0.65, 0.02, 1.40, makeSurfaceMat('tile_grey_stone', 0.7, 1.4), 2.95, yB3 + 0.01, 1.88);
   addDBox(deepStatic, 2.25, 0.24, 2.75, concPconMat, 2.25, yB3 + 2.58, 2.35);
   // Warm Amber Recessed Baseboard Guide LED Strips along the 520mm corridor leading right to ELV-1!
   addDBox(deepStatic, 0.018, 0.032, 1.85, amberStripMat, 1.355, yB3 + 0.08, 2.52);
@@ -524,7 +539,7 @@ export function buildDeepBasement3D(ctx) {
   // --- B304 SHELTER WOODEN BEDROOM FURNITURE (X=0.00..3.20, Z=12.20..16.10) ---
   // Handcrafted Warm Wood Platform Queen Bed (East Side, leaving clear path to DB3-ST & DB3-FD!)
   addDBox(deepStatic, 1.65, 0.34, 2.02, mat.walnut, 2.32, yB3 + 0.17, 13.75);
-  addDBox(deepStatic, 1.56, 0.20, 1.94, makeSurfaceMat('fabric_linen', 1.6, 2.0, { color: 0xeee5d8 }), 2.32, yB3 + 0.44, 13.75);
+  addDBox(deepStatic, 1.56, 0.20, 1.94, makeSurfaceMat('wallpaper_woven', 1.6, 2.0, { color: 0xeee5d8 }), 2.32, yB3 + 0.44, 13.75);
   addDBox(deepStatic, 0.48, 0.12, 0.32, mat.whiteMatte, 2.02, yB3 + 0.58, 12.98);
   addDBox(deepStatic, 0.48, 0.12, 0.32, mat.whiteMatte, 2.62, yB3 + 0.58, 12.98);
   addDBox(deepStatic, 1.72, 0.96, 0.08, warmTimberMat, 2.32, yB3 + 0.52, 12.72); // Warm wooden headboard
@@ -1119,17 +1134,28 @@ export function buildDeepBasement3D(ctx) {
   const b4NormalColors = [0xdbeafe, 0xdcf7f5, 0xc7dcff, 0xf5efe6, 0x7dd3fc];
   const b4CovertColors = [0xf43f5e, 0xa855f7, 0x38bdf8, 0xf97316, 0xe11d48];
 
+  coreGroup.userData.dynamic = true;
+  coreCrystal.userData.dynamic = true;
+  gimbalA.userData.dynamic = true;
+  gimbalB.userData.dynamic = true;
+
   const b4Lab = {
     uvCovertMode: false,
     containmentOverdrive: false,
     update(dt, elapsed) {
+      const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
       const spinMult = this.containmentOverdrive ? 3.4 : 1.0;
-      coreCrystal.rotation.y += dt * 1.15 * spinMult;
-      coreCrystal.rotation.x = Math.sin(elapsed * 1.4 * spinMult) * 0.35;
-      gimbalA.rotation.y -= dt * 0.90 * spinMult;
-      gimbalA.rotation.x += dt * 0.65 * spinMult;
-      gimbalB.rotation.z += dt * 1.10 * spinMult;
-      const pulse = 1.9 + Math.sin(elapsed * (this.containmentOverdrive ? 6.5 : 2.2)) * 0.45;
+      coreCrystal.rotation.y += cdt * 1.15 * spinMult;
+      coreCrystal.rotation.x = Math.sin(safeElapsed * 1.4 * spinMult) * 0.35;
+      gimbalA.rotation.y -= cdt * 0.90 * spinMult;
+      gimbalA.rotation.x += cdt * 0.65 * spinMult;
+      gimbalB.rotation.z += cdt * 1.10 * spinMult;
+      coreCrystal.updateMatrix();
+      gimbalA.updateMatrix();
+      gimbalB.updateMatrix();
+      coreGroup.updateMatrixWorld(true);
+      const pulse = 1.9 + Math.sin(safeElapsed * (this.containmentOverdrive ? 6.5 : 2.2)) * 0.45;
       coreMat.emissiveIntensity = pulse;
     },
   };
@@ -1143,8 +1169,9 @@ export function buildDeepBasement3D(ctx) {
     getLabel: () => (b4Lab.uvCovertMode
       ? '研究所照明を【通常解析モード】へ戻す'
       : '研究所照明を【極秘UV・警戒モード】へ切替'),
-    toggle: () => {
+    toggle() {
       b4Lab.uvCovertMode = !b4Lab.uvCovertMode;
+      this.isOn = b4Lab.uvCovertMode;
       const palette = b4Lab.uvCovertMode ? b4CovertColors : b4NormalColors;
       b4Lights.forEach((lt, idx) => lt.color.setHex(palette[idx]));
       uvSwitchMesh.material = b4Lab.uvCovertMode ? labCrimsonGlowMat : labCyanGlowMat;
@@ -1160,8 +1187,9 @@ export function buildDeepBasement3D(ctx) {
     getLabel: () => (b4Lab.containmentOverdrive
       ? '極秘コア解析出力を【通常安定】へ戻す'
       : '極秘研究コア【高出力解析モード】を起動'),
-    toggle: () => {
+    toggle() {
       b4Lab.containmentOverdrive = !b4Lab.containmentOverdrive;
+      this.isOn = b4Lab.containmentOverdrive;
       coreMat.emissive.setHex(b4Lab.containmentOverdrive ? 0xf43f5e : 0x06b6d4);
       coreMat.color.setHex(b4Lab.containmentOverdrive ? 0xfecdd3 : 0xa5f3fc);
       podSwitchMesh.material = b4Lab.containmentOverdrive ? labCrimsonGlowMat : labCyanGlowMat;

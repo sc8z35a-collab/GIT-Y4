@@ -4,12 +4,15 @@ Extract clean individual material, furniture, door, window, and fixture textures
 from the 15 user-provided 3x3 1024x1024 architectural texture atlases.
 """
 import os
+import sys
 import json
+import tempfile
 import numpy as np
 from PIL import Image, ImageDraw
 
-UPLOAD_DIR = "/home/antigravity/upload"
-OUT_DIR = "/home/antigravity/sc8z35a-collab/GIT-Y4/public/textures"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UPLOAD_DIR = os.environ.get("TEXTURE_UPLOAD_DIR", "/home/antigravity/upload")
+OUT_DIR = os.path.join(REPO_ROOT, "textures")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 ATLAS_FILES = {
@@ -139,15 +142,27 @@ SPECS = [
 ]
 
 loaded = {}
+missing_atlases = [fname for fname in ATLAS_FILES.values() if not os.path.isfile(os.path.join(UPLOAD_DIR, fname))]
+if missing_atlases:
+    raise FileNotFoundError(f"Missing atlas image(s) in {UPLOAD_DIR}: {', '.join(missing_atlases)}")
 for k, fname in ATLAS_FILES.items():
-    loaded[k] = Image.open(os.path.join(UPLOAD_DIR, fname)).convert("RGB")
+    with Image.open(os.path.join(UPLOAD_DIR, fname)) as raw_atlas:
+        loaded[k] = raw_atlas.convert("RGB")
 
 manifest = {}
 
 def trim_white_bg(img, thresh=246):
     arr = np.array(img)
-    # Non-white mask: any channel below thresh
-    mask = np.any(arr < thresh, axis=2)
+    if arr.ndim == 2:
+        # Grayscale ('L') image: keep any pixel darker than white threshold
+        mask = arr < thresh
+    elif arr.shape[2] == 4:
+        # RGBA image: ignore transparent background pixels and near-white opaque pixels
+        alpha = arr[:, :, 3]
+        mask = (alpha > 8) & np.any(arr[:, :, :3] < thresh, axis=2)
+    else:
+        # RGB image: non-white mask where any channel is below thresh
+        mask = np.any(arr[:, :, :3] < thresh, axis=2)
     coords = np.argwhere(mask)
     if coords.size == 0:
         return img
@@ -180,13 +195,11 @@ for name, atlas_key, r, c, mode, margin in SPECS:
     extracted_thumbs.append((name, crop))
 
 # Also extract just the vanity base and vanity mirror separately from furniture_vanity!
-vanity_full = Image.open(os.path.join(OUT_DIR, "furniture_vanity.png"))
-# Mirror is top ~48%, base cabinet is bottom ~42%
-arr_v = np.array(vanity_full)
-# Find horizontal split row where mirror ends (around middle white band)
-vh, vw = vanity_full.height, vanity_full.width
-vanity_mirror = trim_white_bg(vanity_full.crop((0, 0, vw, int(vh * 0.56))), thresh=245)
-vanity_base = trim_white_bg(vanity_full.crop((0, int(vh * 0.55), vw, vh)), thresh=245)
+with Image.open(os.path.join(OUT_DIR, "furniture_vanity.png")) as vanity_full:
+    # Mirror is top ~48%, base cabinet is bottom ~42%
+    vh, vw = vanity_full.height, vanity_full.width
+    vanity_mirror = trim_white_bg(vanity_full.crop((0, 0, vw, int(vh * 0.56))), thresh=245)
+    vanity_base = trim_white_bg(vanity_full.crop((0, int(vh * 0.55), vw, vh)), thresh=245)
 vanity_mirror.save(os.path.join(OUT_DIR, "furniture_vanity_mirror.png"), optimize=True)
 vanity_base.save(os.path.join(OUT_DIR, "furniture_vanity_base.png"), optimize=True)
 manifest["furniture_vanity_mirror"] = {"file": "textures/furniture_vanity_mirror.png", "width": vanity_mirror.width, "height": vanity_mirror.height}
@@ -195,16 +208,30 @@ extracted_thumbs.append(("vanity_mirror", vanity_mirror))
 extracted_thumbs.append(("vanity_base", vanity_base))
 
 # Also crop just the screen/frame of TV without legs for wall/stand mounting
-tv_full = Image.open(os.path.join(OUT_DIR, "appliance_tv.png"))
-tv_screen = tv_full.crop((0, 0, tv_full.width, int(tv_full.height * 0.87)))
+with Image.open(os.path.join(OUT_DIR, "appliance_tv.png")) as tv_full:
+    tv_screen = tv_full.crop((0, 0, tv_full.width, int(tv_full.height * 0.87)))
 tv_screen.save(os.path.join(OUT_DIR, "appliance_tv_screen.png"), optimize=True)
 manifest["appliance_tv_screen"] = {"file": "textures/appliance_tv_screen.png", "width": tv_screen.width, "height": tv_screen.height}
+
+# Preserve and register any additional standalone PNG textures already present in OUT_DIR
+for fname in sorted(os.listdir(OUT_DIR)):
+    if not fname.endswith(".png"):
+        continue
+    stem = fname[:-4]
+    if stem in manifest:
+        continue
+    with Image.open(os.path.join(OUT_DIR, fname)) as extra_img:
+        manifest[stem] = {
+            "file": f"textures/{fname}",
+            "width": extra_img.width,
+            "height": extra_img.height,
+        }
 
 # Save manifest
 with open(os.path.join(OUT_DIR, "manifest.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)
 
-# Create verification contact sheet
+# Create verification contact sheet in system temp directory (or TEXTURE_CONTACT_SHEET env path)
 cols = 8
 cell_sz = 140
 rows = (len(extracted_thumbs) + cols - 1) // cols
@@ -219,7 +246,10 @@ for idx, (name, im) in enumerate(extracted_thumbs):
     sheet.paste(th, (px, py))
     draw.text((cc * cell_sz + 4, rr * (cell_sz + 20) + cell_sz - 2), name[:18], fill=(220, 220, 225))
 
-os.makedirs("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p/73f6e9fb-0973-4224-a1e8-f6e9d1ba159c/scratch", exist_ok=True)
-sheet_path = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p/73f6e9fb-0973-4224-a1e8-f6e9d1ba159c/scratch/texture_contact_sheet.png"
+sheet_path = os.environ.get(
+    "TEXTURE_CONTACT_SHEET",
+    os.path.join(tempfile.gettempdir(), "texture_contact_sheet.png"),
+)
+os.makedirs(os.path.dirname(os.path.abspath(sheet_path)), exist_ok=True)
 sheet.save(sheet_path)
 print(f"Extracted {len(manifest)} textures successfully. Contact sheet saved to {sheet_path}")

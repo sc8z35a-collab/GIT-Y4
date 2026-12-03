@@ -867,10 +867,11 @@ export function buildB3fExpansion3D(ctx) {
   });
   const steamWisps = [];
   const spawnWisp = (x, baseY, z, m, isMain) => {
+    const idx = steamWisps.length;
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), m);
     plane.position.set(x, baseY, z);
     steamGroup.add(plane);
-    steamWisps.push({ mesh: plane, x, baseY, z, phase: Math.random() * Math.PI * 2, isMain });
+    steamWisps.push({ mesh: plane, x, baseY, z, phase: ((idx * 1.6180339) % 1) * Math.PI * 2, age: (idx * 0.173) % 1.0, isMain });
   };
   spawnWisp(8.38, yB3 + 1.25, 4.90, steamMatMain, true);
   spawnWisp(8.38, yB3 + 1.55, 5.36, steamMatMain, true);
@@ -894,6 +895,16 @@ export function buildB3fExpansion3D(ctx) {
   // =========================================================================
   // 13. INTERACTIVE [E] SYSTEMS & LIVE THERMAL ANIMATION LOOP
   // =========================================================================
+  breezeFanGroup.userData.dynamic = true;
+  hotTubWaterMesh.userData.dynamic = true;
+  coldPlungeWaterMesh.userData.dynamic = true;
+  steamGroup.userData.dynamic = true;
+  for (const w of steamWisps) w.mesh.userData.dynamic = true;
+
+  const b309ColorLoyly = new THREE.Color(0xff8433);
+  const b309ColorHigh = new THREE.Color(0xff9d4a);
+  const b309ColorEco = new THREE.Color(0xc99c72);
+
   const b3Thermal = {
     mainLoylyBoost: 0,
     privLoylyBoost: 0,
@@ -904,35 +915,49 @@ export function buildB3fExpansion3D(ctx) {
     mildDeskBoost: true,
 
     update(dt, elapsed) {
-      // Decay active Löyly steam surges gracefully
-      if (this.mainLoylyBoost > 0) this.mainLoylyBoost = Math.max(0, this.mainLoylyBoost - dt * 0.22);
-      if (this.privLoylyBoost > 0) this.privLoylyBoost = Math.max(0, this.privLoylyBoost - dt * 0.22);
+      const cdt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), 0.1);
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
+      // Decay active Löyly steam surges gracefully and restore B309 stove light color
+      if (this.mainLoylyBoost > 0) {
+        this.mainLoylyBoost = Math.max(0, this.mainLoylyBoost - cdt * 0.22);
+        lightB309.color.copy(this.thermalHighMode ? b309ColorHigh : b309ColorEco).lerp(b309ColorLoyly, this.mainLoylyBoost);
+      }
+      if (this.privLoylyBoost > 0) this.privLoylyBoost = Math.max(0, this.privLoylyBoost - cdt * 0.22);
 
       // Slowly spin 19°C laminar forest-breeze ceiling fan in B313
-      breezeFanGroup.rotation.y += dt * 1.45;
+      breezeFanGroup.rotation.y += cdt * 1.45;
+      breezeFanGroup.updateMatrix();
+      breezeFanGroup.updateMatrixWorld(true);
 
       // Gentle breathing ember glow on sauna stoves
       const baseHeat = this.thermalHighMode ? 1.0 : 0.42;
-      stoveEmberMainMat.emissiveIntensity = (1.95 + Math.sin(elapsed * 2.4) * 0.22 + this.mainLoylyBoost * 1.15) * baseHeat;
-      stoveEmberPrivMat.emissiveIntensity = (1.65 + Math.sin(elapsed * 1.9 + 1.1) * 0.18 + this.privLoylyBoost * 0.95) * baseHeat;
+      stoveEmberMainMat.emissiveIntensity = (1.95 + Math.sin(safeElapsed * 2.4) * 0.22 + this.mainLoylyBoost * 1.15) * baseHeat;
+      stoveEmberPrivMat.emissiveIntensity = (1.65 + Math.sin(safeElapsed * 1.9 + 1.1) * 0.18 + this.privLoylyBoost * 0.95) * baseHeat;
 
       // Subtle water surface breathing shimmer in 41°C Hinoki Tub & 14°C Cold Plunge
-      hotTubWaterMesh.position.y = yB3 + 0.44 + Math.sin(elapsed * 1.6) * 0.004;
-      coldPlungeWaterMesh.position.y = yB3 + 0.47 + Math.sin(elapsed * 2.3 + 0.8) * 0.004;
-      plungeUnderwaterLedMat.emissiveIntensity = 1.72 + Math.sin(elapsed * 2.1) * 0.22;
+      hotTubWaterMesh.position.y = yB3 + 0.44 + Math.sin(safeElapsed * 1.6) * 0.004;
+      hotTubWaterMesh.updateMatrix();
+      hotTubWaterMesh.updateMatrixWorld(true);
+      coldPlungeWaterMesh.position.y = yB3 + 0.47 + Math.sin(safeElapsed * 2.3 + 0.8) * 0.004;
+      coldPlungeWaterMesh.updateMatrix();
+      coldPlungeWaterMesh.updateMatrixWorld(true);
+      plungeUnderwaterLedMat.emissiveIntensity = 1.72 + Math.sin(safeElapsed * 2.1) * 0.22;
 
-      // Rising Löyly steam billows above stove stones
+      // Rising Löyly steam billows above stove stones (monotonically integrated phase — zero backward strobing during boost decay!)
       steamMatMain.opacity = (this.thermalHighMode ? 0.22 : 0.06) + this.mainLoylyBoost * 0.48;
       steamMatPriv.opacity = (this.thermalHighMode ? 0.16 : 0.05) + this.privLoylyBoost * 0.44;
       for (const w of steamWisps) {
         const boost = w.isMain ? this.mainLoylyBoost : this.privLoylyBoost;
-        const cycle = (elapsed * (0.35 + boost * 0.45) + w.phase) % 1.0;
+        w.age = (w.age + cdt * (0.35 + boost * 0.45)) % 1.0;
+        const cycle = w.age;
         w.mesh.position.y = w.baseY + cycle * 1.05;
-        w.mesh.position.x = w.x + Math.sin(elapsed * 1.2 + w.phase) * 0.12;
-        w.mesh.rotation.y = elapsed * 0.4 + w.phase;
+        w.mesh.position.x = w.x + Math.sin(safeElapsed * 1.2 + w.phase) * 0.12;
+        w.mesh.rotation.y = safeElapsed * 0.4 + w.phase;
         const sc = 0.65 + cycle * (0.95 + boost * 0.65);
         w.mesh.scale.set(sc, sc, 1);
+        w.mesh.updateMatrix();
       }
+      steamGroup.updateMatrixWorld(true);
     },
   };
 
@@ -952,9 +977,10 @@ export function buildB3fExpansion3D(ctx) {
     isOn: true,
     mesh: mainKiuluBucket,
     getLabel: () => '【セルフロウリュ】320kgオリビン石へ白樺アロマ水を掛ける (B309)',
-    toggle: () => {
+    toggle() {
       b3Thermal.mainLoylyBoost = 1.0;
-      lightB309.color.setHex(0xff8433);
+      this.isOn = true;
+      lightB309.color.copy(b309ColorLoyly);
     },
   });
 
@@ -963,14 +989,15 @@ export function buildB3fExpansion3D(ctx) {
     id: 'b311_priv_loyly',
     floor: -2,
     building: 'main',
-    isOn: true,
+    isOn: false,
     mesh: privKiuluBucket,
     getLabel: () => (b3Thermal.privWarmMode
       ? '【プライベートロウリュ】1800K深瞑想ダーク調光へ切替 (B311)'
       : '【プライベートロウリュ】蒸気投入＆2400K暖色調光へ切替 (B311)'),
-    toggle: () => {
+    toggle() {
       b3Thermal.privLoylyBoost = 1.0;
       b3Thermal.privWarmMode = !b3Thermal.privWarmMode;
+      this.isOn = b3Thermal.privWarmMode;
       lightB311.color.setHex(b3Thermal.privWarmMode ? 0xffb66b : 0xff7b2e);
       privCandleGlowMat.emissive.setHex(b3Thermal.privWarmMode ? 0xffaa44 : 0xff7714);
       privPendantMesh.material = privCandleGlowMat;
@@ -987,10 +1014,11 @@ export function buildB3fExpansion3D(ctx) {
     getLabel: () => (b3Thermal.thermalHighMode
       ? '【5系統統合盤】3サウナを省エネ予熱待機モードへ切替'
       : '【5系統統合盤】3サウナ＆水風呂をフル稼働モードへ起動'),
-    toggle: () => {
+    toggle() {
       b3Thermal.thermalHighMode = !b3Thermal.thermalHighMode;
+      this.isOn = b3Thermal.thermalHighMode;
       saunaFiberGlowMat.emissiveIntensity = b3Thermal.thermalHighMode ? 1.65 : 0.45;
-      lightB309.color.setHex(b3Thermal.thermalHighMode ? 0xff9d4a : 0xc99c72);
+      lightB309.color.copy(b3Thermal.thermalHighMode ? b309ColorHigh : b309ColorEco).lerp(b309ColorLoyly, b3Thermal.mainLoylyBoost);
       lightB310.color.setHex(b3Thermal.thermalHighMode ? 0xffd08e : 0xdbe6ef);
     },
   });
@@ -1000,13 +1028,14 @@ export function buildB3fExpansion3D(ctx) {
     id: 'b307_desk_lamp',
     floor: -2,
     building: 'main',
-    isOn: true,
+    isOn: false,
     mesh: workDeskLampHead,
     getLabel: () => (b3Thermal.workLampDaylight
       ? '真鍮デスクランプを【3000K 暖色書斎光】へ戻す (B307)'
       : '真鍮デスクランプを【5000K 製図昼白色】へ切替 (B307)'),
-    toggle: () => {
+    toggle() {
       b3Thermal.workLampDaylight = !b3Thermal.workLampDaylight;
+      this.isOn = b3Thermal.workLampDaylight;
       lightB307.color.setHex(b3Thermal.workLampDaylight ? 0xf2f7ff : 0xffdcb0);
       workLampBulbMat.emissive.setHex(b3Thermal.workLampDaylight ? 0xe0f2fe : 0xffc978);
       workDeskBulb.material = workLampBulbMat;
@@ -1021,8 +1050,9 @@ export function buildB3fExpansion3D(ctx) {
     isOn: true,
     mesh: workLanternMesh,
     getLabel: () => (b3Thermal.workLanternOn ? '和紙フロアランタンを消灯 (B307)' : '和紙フロアランタンを点灯 (B307)'),
-    toggle: () => {
+    toggle() {
       b3Thermal.workLanternOn = !b3Thermal.workLanternOn;
+      this.isOn = b3Thermal.workLanternOn;
       washiLanternMat.emissiveIntensity = b3Thermal.workLanternOn ? 0.72 : 0.04;
     },
   });
@@ -1037,8 +1067,9 @@ export function buildB3fExpansion3D(ctx) {
     getLabel: () => (b3Thermal.mildDeskBoost
       ? 'PC保護・26℃冷却プレナムを【静音エコ送風】へ切替 (B310)'
       : 'PC保護・26℃冷却プレナムを【強力22℃直冷ブースト】へ切替 (B310)'),
-    toggle: () => {
+    toggle() {
       b3Thermal.mildDeskBoost = !b3Thermal.mildDeskBoost;
+      this.isOn = b3Thermal.mildDeskBoost;
       deskCoolLedMat.emissiveIntensity = b3Thermal.mildDeskBoost ? 1.85 : 0.45;
       deskCoolLedMat.emissive.setHex(b3Thermal.mildDeskBoost ? 0x06b6d4 : 0x38bdf8);
     },
