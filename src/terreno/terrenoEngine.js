@@ -103,8 +103,6 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
 
   let map2dInstance = null;
   let prevElapsed = 0;
-  const _mergedLocalColliders = [];
-  const _mergedNearColliders = [];
 
   function setTimeOfDay(presetId) {
     if (!ATMOSPHERE_PRESETS[presetId]) return ATMOSPHERE_PRESETS[currentTodId];
@@ -112,6 +110,8 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     const p = applyAtmospherePresetToUniforms(atmoUniforms, presetId);
     if (storm && storm.captureBaseAtmosphere) storm.captureBaseAtmosphere();
     if (weather && weather.captureBaseAtmosphere) weather.captureBaseAtmosphere();
+    // Immediately re-apply current weather + storm atmosphere overlay onto new time-of-day base
+    if (weather && weather.applyAtmosphereNow) weather.applyAtmosphereNow();
     return p;
   }
 
@@ -133,20 +133,30 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   }
 
   function update(cameraPos, elapsed, flashlightState = null, realPhysState = null) {
-    // Guard against teleport/reset calls passing elapsed=0 so shaders & weather never rewind!
-    const safeElapsed = (Number.isFinite(elapsed) && elapsed > 0) ? elapsed : prevElapsed;
-    const dt = Math.max(0.001, Math.min(0.05, safeElapsed - prevElapsed));
+    // Strictly monotonic elapsed time: prevents rewinding or phantom drift when elapsed <= prevElapsed!
+    const safeElapsed = (Number.isFinite(elapsed) && elapsed >= prevElapsed) ? elapsed : prevElapsed;
+    const dt = safeElapsed > prevElapsed ? Math.min(0.05, safeElapsed - prevElapsed) : 0.0;
     prevElapsed = safeElapsed;
     atmoUniforms.uTime.value = safeElapsed;
 
-    // Update strict 6m × 6m × 6m Player Dynamic Animation Bubble center every frame!
-    if (realPhysState) {
+    // Update strict 6m × 6m × 6m Player Dynamic Animation Bubble center every frame with finite guards!
+    if (
+      realPhysState
+      && Number.isFinite(realPhysState.playerX)
+      && Number.isFinite(realPhysState.playerY)
+      && Number.isFinite(realPhysState.playerZ)
+    ) {
       atmoUniforms.uPlayerBubbleCenter.value.set(
         realPhysState.playerX,
         realPhysState.playerY + 1.0,
         realPhysState.playerZ,
       );
-    } else if (cameraPos) {
+    } else if (
+      cameraPos
+      && Number.isFinite(cameraPos.x)
+      && Number.isFinite(cameraPos.y)
+      && Number.isFinite(cameraPos.z)
+    ) {
       atmoUniforms.uPlayerBubbleCenter.value.copy(cameraPos);
     }
 
@@ -158,11 +168,14 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       atmoUniforms.uFlashIntensity.value = 0.0;
     }
 
-    if (realPhysState) {
+    if (realPhysState && dt > 0.0) {
       realEngine.update(dt, realPhysState);
     }
 
-    storm.update(cameraPos, dt, safeElapsed);
+    // Advance monotonic river flow phase, storm, and weather + storm layered atmosphere in exact order!
+    if (water && water.update) water.update(dt);
+    const freezingLocalY = weather && weather.getFreezingLocalY ? weather.getFreezingLocalY() : 1e6;
+    storm.update(cameraPos, dt, safeElapsed, freezingLocalY);
     weather.update(cameraPos, dt, safeElapsed);
 
     if (!root.visible) return;
@@ -196,10 +209,8 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (!storm.hasActiveLandslides()) return base;
     const lsCols = storm.getActiveLandslideColliders();
     if (!lsCols || lsCols.length === 0) return base;
-    _mergedLocalColliders.length = 0;
-    for (let i = 0; i < base.length; i++) _mergedLocalColliders.push(base[i]);
-    for (let i = 0; i < lsCols.length; i++) _mergedLocalColliders.push(lsCols[i]);
-    return _mergedLocalColliders;
+    // Return a fresh array (NEVER alias a shared buffer across consecutive caller queries!)
+    return base.concat(lsCols);
   }
 
   function getCollidersNearWithLandslides(wx, wz) {
@@ -207,10 +218,8 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (!storm.hasActiveLandslides()) return base;
     const lsCols = storm.getActiveLandslideColliders();
     if (!lsCols || lsCols.length === 0) return base;
-    _mergedNearColliders.length = 0;
-    for (let i = 0; i < base.length; i++) _mergedNearColliders.push(base[i]);
-    for (let i = 0; i < lsCols.length; i++) _mergedNearColliders.push(lsCols[i]);
-    return _mergedNearColliders;
+    // Return a fresh array so scene3d's current-pos & lookahead queries NEVER clobber each other!
+    return base.concat(lsCols);
   }
 
   function getOrCreateMap2D(callbacks) {
@@ -229,6 +238,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     subterranean.dispose?.();
     storm.dispose?.();
     weather.dispose?.();
+    realEngine.dispose?.();
     geomorph.dispose?.();
     map2dInstance?.dispose?.();
     map2dInstance = null;

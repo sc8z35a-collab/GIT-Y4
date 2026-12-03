@@ -410,6 +410,7 @@ uniform float uCloudCoverage;
 uniform float uStormTower;
 uniform float uValleyMist;
 uniform float uTime;
+uniform vec3 uSunDir;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -418,6 +419,7 @@ varying float vLayer;
 varying float vSeed;
 varying float vCamDist;
 varying float vVisFade;
+varying float vSunRight;
 #ifdef USE_LOGDEPTHBUF
   varying float vFragDepth;
   varying float vIsPerspective;
@@ -468,6 +470,7 @@ void main() {
     vVisFade = 0.0;
     vCamDist = 99999.0;
     vWorldPos = vec3(0.0);
+    vSunRight = 0.0;
     #ifdef USE_LOGDEPTHBUF
       vFragDepth = 1.0 + gl_Position.w;
       vIsPerspective = float( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
@@ -489,6 +492,9 @@ void main() {
   // Camera-facing spherical-billboard lobe expanded in true 3D world space!
   vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  // Project sun direction onto billboard right axis so cloud side-lighting is 100% view-orientation invariant!
+  vec3 sDirN = length(uSunDir) > 1e-4 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
+  vSunRight = dot(camRight, sDirN);
   // Blend slight world-up alignment for broad flat cumulus bases & cirrus sheets so looking from above feels 3D!
   vec3 worldUp = vec3(0.0, 1.0, 0.0);
   vec3 rawUp = mix(camUp, worldUp, layer < 0.5 || layer > 3.5 ? 0.18 : 0.34);
@@ -531,6 +537,7 @@ varying float vLayer;
 varying float vSeed;
 varying float vCamDist;
 varying float vVisFade;
+varying float vSunRight;
 #include <logdepthbuf_pars_fragment>
 
 float cHash21(vec2 p) {
@@ -597,9 +604,9 @@ void main() {
   float hgBack = (1.0 - 0.24 * 0.24) / pow(max(0.12, 1.0 + 0.24 * 0.24 + 2.0 * 0.24 * cosTheta), 1.5) * 0.25;
   float phase = clamp(0.68 + hgFwd + hgBack, 0.45, 2.25);
 
-  // Sculptural 3D cumulus puff lighting (bright sunlit cauliflower crown vs cool shaded condensation base!)
+  // Sculptural 3D cumulus puff lighting (uses camera-projected vSunRight so lighting never inverts when turning!)
   float puffH = clamp(q.y * 0.62 + vLobeBias * 0.38 + (billow - 0.5) * 0.95, -1.0, 1.0);
-  float sunAlign = clamp(0.42 + 0.58 * (puffH * (0.48 + 0.52 * sunDir.y) + q.x * sunDir.x * 0.44), 0.0, 1.0);
+  float sunAlign = clamp(0.42 + 0.58 * (puffH * (0.48 + 0.52 * sunDir.y) + q.x * vSunRight * 0.44), 0.0, 1.0);
   float opticalDepth = eroded * (1.45 + uCloudDarkness * 2.1);
   float beer = exp(-opticalDepth * (1.0 - sunAlign * 0.72));
   float powder = 1.0 - exp(-opticalDepth * 2.6);
@@ -680,7 +687,7 @@ void main() {
     return;
   }
 
-  // Determine particle physical phase using independent aSeed.w & active weather rates!
+  // Determine particle physical phase using aSeed.w, decoupled from density thinning hash densSeed!
   float mode = 0.0;
   float activeStrength = uRainRate;
   if (uDustRate > 0.015 && uDustRate >= uSnowRate && uDustRate >= uHailRate && uDustRate >= uRainRate) {
@@ -700,9 +707,9 @@ void main() {
   float windScale = 1.0;
   vec2 driftXZ = uWind.xz;
 
-  // Check if particle altitude is above freezing level -> rain automatically becomes alpine snow!
-  float partApproxY = uCamPos.y + (aSeed.y - 0.5) * box.y;
-  if (mode < 0.5 && partApproxY > uFreezingLocalY) {
+  // Test actual wrapped particle altitude against freezing level so rain freezes into snow right at the isotherm!
+  float wrappedRainOffY = (fract(aSeed.y - mod(fallSpeed * uTime, box.y) / box.y - uCamPos.y / box.y) - 0.5) * box.y;
+  if (mode < 0.5 && (uCamPos.y + wrappedRainOffY) > uFreezingLocalY) {
     mode = 1.0;
     activeStrength = max(uRainRate, uSnowRate);
   }
@@ -736,8 +743,9 @@ void main() {
     driftXZ = uWind.xz * windScale;
   }
 
-  // Thin out particle count uniformly in 3D using independent aSeed.w (uncorrelated with Z position!)
-  if (aSeed.w > clamp(activeStrength * 0.92, 0.0, 1.0)) {
+  // Thin out particle count uniformly using a decorrelated hash (NEVER kills hail-split rain particles!)
+  float densSeed = fract(aSeed.w * 17.31 + aSeed.x * 5.73 + aSeed.y * 3.17);
+  if (densSeed > clamp(activeStrength * 0.92, 0.0, 1.0)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vAlpha = 0.0;
     vMode = mode;
@@ -857,7 +865,7 @@ void main() {
 `;
 
 // ============================================================================
-// 3. 3D SKY PHENOMENA: SPECTRAL RAINBOW ARCH & VOLUMETRIC AURORA BOREALIS
+// 3. 3D SKY PHENOMENA: SPECTRAL RAINBOW ARCH & VOLUMETRIC AURORA BOREALIS (Independent Meshes!)
 // ============================================================================
 const PHENOM_VERT = /* glsl */ `
 precision highp float;
@@ -879,19 +887,18 @@ void main() {
 }
 `;
 
-const PHENOM_FRAG = /* glsl */ `
+const RAINBOW_FRAG = /* glsl */ `
 precision highp float;
-uniform float uTime;
 uniform float uRainbowStrength;
-uniform float uAuroraStrength;
-uniform sampler2D uMicroNoiseTex;
+uniform vec3 uSunDir;
+uniform float uSunIntensity;
+uniform float uCloudBrightness;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
 #include <logdepthbuf_pars_fragment>
 
 vec3 spectralColor(float t) {
-  // Smooth physical 7-band rainbow spectrum (violet -> indigo -> blue -> cyan -> green -> yellow -> red)
   vec3 c = vec3(
     smoothstep(0.45, 0.85, t) + (1.0 - smoothstep(0.0, 0.18, t)) * 0.35,
     sin(clamp(t, 0.0, 1.0) * 3.14159265),
@@ -901,53 +908,60 @@ vec3 spectralColor(float t) {
 }
 
 void main() {
-  if (uRainbowStrength > 0.02) {
-    // Primary + faint secondary double spectral rainbow arch!
-    float arcFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
-    float band1 = smoothstep(0.18, 0.34, vUv.y) * (1.0 - smoothstep(0.50, 0.68, vUv.y));
-    float t1 = clamp((vUv.y - 0.22) / 0.42, 0.0, 1.0);
-    float band2 = smoothstep(0.74, 0.82, vUv.y) * (1.0 - smoothstep(0.89, 0.98, vUv.y)) * 0.32;
-    float t2 = 1.0 - clamp((vUv.y - 0.74) / 0.24, 0.0, 1.0);
-    vec3 col = spectralColor(t1) * band1 + spectralColor(t2) * band2;
-    float a = (band1 * 0.42 + band2 * 0.28) * arcFade * uRainbowStrength;
-    if (a < 0.008) discard;
-    gl_FragColor = vec4(col, a);
-    #include <logdepthbuf_fragment>
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-    return;
-  }
+  if (uRainbowStrength <= 0.015) discard;
+  vec3 sunDir = length(uSunDir) > 1e-4 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
+  // Gate solar rainbow physically on daylight elevation & sun brightness (no glowing midnight rainbows!)
+  float daylight = smoothstep(0.05, 0.25, sunDir.y) * clamp(uSunIntensity * 0.35, 0.0, 1.0) * smoothstep(0.28, 0.65, uCloudBrightness);
+  if (daylight <= 0.01) discard;
+  float arcFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+  float band1 = smoothstep(0.18, 0.34, vUv.y) * (1.0 - smoothstep(0.50, 0.68, vUv.y));
+  float t1 = clamp((vUv.y - 0.22) / 0.42, 0.0, 1.0);
+  float band2 = smoothstep(0.74, 0.82, vUv.y) * (1.0 - smoothstep(0.89, 0.98, vUv.y)) * 0.32;
+  float t2 = 1.0 - clamp((vUv.y - 0.74) / 0.24, 0.0, 1.0);
+  vec3 col = spectralColor(t1) * band1 + spectralColor(t2) * band2;
+  float a = (band1 * 0.42 + band2 * 0.28) * arcFade * uRainbowStrength * daylight;
+  if (a < 0.008) discard;
+  gl_FragColor = vec4(col, a);
+  #include <logdepthbuf_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
 
-  if (uAuroraStrength > 0.02) {
-    // Silky undulating vertical geomagnetic-field aurora curtains (ZERO white-noise speckle!)
-    float u = vUv.x;
-    float v = vUv.y;
-    float fold1 = sin(u * 14.0 + uTime * 0.35 + sin(u * 6.0 - uTime * 0.22) * 1.4);
-    float fold2 = sin(u * 34.0 - uTime * 0.52 + fold1 * 2.1);
-    float fold3 = sin(u * 78.0 + uTime * 0.85 + fold2 * 1.3);
-    float rayStripes = clamp(0.45 + 0.28 * fold1 + 0.20 * fold2 + 0.14 * fold3, 0.0, 1.0);
-    rayStripes = pow(max(1e-4, rayStripes), 1.45);
-    // Crisp luminous lower aurora ionization rim fading gracefully upward into violet ionosphere!
-    float lowerEdge = v + 0.08 * fold1;
-    float vertProfile = smoothstep(0.02, 0.22, lowerEdge) * pow(max(1e-4, clamp(1.0 - lowerEdge, 0.0, 1.0)), 1.05);
-    float edgeFade = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.86, 1.0, u));
+const AURORA_FRAG = /* glsl */ `
+precision highp float;
+uniform float uTime;
+uniform float uAuroraStrength;
 
-    vec3 colLow  = vec3(0.08, 1.00, 0.56); // Oxygen 557.7 nm luminous emerald green
-    vec3 colMid  = vec3(0.12, 0.84, 0.98); // High cyan-turquoise transition
-    vec3 colHigh = vec3(0.76, 0.24, 0.98); // Upper 630 nm violet-magenta crown
-    vec3 col = mix(colLow, colMid, smoothstep(0.24, 0.56, v));
-    col = mix(col, colHigh, smoothstep(0.50, 0.88, v));
+varying vec2 vUv;
+varying vec3 vWorldPos;
+#include <logdepthbuf_pars_fragment>
 
-    float a = rayStripes * vertProfile * edgeFade * uAuroraStrength * 0.94;
-    if (a < 0.01) discard;
-    gl_FragColor = vec4(col * 1.75, a);
-    #include <logdepthbuf_fragment>
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-    return;
-  }
+void main() {
+  if (uAuroraStrength <= 0.015) discard;
+  float u = vUv.x;
+  float v = vUv.y;
+  float fold1 = sin(u * 14.0 + uTime * 0.35 + sin(u * 6.0 - uTime * 0.22) * 1.4);
+  float fold2 = sin(u * 34.0 - uTime * 0.52 + fold1 * 2.1);
+  float fold3 = sin(u * 78.0 + uTime * 0.85 + fold2 * 1.3);
+  float rayStripes = clamp(0.45 + 0.28 * fold1 + 0.20 * fold2 + 0.14 * fold3, 0.0, 1.0);
+  rayStripes = pow(max(1e-4, rayStripes), 1.45);
+  float lowerEdge = v + 0.08 * fold1;
+  float vertProfile = smoothstep(0.02, 0.22, lowerEdge) * pow(max(1e-4, clamp(1.0 - lowerEdge, 0.0, 1.0)), 1.05);
+  float edgeFade = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.86, 1.0, u));
 
-  discard;
+  vec3 colLow  = vec3(0.08, 1.00, 0.56); // Oxygen 557.7 nm luminous emerald green
+  vec3 colMid  = vec3(0.12, 0.84, 0.98); // High cyan-turquoise transition
+  vec3 colHigh = vec3(0.76, 0.24, 0.98); // Upper 630 nm violet-magenta crown
+  vec3 col = mix(colLow, colMid, smoothstep(0.24, 0.56, v));
+  col = mix(col, colHigh, smoothstep(0.50, 0.88, v));
+
+  float a = rayStripes * vertProfile * edgeFade * uAuroraStrength * 0.94;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(col * 1.75, a);
+  #include <logdepthbuf_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -1175,8 +1189,8 @@ function buildPrecipitationVolume(atmoUniforms, count = 3000) {
   return { mesh, mat, geo };
 }
 
-function buildSkyPhenomenaMesh(microNoiseTexture, atmoUniforms) {
-  // Curved giant sky arch/curtain ribbon positioned dynamically around the camera for Rainbows & Aurora Borealis!
+function buildSkyPhenomenaMeshes(atmoUniforms) {
+  // Shared curved sky arch/curtain geometry for independent Rainbow & Aurora meshes (ZERO cross-fade freeze/pop!)
   const segU = 40;
   const segV = 4;
   const positions = [];
@@ -1210,14 +1224,14 @@ function buildSkyPhenomenaMesh(microNoiseTexture, atmoUniforms) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
 
-  const mat = new THREE.ShaderMaterial({
+  const rainbowMat = new THREE.ShaderMaterial({
     vertexShader: PHENOM_VERT,
-    fragmentShader: PHENOM_FRAG,
+    fragmentShader: RAINBOW_FRAG,
     uniforms: {
-      uTime: atmoUniforms.uTime,
       uRainbowStrength: { value: 0.0 },
-      uAuroraStrength: { value: 0.0 },
-      uMicroNoiseTex: { value: microNoiseTexture },
+      uSunDir: atmoUniforms.uSunDir,
+      uSunIntensity: atmoUniforms.uSunIntensity,
+      uCloudBrightness: atmoUniforms.uCloudBrightness,
     },
     transparent: true,
     depthWrite: false,
@@ -1225,12 +1239,32 @@ function buildSkyPhenomenaMesh(microNoiseTexture, atmoUniforms) {
     side: THREE.DoubleSide,
   });
 
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'TERRENO_SkyPhenomena_RainbowAurora';
-  mesh.frustumCulled = false;
-  mesh.visible = false;
-  mesh.renderOrder = 15;
-  return { mesh, mat, geo };
+  const auroraMat = new THREE.ShaderMaterial({
+    vertexShader: PHENOM_VERT,
+    fragmentShader: AURORA_FRAG,
+    uniforms: {
+      uTime: atmoUniforms.uTime,
+      uAuroraStrength: { value: 0.0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  const rainbowMesh = new THREE.Mesh(geo, rainbowMat);
+  rainbowMesh.name = 'TERRENO_SkyPhenomena_Rainbow';
+  rainbowMesh.frustumCulled = false;
+  rainbowMesh.visible = false;
+  rainbowMesh.renderOrder = 15;
+
+  const auroraMesh = new THREE.Mesh(geo, auroraMat);
+  auroraMesh.name = 'TERRENO_SkyPhenomena_Aurora';
+  auroraMesh.frustumCulled = false;
+  auroraMesh.visible = false;
+  auroraMesh.renderOrder = 15;
+
+  return { geo, rainbowMesh, rainbowMat, auroraMesh, auroraMat };
 }
 
 export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
@@ -1239,10 +1273,11 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
 
   const clouds = buildFloatingCloudsMesh(geomorph.microNoiseTexture, atmoUniforms);
   const precip = buildPrecipitationVolume(atmoUniforms, 3000);
-  const phenom = buildSkyPhenomenaMesh(geomorph.microNoiseTexture, atmoUniforms);
+  const phenom = buildSkyPhenomenaMeshes(atmoUniforms);
   group.add(clouds.mesh);
   group.add(precip.mesh);
-  group.add(phenom.mesh);
+  group.add(phenom.rainbowMesh);
+  group.add(phenom.auroraMesh);
 
   // Forked 3D Lightning Bolt (visible ONLY on flashes during thunderstorm/hail!)
   const boltVerts = new Float32Array(18 * 3);
@@ -1326,6 +1361,33 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
   const _tmpCol = new THREE.Color();
   const _dustCol = new THREE.Color(0.74, 0.54, 0.34);
 
+  // Unified layered atmosphere pipeline: weather modulates baseAtmo (including uSkyGlow),
+  // then storm smoothly overlays darkening/fog/lightning on top by intensity (ZERO binary flashes!)
+  function applyAtmosphereNow() {
+    const lBoost = state.lightningFlash * 2.1;
+    atmoUniforms.uSunIntensity.value = baseAtmo.sunIntensity * state.sunMult + lBoost;
+    atmoUniforms.uHemiIntensity.value = baseAtmo.hemiIntensity * state.hemiMult + lBoost * 0.4;
+    atmoUniforms.uValleyFogDensity.value = baseAtmo.valleyFogDensity * state.fogMult;
+    atmoUniforms.uAerialDensity.value = baseAtmo.aerialDensity * (0.7 + 0.3 * state.fogMult + state.dustRate * 2.2);
+    atmoUniforms.uCloudBrightness.value = baseAtmo.cloudBrightness * (1.0 - state.cloudDarkness * 0.55) + lBoost * 0.25;
+
+    _tmpCol.setRGB(state.skyTintR, state.skyTintG, state.skyTintB);
+    atmoUniforms.uSkyZenith.value.copy(baseAtmo.skyZenith).multiply(_tmpCol);
+    atmoUniforms.uSkyHorizon.value.copy(baseAtmo.skyHorizon).multiply(_tmpCol);
+    atmoUniforms.uSkyGlow.value.copy(baseAtmo.skyGlow).multiply(_tmpCol);
+    atmoUniforms.uValleyFogColor.value.copy(baseAtmo.valleyFogColor).multiply(_tmpCol);
+    atmoUniforms.uAerialFogColor.value.copy(baseAtmo.aerialFogColor).multiply(_tmpCol);
+    if (state.dustRate > 0.05) {
+      atmoUniforms.uValleyFogColor.value.lerp(_dustCol, state.dustRate * 0.58);
+      atmoUniforms.uAerialFogColor.value.lerp(_dustCol, state.dustRate * 0.55);
+      atmoUniforms.uSkyHorizon.value.lerp(_dustCol, state.dustRate * 0.45);
+      atmoUniforms.uSkyGlow.value.lerp(_dustCol, state.dustRate * 0.40);
+    }
+    if (storm && typeof storm.applyOverlayAtmosphere === 'function') {
+      storm.applyOverlayAtmosphere();
+    }
+  }
+
   function applyWeatherPreset(id, instant = false) {
     const p = WEATHER_BY_ID.get(id);
     if (!p) return getState(0);
@@ -1357,12 +1419,20 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
       state.skyTintR = p.skyTint[0];
       state.skyTintG = p.skyTint[1];
       state.skyTintB = p.skyTint[2];
+      if (p.lightningRate <= 0) {
+        state.lightningFlash = 0.0;
+        boltLine.visible = false;
+        boltMat.opacity = 0.0;
+      }
     }
     if (storm && storm.setStormEnabled) {
       const shouldStorm = p.id === 'thunderstorm';
-      if (storm.isStormEnabled() !== shouldStorm) {
+      if (storm.isStormEnabled() !== shouldStorm || instant) {
         storm.setStormEnabled(shouldStorm, instant);
       }
+    }
+    if (instant) {
+      applyAtmosphereNow();
     }
     return getState(0);
   }
@@ -1499,26 +1569,8 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     atmoUniforms.uWeatherLightning.value = Math.max(state.lightningFlash, storm ? storm.getLightningFlash() : 0.0);
     atmoUniforms.uWeatherDust.value = state.dustRate;
 
-    // Modulate shared atmosphere smoothly (only when storm isn't overriding directly)
-    if (!stormActive) {
-      const lBoost = state.lightningFlash * 2.1;
-      atmoUniforms.uSunIntensity.value = baseAtmo.sunIntensity * state.sunMult + lBoost;
-      atmoUniforms.uHemiIntensity.value = baseAtmo.hemiIntensity * state.hemiMult + lBoost * 0.4;
-      atmoUniforms.uValleyFogDensity.value = baseAtmo.valleyFogDensity * state.fogMult;
-      atmoUniforms.uAerialDensity.value = baseAtmo.aerialDensity * (0.7 + 0.3 * state.fogMult + state.dustRate * 2.2);
-      atmoUniforms.uCloudBrightness.value = baseAtmo.cloudBrightness * (1.0 - state.cloudDarkness * 0.55) + lBoost * 0.25;
-
-      _tmpCol.setRGB(state.skyTintR, state.skyTintG, state.skyTintB);
-      atmoUniforms.uSkyZenith.value.copy(baseAtmo.skyZenith).multiply(_tmpCol);
-      atmoUniforms.uSkyHorizon.value.copy(baseAtmo.skyHorizon).multiply(_tmpCol);
-      atmoUniforms.uValleyFogColor.value.copy(baseAtmo.valleyFogColor).multiply(_tmpCol);
-      atmoUniforms.uAerialFogColor.value.copy(baseAtmo.aerialFogColor).multiply(_tmpCol);
-      if (state.dustRate > 0.05) {
-        atmoUniforms.uValleyFogColor.value.lerp(_dustCol, state.dustRate * 0.58);
-        atmoUniforms.uAerialFogColor.value.lerp(_dustCol, state.dustRate * 0.55);
-        atmoUniforms.uSkyHorizon.value.lerp(_dustCol, state.dustRate * 0.45);
-      }
-    }
+    // ALWAYS apply weather-modulated base atmosphere and smoothly layer storm overlay on top!
+    applyAtmosphereNow();
 
     // Update Floating 3D Volumetric Clouds uniforms
     if (cameraPos) clouds.mat.uniforms.uCamPos.value.copy(cameraPos);
@@ -1543,23 +1595,24 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
       precip.mat.uniforms.uSuppressLiquidRain.value = stormActive ? 1.0 : 0.0;
     }
 
-    // Update 3D Spectral Rainbow Arch / Volumetric Aurora Borealis Curtain
-    const anyPhenom = state.rainbowStrength > 0.02 || state.auroraStrength > 0.02;
-    phenom.mesh.visible = anyPhenom;
-    if (anyPhenom && cameraPos) {
-      phenom.mat.uniforms.uRainbowStrength.value = state.rainbowStrength;
-      phenom.mat.uniforms.uAuroraStrength.value = state.auroraStrength;
-      if (state.rainbowStrength > 0.02) {
-        // Orient rainbow strictly anti-solar across the mountain sky at natural 14-26 deg elevation!
-        const sd = atmoUniforms.uSunDir.value;
-        phenom.mesh.position.set(cameraPos.x, cameraPos.y - 1350.0, cameraPos.z);
-        phenom.mesh.rotation.set(0, Math.atan2(sd.x, sd.z), 0);
-      } else {
-        // Aurora Borealis drapes majestically high above the northern 4,000m Alpine massif!
-        phenom.mesh.position.set(cameraPos.x, cameraPos.y - 820.0, cameraPos.z);
-        phenom.mesh.rotation.set(0.0, 0.0, 0.0);
-      }
-      phenom.mesh.updateMatrixWorld(true);
+    // Update Independent 3D Spectral Rainbow Arch & Volumetric Aurora Borealis Meshes (seamless cross-fade!)
+    const showRainbow = state.rainbowStrength > 0.015;
+    phenom.rainbowMesh.visible = showRainbow;
+    if (showRainbow && cameraPos) {
+      phenom.rainbowMat.uniforms.uRainbowStrength.value = state.rainbowStrength;
+      const sd = atmoUniforms.uSunDir.value;
+      phenom.rainbowMesh.position.set(cameraPos.x, cameraPos.y - 1350.0, cameraPos.z);
+      phenom.rainbowMesh.rotation.set(0, Math.atan2(sd.x, sd.z), 0);
+      phenom.rainbowMesh.updateMatrixWorld(true);
+    }
+
+    const showAurora = state.auroraStrength > 0.015;
+    phenom.auroraMesh.visible = showAurora;
+    if (showAurora && cameraPos) {
+      phenom.auroraMat.uniforms.uAuroraStrength.value = state.auroraStrength;
+      phenom.auroraMesh.position.set(cameraPos.x, cameraPos.y - 820.0, cameraPos.z);
+      phenom.auroraMesh.rotation.set(0.0, 0.0, 0.0);
+      phenom.auroraMesh.updateMatrixWorld(true);
     }
   }
 
@@ -1602,7 +1655,8 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     precip.geo.dispose();
     precip.mat.dispose();
     phenom.geo.dispose();
-    phenom.mat.dispose();
+    phenom.rainbowMat.dispose();
+    phenom.auroraMat.dispose();
     boltGeo.dispose();
     boltMat.dispose();
     group.clear();
@@ -1615,6 +1669,8 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     cycleWeather,
     setAutoCycle,
     captureBaseAtmosphere,
+    applyAtmosphereNow,
+    getFreezingLocalY: () => state.freezingLevelM - TERRENO_WORLD.baseElevationASL,
     setThunderCallback: (cb) => { thunderCallback = cb; },
     getState,
     getWeatherId: () => currentId,

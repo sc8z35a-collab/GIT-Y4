@@ -76,19 +76,20 @@ function smoothstepQ(edge0, edge1, x) {
  * and Suginosato Village (Z=+1280, X≈+1460m) toward the Southern Valley (Z=+30000).
  */
 export function evalMainRiver(z) {
-  const t = clamp01((z - TERRENO_WORLD.minZ) / TERRENO_WORLD.depth); // 0 (North) -> 1 (South)
+  const safeZ = Number.isFinite(z) ? z : 0.0;
+  const t = clamp01((safeZ - TERRENO_WORLD.minZ) / TERRENO_WORLD.depth); // 0 (North) -> 1 (South)
   const x =
     340.0
-    + Math.sin(z * 0.00016 + 0.18) * 2800.0
-    + Math.sin(z * 0.00042 - 0.55) * 950.0
-    + Math.cos(z * 0.00009 + 0.35) * 1150.0
-    - 1205.0 * Math.exp(-((z * z) / (2600.0 * 2600.0)));
+    + Math.sin(safeZ * 0.00016 + 0.18) * 2800.0
+    + Math.sin(safeZ * 0.00042 - 0.55) * 950.0
+    + Math.cos(safeZ * 0.00009 + 0.35) * 1150.0
+    - 1205.0 * Math.exp(-((safeZ * safeZ) / (2600.0 * 2600.0)));
 
   // Authentic alpine valley river gradient: +24m in North -> -24m in South, passing ~-5.2m bed at Z=0
   const bedY = 22.0 * (1.0 - t) - 24.0 * t - 4.2;
 
   // River channel half-width widens organically downstream (18m mountain torrent -> 56m broad valley river)
-  const halfWidth = 18.0 + 38.0 * Math.pow(t, 0.92) + Math.sin(z * 0.00085) * 5.0;
+  const halfWidth = 18.0 + 38.0 * Math.pow(t, 0.92) + Math.sin(safeZ * 0.00085) * 5.0;
   const waterDepth = 2.1 + 2.4 * t;
   return { x, bedY, waterY: bedY + waterDepth, halfWidth, waterDepth };
 }
@@ -108,6 +109,7 @@ export const NATURAL_FORDS = [
 ];
 
 export function evalFordFactor(z) {
+  if (!Number.isFinite(z)) return 0.0;
   let best = 0.0;
   for (let i = 0; i < NATURAL_FORDS.length; i++) {
     const f = NATURAL_FORDS[i];
@@ -440,12 +442,14 @@ export const SUBTERRANEAN_PORTALS = [
  * Driven by natural river corridors, warped watersheds, and asymmetric geology.
  */
 export function evalRegionWeights(wx, wz) {
-  const uX = wx + Math.sin(wz * 0.00014 + 0.6) * 3600.0 + Math.cos((wx + wz) * 0.00009) * 1900.0;
-  const uZ = wz + Math.cos(wx * 0.00013 - 0.8) * 3600.0 + Math.sin((wx - wz) * 0.00008) * 1900.0;
+  const safeX = Number.isFinite(wx) ? wx : 0.0;
+  const safeZ = Number.isFinite(wz) ? wz : 0.0;
+  const uX = safeX + Math.sin(safeZ * 0.00014 + 0.6) * 3600.0 + Math.cos((safeX + safeZ) * 0.00009) * 1900.0;
+  const uZ = safeZ + Math.cos(safeX * 0.00013 - 0.8) * 3600.0 + Math.sin((safeX - safeZ) * 0.00008) * 1900.0;
 
-  const rv = evalMainRiver(wz);
-  const dxRiv = Math.abs(wx - rv.x);
-  const dCenter = Math.hypot(wx - 400.0, wz - 600.0);
+  const rv = evalMainRiver(safeZ);
+  const dxRiv = Math.abs(safeX - rv.x);
+  const dCenter = Math.hypot(safeX - 400.0, safeZ - 600.0);
 
   const valley = Math.exp(-(dxRiv * dxRiv) / (6800.0 * 6800.0)) * 0.95
     + Math.exp(-(dCenter * dCenter) / (6200.0 * 6200.0)) * 0.85 + 0.14;
@@ -543,8 +547,8 @@ export const TERRENO_LANDMARKS = [
     code: 'CLIFF',
     nameJp: '西嶺断層大絶壁',
     desc: '75°〜88°に直立する傾動断層崖と原生ブナ純林帯',
-    x: -18800,
-    z: -3600,
+    x: -18000,
+    z: -1250,
     yaw: -Math.PI * 0.45,
     pitch: 0.10,
   },
@@ -553,9 +557,9 @@ export const TERRENO_LANDMARKS = [
     code: 'ABYSS',
     nameJp: '南西アビサル地溝谷 (-800m)',
     desc: '地上最深 -800m の階段状テクトニクス裂谷＆地下 -801m〜-1,900m 最深縦坑口',
-    x: -7380,
+    x: -7314,
     z: 21380,
-    yaw: -0.4,
+    yaw: -Math.PI * 0.5,
     pitch: -0.18,
   },
   {
@@ -563,9 +567,9 @@ export const TERRENO_LANDMARKS = [
     code: 'CAVE',
     nameJp: '黒杉天坑・地下カルスト大縦穴',
     desc: '地表から地下 -801m〜-980m 鍾乳洞回廊へ直結する巨大陥没縦穴',
-    x: -680,
-    z: 620,
-    yaw: 0.3,
+    x: -667,
+    z: 570,
+    yaw: -0.25,
     pitch: -0.22,
   },
   {
@@ -573,8 +577,8 @@ export const TERRENO_LANDMARKS = [
     code: 'MARSH',
     nameJp: '東水郷・霧の湿原と火山弧',
     desc: '静かな山間湿原の奥にそびえる東雲火山断崖帯',
-    x: 15200,
-    z: 3600,
+    x: 11300,
+    z: 5000,
     yaw: Math.PI * 0.45,
     pitch: -0.02,
   },
