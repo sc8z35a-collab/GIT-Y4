@@ -6,26 +6,25 @@ import * as THREE from 'three';
  */
 
 const SHAFT_VERT = /* glsl */ `
+  attribute float aOpacity;
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewPos;
   varying vec3 vWorldPos;
-  #ifdef USE_LOGDEPTHBUF
-    varying float vFragDepth;
-    varying float vIsPerspective;
-  #endif
+  varying float vShaftOpacity;
+  #include <logdepthbuf_pars_vertex>
   void main() {
     vUv = uv;
+    vShaftOpacity = aOpacity;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vec4 mv = viewMatrix * wp;
     vViewPos = -mv.xyz;
-    vNormalView = normalize(normalMatrix * normal);
+    vec3 nv = normalMatrix * normal;
+    float nvLen = length(nv);
+    vNormalView = nvLen > 1e-5 ? (nv / nvLen) : vec3(0.0, 0.0, 1.0);
     gl_Position = projectionMatrix * mv;
-    #ifdef USE_LOGDEPTHBUF
-      vFragDepth = 1.0 + gl_Position.w;
-      vIsPerspective = float( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
-    #endif
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -38,6 +37,7 @@ const SHAFT_FRAG = /* glsl */ `
   varying vec3 vNormalView;
   varying vec3 vViewPos;
   varying vec3 vWorldPos;
+  varying float vShaftOpacity;
   #include <logdepthbuf_pars_fragment>
 
   float hash(vec3 p) {
@@ -60,16 +60,20 @@ const SHAFT_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec3 V = normalize(vViewPos);
-    float ndotv = abs(dot(normalize(vNormalView), V));
-    float edgeFade = pow(ndotv, 1.35);
+    float vLen = length(vViewPos);
+    vec3 V = vLen > 1e-5 ? (vViewPos / vLen) : vec3(0.0, 0.0, 1.0);
+    float nLen = length(vNormalView);
+    vec3 N = nLen > 1e-5 ? (vNormalView / nLen) : vec3(0.0, 0.0, 1.0);
+    float ndotv = abs(dot(N, V));
+    float edgeFade = pow(clamp(ndotv, 0.0, 1.0), 1.35);
     float lengthFade = smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
     float sideFade = smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x);
 
     float dust = noise3(vWorldPos * 2.4 + vec3(uTime * 0.08, -uTime * 0.05, uTime * 0.06));
     float dustSparkle = smoothstep(0.68, 0.94, noise3(vWorldPos * 8.5 + vec3(0.0, -uTime * 0.18, uTime * 0.12)));
 
-    float alpha = edgeFade * lengthFade * sideFade * (0.68 + 0.45 * dust + 0.55 * dustSparkle) * uOpacity;
+    float shaftOp = vShaftOpacity > 0.0 ? vShaftOpacity : uOpacity;
+    float alpha = edgeFade * lengthFade * sideFade * (0.68 + 0.45 * dust + 0.55 * dustSparkle) * shaftOp;
     if (alpha < 0.002) discard;
     gl_FragColor = vec4(uColor * (1.0 + dustSparkle * 0.5), alpha);
     #include <logdepthbuf_fragment>
@@ -79,19 +83,13 @@ const SHAFT_FRAG = /* glsl */ `
 const MIST_VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldPos;
-  #ifdef USE_LOGDEPTHBUF
-    varying float vFragDepth;
-    varying float vIsPerspective;
-  #endif
+  #include <logdepthbuf_pars_vertex>
   void main() {
     vUv = uv;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     gl_Position = projectionMatrix * viewMatrix * wp;
-    #ifdef USE_LOGDEPTHBUF
-      vFragDepth = 1.0 + gl_Position.w;
-      vIsPerspective = float( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
-    #endif
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -200,10 +198,17 @@ export function createVolumetricAtmosphere(scene) {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  const sharedShaftGeo = new THREE.PlaneGeometry(1, 1);
 
-  function addMoonShaft(x, y, z, w, length, rotX, rotY, rotZ) {
-    const m1 = new THREE.Mesh(sharedShaftGeo, sharedShaftMat);
+  const shaftGeometries = [];
+  function addMoonShaft(x, y, z, w, length, rotX, rotY, rotZ, opacity = 0.084) {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const vCount = geo.attributes.position.count;
+    const opArr = new Float32Array(vCount);
+    opArr.fill(Number.isFinite(opacity) ? opacity : 0.084);
+    geo.setAttribute('aOpacity', new THREE.BufferAttribute(opArr, 1));
+    shaftGeometries.push(geo);
+
+    const m1 = new THREE.Mesh(geo, sharedShaftMat);
     m1.position.set(x, y, z);
     m1.scale.set(w, length, 1);
     m1.rotation.set(rotX, rotY, rotZ);
@@ -305,8 +310,11 @@ export function createVolumetricAtmosphere(scene) {
       }
     },
     update(elapsed, camperPose = null, keiPose = null) {
-      uniforms.uTime.value = elapsed;
-      if (camperPose) {
+      if (Number.isFinite(elapsed)) {
+        // Keep uTime bounded to prevent float32 noise precision degradation over multi-hour sessions
+        uniforms.uTime.value = elapsed % 3600.0;
+      }
+      if (camperPose && Number.isFinite(camperPose.cx) && Number.isFinite(camperPose.cz) && Number.isFinite(camperPose.yaw)) {
         uniforms.uCamperPose.value.set(
           camperPose.cx,
           camperPose.cz,
@@ -314,7 +322,7 @@ export function createVolumetricAtmosphere(scene) {
           Math.sin(camperPose.yaw),
         );
       }
-      if (keiPose) {
+      if (keiPose && Number.isFinite(keiPose.cx) && Number.isFinite(keiPose.cz) && Number.isFinite(keiPose.yaw)) {
         uniforms.uKeiPose.value.set(
           keiPose.cx,
           keiPose.cz,
@@ -323,19 +331,39 @@ export function createVolumetricAtmosphere(scene) {
         );
       }
     },
+    dispose() {
+      scene.remove(group);
+      for (const geo of shaftGeometries) geo.dispose();
+      shaftGeometries.length = 0;
+      sharedShaftMat.dispose();
+      sharedMistGeo.dispose();
+      for (const { mat } of mistPlanes) mat.dispose();
+      mistPlanes.length = 0;
+    },
   };
 }
 
 export function injectForestWindShader(material, windTimeUniform) {
-  material.onBeforeCompile = (shader) => {
+  if (!material || material.userData?._forestWindInjected) return;
+  material.userData = material.userData || {};
+  material.userData._forestWindInjected = true;
+
+  const prevCompile = typeof material.onBeforeCompile === 'function' ? material.onBeforeCompile : null;
+  const prevCacheKey = typeof material.customProgramCacheKey === 'function' ? material.customProgramCacheKey.bind(material) : null;
+
+  material.customProgramCacheKey = () => `${prevCacheKey ? prevCacheKey() : ''}|forest_wind_v1`;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile(shader, renderer);
     shader.uniforms.uWindTime = windTimeUniform;
-    shader.vertexShader = shader.vertexShader
-      .replace(
+    if (!shader.vertexShader.includes('uniform float uWindTime;')) {
+      shader.vertexShader = shader.vertexShader.replace(
         '#include <common>',
         `#include <common>
          uniform float uWindTime;`,
-      )
-      .replace(
+      );
+    }
+    if (!shader.vertexShader.includes('instOrigin')) {
+      shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
          #ifdef USE_INSTANCING
@@ -347,6 +375,7 @@ export function injectForestWindShader(material, windTimeUniform) {
            transformed.z += cos(phase * 0.83) * (heightAmp * 0.78) * swayWeight;
          #endif`,
       );
+    }
   };
   material.needsUpdate = true;
 }

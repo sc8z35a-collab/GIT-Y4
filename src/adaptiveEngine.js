@@ -4,6 +4,7 @@
  */
 
 import { VILLAGE } from './villageData.js';
+import { NULL_EREA, NULL_ELEVATOR } from './airshipData.js';
 
 const DRS_STEPS = [0.85, 1.0, 1.25, 1.5, 1.75, 2.0];
 
@@ -16,13 +17,14 @@ export class AdaptiveMobileEngine {
     this.surfaceSuper = false;
     this.baseMaxPR = Math.min(window.devicePixelRatio || 1, 2.0);
     this.maxPR = this.baseMaxPR;
-    this.stepIdx = DRS_STEPS.findIndex((s) => s >= Math.min(this.maxPR, 1.5));
-    if (this.stepIdx < 0) this.stepIdx = 2;
+    this.stepIdx = this._findStepForPR(Math.min(this.maxPR, 1.5));
 
     this.emaFrameMs = 8.33;
     this.detectedHz = 120;
     this.targetFrameMs = 8.8;
     this.sampleCount = 0;
+    this.steadySamples = 0;
+    this.fastFrameStreak = 0;
     this.cooldownFrames = 0;
     this.shadowUpdatesThisSec = 0;
     this.shadowSecTimer = 0;
@@ -33,14 +35,23 @@ export class AdaptiveMobileEngine {
     this._applyPixelRatio();
   }
 
+  _findStepForPR(targetPR) {
+    const idx = DRS_STEPS.findIndex((s) => s >= targetPR);
+    return idx >= 0 ? idx : DRS_STEPS.length - 1;
+  }
+
   setSurfaceSuper(enabled) {
     this.surfaceSuper = Boolean(enabled);
     const nativeDpr = window.devicePixelRatio || 1;
+    this.baseMaxPR = Math.min(nativeDpr, 2.0);
     this.maxPR = this.surfaceSuper
       ? Math.min(Math.max(nativeDpr, 1.1) * 1.1, 2.4)
       : this.baseMaxPR;
     if (this.surfaceSuper) {
       this.stepIdx = DRS_STEPS.length - 1;
+    } else {
+      // Restore stepIdx cleanly to fit baseMaxPR instead of staying pinned at 2.0
+      this.stepIdx = this._findStepForPR(Math.min(this.baseMaxPR, 1.5));
     }
     this._applyPixelRatio();
     if (this.postfx && this.postfx.setSurfaceSuper) {
@@ -61,10 +72,22 @@ export class AdaptiveMobileEngine {
     this.shadowUpdatesThisSec++;
   }
 
+  _isPropLightForcedOff(entryName, propStates) {
+    if (!propStates) return false;
+    if (entryName === 'Tatami_Lantern' && propStates.lantern_1f === false) return true;
+    if (entryName === 'Study_Desk' && propStates.lamp_study === false) return true;
+    if (entryName === '5F_Studio_Drafting' && propStates.lamp_5f_drafting === false) return true;
+    if (entryName === '5F_Conservatory_Lamp' && propStates.lamp_5f_conservatory === false) return true;
+    if (entryName === '6F_Hearth_Fire' && propStates.fireplace_6f === false) return true;
+    if (entryName === 'Attic_Lantern' && propStates.lantern_attic === false) return true;
+    if (entryName === 'Annex_Cafe_Lamp' && propStates.lamp_annex_cafe === false) return true;
+    return false;
+  }
+
   _getNearestB3LightSet(px, pz, maxCount = 5) {
     const b3Lights = [];
     for (const entry of this.house.interiorLights) {
-      const b = entry.light.userData.building || 'main';
+      const b = entry.light.userData?.building || 'main';
       if (b === 'main' && entry.floor === -2) {
         const dx = entry.light.position.x - px;
         const dz = entry.light.position.z - pz;
@@ -78,7 +101,7 @@ export class AdaptiveMobileEngine {
   _getNearestVillageLightSet(px, pz, maxCount = 5) {
     const vLights = [];
     for (const entry of this.house.interiorLights) {
-      if ((entry.light.userData.building || 'main') === 'village') {
+      if ((entry.light.userData?.building || 'main') === 'village') {
         const dx = entry.light.position.x - px;
         const dz = entry.light.position.z - pz;
         vLights.push({ name: entry.name, d2: dx * dx + dz * dz });
@@ -88,7 +111,7 @@ export class AdaptiveMobileEngine {
     return new Set(vLights.slice(0, maxCount).map((e) => e.name));
   }
 
-  snapFloorLights(floorIdx, activeBuilding = 'main', inElevator = false, playerX = 1.6, playerZ = 5.8, inExtElevator = false) {
+  snapFloorLights(floorIdx, activeBuilding = 'main', inElevator = false, playerX = 1.6, playerZ = 5.8, inExtElevator = false, inNullElevator = false, propStates = null) {
     const elvStop = this.house.elevator ? this.house.elevator.currentStopFloor : -2;
     const nearCompound = Math.hypot(playerX - 1.5, playerZ - 4.5) < 85.0;
     const nearVillage = floorIdx === 1 && !inElevator && Math.hypot(playerX - VILLAGE.centerX, playerZ - VILLAGE.centerZ) < 95.0;
@@ -96,18 +119,25 @@ export class AdaptiveMobileEngine {
       ? this._getNearestB3LightSet(playerX, playerZ, 5)
       : null;
     const villageNearSet = nearVillage ? this._getNearestVillageLightSet(playerX, playerZ, 5) : null;
+    const nullShaftX = NULL_ELEVATOR?.shaft?.cx ?? -25.0;
+    const nullShaftZ = NULL_ELEVATOR?.shaft?.cz ?? NULL_EREA.originZ;
     for (const entry of this.house.interiorLights) {
-      const b = entry.light.userData.building
+      if (this._isPropLightForcedOff(entry.name, propStates)) {
+        entry.light.intensity = 0;
+        entry.light.visible = false;
+        continue;
+      }
+      const b = entry.light.userData?.building
         || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' ? entry.zone : 'main');
       if (b === 'null_hangar') {
-        const nearNull = Math.hypot(playerX - 0.0, playerZ - 29910.0) < 95.0;
+        const nearNull = Math.hypot(playerX - NULL_EREA.originX, playerZ - NULL_EREA.originZ) < 95.0;
         const activeNH = nearNull && (floorIdx === -40 || activeBuilding === 'null_hangar' || activeBuilding === 'k11');
         entry.light.intensity = activeNH ? entry.baseInt : 0;
         entry.light.visible = activeNH;
         continue;
       }
       if (b === 'null_elv') {
-        const nearNullElv = Math.hypot(playerX + 25.0, playerZ - 29910.0) < 12.0;
+        const nearNullElv = inNullElevator || Math.hypot(playerX - nullShaftX, playerZ - nullShaftZ) < 14.0;
         entry.light.intensity = nearNullElv ? entry.baseInt : 0;
         entry.light.visible = nearNullElv;
         continue;
@@ -116,6 +146,12 @@ export class AdaptiveMobileEngine {
         const activeK11 = activeBuilding === 'k11';
         entry.light.intensity = activeK11 ? entry.baseInt : 0;
         entry.light.visible = activeK11;
+        continue;
+      }
+      if (b === 'armor') {
+        const activeArmor = activeBuilding === 'armor';
+        entry.light.intensity = activeArmor ? entry.baseInt : 0;
+        entry.light.visible = activeArmor;
         continue;
       }
       if (b === 'village') {
@@ -156,12 +192,19 @@ export class AdaptiveMobileEngine {
     }
   }
 
-  update(dtMs, dtSec, context) {
-    const safeDtMs = Math.max(1.0, Math.min(50, dtMs));
-    this.emaFrameMs = this.emaFrameMs * 0.92 + safeDtMs * 0.08;
-    this.sampleCount++;
+  update(dtMs, dtSec, context = {}) {
+    const safeDtMs = Number.isFinite(dtMs) ? Math.max(1.0, Math.min(50, dtMs)) : 16.67;
+    const safeDtSec = Number.isFinite(dtSec) ? Math.max(0.0, Math.min(0.1, dtSec)) : (safeDtMs * 0.001);
+    if (!Number.isFinite(this.emaFrameMs)) this.emaFrameMs = 16.67;
 
-    if (this.sampleCount === 45) {
+    this.sampleCount++;
+    // Exclude initial shader-compile hitch frames (>40ms) from EMA & refresh-rate classification
+    if (safeDtMs < 40.0 || this.steadySamples >= 45) {
+      this.emaFrameMs = this.emaFrameMs * 0.92 + safeDtMs * 0.08;
+      this.steadySamples++;
+    }
+
+    if (this.steadySamples === 45) {
       if (this.emaFrameMs > 13.5) {
         this.detectedHz = 60;
         this.targetFrameMs = 16.2;
@@ -169,16 +212,36 @@ export class AdaptiveMobileEngine {
         this.detectedHz = 120;
         this.targetFrameMs = 8.6;
       }
+    } else if (this.steadySamples > 45 && this.detectedHz === 60) {
+      // Allow recovering to 120Hz if warmup hitches initially misclassified a 120Hz panel
+      if (safeDtMs < 10.5) {
+        this.fastFrameStreak++;
+        if (this.fastFrameStreak >= 30) {
+          this.detectedHz = 120;
+          this.targetFrameMs = 8.6;
+          this.fastFrameStreak = 0;
+        }
+      } else {
+        this.fastFrameStreak = 0;
+      }
     }
 
     if (this.cooldownFrames > 0) {
       this.cooldownFrames--;
-    } else if (this.sampleCount > 60) {
+    } else if (this.steadySamples > 60) {
+      const nextStepScale = this.stepIdx < DRS_STEPS.length - 1
+        ? DRS_STEPS[this.stepIdx + 1] * (this.surfaceSuper ? 1.1 : 1.0)
+        : Infinity;
+      const curEffectivePR = Math.min(DRS_STEPS[this.stepIdx] * (this.surfaceSuper ? 1.1 : 1.0), this.maxPR);
       if (this.emaFrameMs > this.targetFrameMs * 1.18 && this.stepIdx > 0) {
         this.stepIdx--;
         this._applyPixelRatio();
         this.cooldownFrames = 55;
-      } else if (this.emaFrameMs < this.targetFrameMs * 0.72 && this.stepIdx < DRS_STEPS.length - 1 && DRS_STEPS[this.stepIdx + 1] <= this.maxPR) {
+      } else if (
+        this.emaFrameMs < this.targetFrameMs * 0.72 &&
+        this.stepIdx < DRS_STEPS.length - 1 &&
+        Math.min(nextStepScale, this.maxPR) > curEffectivePR + 0.01
+      ) {
         this.stepIdx++;
         this._applyPixelRatio();
         this.cooldownFrames = 90;
@@ -189,14 +252,14 @@ export class AdaptiveMobileEngine {
       this.markShadowsDirty();
     }
 
-    this.shadowSecTimer += dtSec;
+    this.shadowSecTimer += safeDtSec;
     if (this.shadowSecTimer >= 1.0) {
       this.lastShadowRate = this.shadowUpdatesThisSec;
       this.shadowUpdatesThisSec = 0;
       this.shadowSecTimer = 0;
     }
 
-    this._updateFloorSpatialLightBudget(dtSec, context);
+    this._updateFloorSpatialLightBudget(safeDtSec, context);
   }
 
   /**
@@ -204,16 +267,19 @@ export class AdaptiveMobileEngine {
    * Strictly keeps <= 6–7 interior point lights active on the GPU at any instant on POCO F7!
    */
   _updateFloorSpatialLightBudget(dtSec, {
-    currentFloor,
-    activeFlight,
+    currentFloor = 1,
+    activeFlight = null,
     activeBuilding = 'main',
     inElevator = false,
     inExtElevator = false,
+    inNullElevator = false,
     doorOpenMap = {},
-    propStates,
+    propStates = {},
     playerX = 1.6,
     playerZ = 5.8,
-  }) {
+  } = {}) {
+    const safeProps = propStates || {};
+    const safeDoors = doorOpenMap || {};
     const elv = this.house.elevator;
     const elvStop = elv ? elv.currentStopFloor : -2;
     const elvOpenHere = Boolean(elv && elv.currentStopFloor === currentFloor && elv.doorProgress > 0.15);
@@ -223,55 +289,58 @@ export class AdaptiveMobileEngine {
       ? this._getNearestB3LightSet(playerX, playerZ, 5)
       : null;
     const villageNearSet = nearVillage ? this._getNearestVillageLightSet(playerX, playerZ, 5) : null;
+    const nullShaftX = NULL_ELEVATOR?.shaft?.cx ?? -25.0;
+    const nullShaftZ = NULL_ELEVATOR?.shaft?.cz ?? NULL_EREA.originZ;
+    const blend = Math.max(0, Math.min(1, dtSec * 7.0));
 
     for (const entry of this.house.interiorLights) {
-      if (entry.name === 'Tatami_Lantern' && !propStates.lantern_1f) {
+      if (entry.name === 'Tatami_Lantern' && !safeProps.lantern_1f) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === 'Study_Desk' && !propStates.lamp_study) {
+      if (entry.name === 'Study_Desk' && !safeProps.lamp_study) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === '5F_Studio_Drafting' && propStates.lamp_5f_drafting === false) {
+      if (entry.name === '5F_Studio_Drafting' && safeProps.lamp_5f_drafting === false) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === '5F_Conservatory_Lamp' && propStates.lamp_5f_conservatory === false) {
+      if (entry.name === '5F_Conservatory_Lamp' && safeProps.lamp_5f_conservatory === false) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === '6F_Hearth_Fire' && propStates.fireplace_6f === false) {
+      if (entry.name === '6F_Hearth_Fire' && safeProps.fireplace_6f === false) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === 'Attic_Lantern' && !propStates.lantern_attic) {
+      if (entry.name === 'Attic_Lantern' && !safeProps.lantern_attic) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
-      if (entry.name === 'Annex_Cafe_Lamp' && propStates.lamp_annex_cafe === false) {
+      if (entry.name === 'Annex_Cafe_Lamp' && safeProps.lamp_annex_cafe === false) {
         entry.light.intensity = 0;
         entry.light.visible = false;
         continue;
       }
 
-      const b = entry.light.userData.building
+      const b = entry.light.userData?.building
         || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' ? entry.zone : 'main');
       let weight = 0.0;
 
       if (b === 'null_hangar') {
-        const nearNull = Math.hypot(playerX - 0.0, playerZ - 29910.0) < 95.0;
+        const nearNull = Math.hypot(playerX - NULL_EREA.originX, playerZ - NULL_EREA.originZ) < 95.0;
         if (nearNull && (currentFloor === -40 || activeBuilding === 'null_hangar')) weight = 1.0;
         else if (nearNull && activeBuilding === 'k11') weight = 0.85;
         else if (nearNull && this.house.nullErea && !this.house.nullErea.silo.isRoofSealed()) weight = 0.72;
       } else if (b === 'null_elv') {
-        if (Math.hypot(playerX + 25.0, playerZ - 29910.0) < 14.0) weight = 1.0;
+        if (inNullElevator || Math.hypot(playerX - nullShaftX, playerZ - nullShaftZ) < 14.0) weight = 1.0;
       } else if (b === 'k11') {
         const kp = this.house.airshipK11?.pose;
         const nearK11 = kp && Math.hypot(playerX - kp.cx, playerZ - kp.cz) < 24.0;
@@ -293,7 +362,7 @@ export class AdaptiveMobileEngine {
       } else if (b === 'garage') {
         if (activeBuilding === 'garage' || activeBuilding === 'container') weight = 1.0;
         else if (activeBuilding === 'courtyard' && currentFloor === 1 && playerX > 6.5 && playerX < 25.0 && playerZ > -14.0 && playerZ < 18.0) {
-          weight = (doorOpenMap['DG-N'] || doorOpenMap['DG-S'] || doorOpenMap['DG-W']) ? 0.90 : 0.45;
+          weight = (safeDoors['DG-N'] || safeDoors['DG-S'] || safeDoors['DG-W']) ? 0.90 : 0.45;
         }
       } else if (inElevator) {
         if (b === 'main' && entry.floor === currentFloor && (entry.zone === 'north' || entry.zone === 'elv' || entry.zone === 'studio' || entry.zone === 'living')) {
@@ -302,7 +371,7 @@ export class AdaptiveMobileEngine {
       } else if (b === 'both') {
         weight = nearCompound ? (currentFloor === 1 ? 1.0 : (currentFloor === 2 ? 0.35 : 0.0)) : 0.0;
       } else if (activeBuilding === 'courtyard') {
-        const keiDoorOpen = Boolean(doorOpenMap['DK-L'] || doorOpenMap['DK-R'] || doorOpenMap['DK-D']);
+        const keiDoorOpen = Boolean(safeDoors['DK-L'] || safeDoors['DK-R'] || safeDoors['DK-D']);
         if (b === 'kei' && keiDoorOpen) {
           weight = 0.90; // Authentic automatic dome light when opening Kei-Van cargo doors!
         } else if (nearCompound && entry.floor === 1 && entry.zone === 'exterior') {
@@ -335,7 +404,7 @@ export class AdaptiveMobileEngine {
       }
 
       const targetInt = entry.baseInt * weight;
-      entry.light.intensity += (targetInt - entry.light.intensity) * Math.min(1, dtSec * 7.0);
+      entry.light.intensity += (targetInt - entry.light.intensity) * blend;
       entry.light.visible = entry.light.intensity > 0.025;
     }
   }
@@ -343,9 +412,10 @@ export class AdaptiveMobileEngine {
   getTelemetry() {
     const info = this.renderer.info;
     const activeLights = this.house.interiorLights.filter((l) => l.light.visible).length;
+    const safeEma = Number.isFinite(this.emaFrameMs) ? Math.max(1, this.emaFrameMs) : 16.67;
     return {
-      fps: Math.round(1000 / Math.max(1, this.emaFrameMs)),
-      frameMs: this.emaFrameMs.toFixed(1),
+      fps: Math.round(1000 / safeEma),
+      frameMs: safeEma.toFixed(1),
       targetHz: this.detectedHz,
       scale: this.renderer.getPixelRatio().toFixed(2),
       surfaceSuper: this.surfaceSuper,

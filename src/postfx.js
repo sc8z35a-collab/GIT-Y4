@@ -37,6 +37,13 @@ const POST_FRAG = /* glsl */ `
     return c * (max(0.0, lum - 0.78) / max(lum, 0.001));
   }
 
+  vec3 linearToSrgb(vec3 c) {
+    vec3 clamped = max(c, vec3(0.0));
+    vec3 lo = clamped * 12.92;
+    vec3 hi = 1.055 * pow(clamped, vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(vec3(0.0031308), clamped));
+  }
+
   void main() {
     vec3 col = texture2D(tDiffuse, vUv).rgb;
     vec3 cN = texture2D(tDiffuse, vUv + vec2(0.0,  uTexel.y)).rgb;
@@ -48,14 +55,15 @@ const POST_FRAG = /* glsl */ `
     vec3 mnRGB = min(col, min(min(cN, cS), min(cE, cW)));
     vec3 mxRGB = max(col, max(max(cN, cS), max(cE, cW)));
     vec3 amp = sqrt(clamp(min(mnRGB, 2.0 - mxRGB) / max(mxRGB, vec3(0.0001)), 0.0, 1.0));
-    vec3 wCas = amp * -uCasStrength;
-    vec3 sharp = clamp((col + (cN + cS + cE + cW) * wCas) / (vec3(1.0) + 4.0 * wCas), vec3(0.0), vec3(64.0));
+    vec3 wCas = amp * -clamp(uCasStrength, 0.0, 0.22);
+    vec3 casDenom = max(vec3(0.05), vec3(1.0) + 4.0 * wCas);
+    vec3 sharp = clamp((col + (cN + cS + cE + cW) * wCas) / casDenom, vec3(0.0), vec3(64.0));
     vec3 bloom = (softBright(cN) + softBright(cS) + softBright(cE) + softBright(cW)) * 0.25;
 
     vec3 outCol = acesFilm((sharp + bloom * uBloomStrength) * uExposure);
     vec2 centered = vUv * 2.0 - 1.0;
     outCol *= clamp(1.0 - dot(centered, centered) * 0.18, 0.68, 1.0);
-    gl_FragColor = vec4(pow(max(outCol, 0.0), vec3(1.0 / 2.2)), 1.0);
+    gl_FragColor = vec4(linearToSrgb(outCol), 1.0);
   }
 `;
 
@@ -68,10 +76,13 @@ export class SinglePassPostFX {
     this.lastMainCalls = 0;
     this.lastMainTris = 0;
     this.curExposure = 1.12;
+    this._prevElapsed = null;
+    this._sizeVec = new THREE.Vector2();
     this.target = null;
     this.scene = null;
     this.camera = null;
     this.material = null;
+    this.geometry = null;
   }
 
   _ensureFbo() {
@@ -82,8 +93,8 @@ export class SinglePassPostFX {
       ? Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
       : Boolean(gl.getExtension('EXT_color_buffer_half_float'));
     const rtType = hasHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    const sz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    const w = Math.max(1, sz.x), h = Math.max(1, sz.y);
+    const sz = this.renderer.getDrawingBufferSize(this._sizeVec);
+    const w = Math.max(1, Math.floor(sz.x)), h = Math.max(1, Math.floor(sz.y));
 
     this.target = new THREE.WebGLRenderTarget(w, h, {
       type: rtType,
@@ -108,32 +119,72 @@ export class SinglePassPostFX {
       depthTest: false,
       depthWrite: false,
     });
-    const triGeo = new THREE.BufferGeometry();
-    triGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    triGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
-    this.scene.add(new THREE.Mesh(triGeo, this.material));
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+    this.scene.add(new THREE.Mesh(this.geometry, this.material));
+    this.fboVerified = false;
+  }
+
+  _releaseFbo() {
+    if (this.target) {
+      this.target.dispose();
+      this.target = null;
+    }
+    if (this.material) {
+      this.material.dispose();
+      this.material = null;
+    }
+    if (this.geometry) {
+      this.geometry.dispose();
+      this.geometry = null;
+    }
+    this.scene = null;
+    this.camera = null;
+    this.fboVerified = false;
   }
 
   setSurfaceSuper(enabled) {
     this.enabled = Boolean(enabled);
     if (this.enabled) {
       this._ensureFbo();
+      this.resize();
       if (this.material) this.material.uniforms.uCasStrength.value = 0.18;
+    } else {
+      // Release high-DPR HalfFloat FBO VRAM immediately when Surface-Super is disabled
+      this._releaseFbo();
     }
   }
 
   resize() {
     if (!this.target) return;
-    const sz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const sz = this.renderer.getDrawingBufferSize(this._sizeVec);
     const w = Math.max(1, Math.floor(sz.x));
     const h = Math.max(1, Math.floor(sz.y));
-    this.target.setSize(w, h);
+    if (this.target.width !== w || this.target.height !== h) {
+      this.target.setSize(w, h);
+      this.fboVerified = false;
+    }
     if (this.material) this.material.uniforms.uTexel.value.set(1 / w, 1 / h);
-    this.fboVerified = false;
+  }
+
+  dispose() {
+    this.enabled = false;
+    this._releaseFbo();
   }
 
   render(mainScene, mainCamera, elapsed, targetExposure = 1.12) {
-    this.curExposure += (targetExposure - this.curExposure) * 0.06;
+    const safeTarget = Number.isFinite(targetExposure) ? Math.max(0.2, Math.min(4.0, targetExposure)) : 1.12;
+    if (!Number.isFinite(this.curExposure)) this.curExposure = safeTarget;
+    let dt = 0.01667;
+    if (Number.isFinite(elapsed)) {
+      if (this._prevElapsed !== null && elapsed >= this._prevElapsed) {
+        dt = Math.min(0.1, Math.max(0.001, elapsed - this._prevElapsed));
+      }
+      this._prevElapsed = elapsed;
+    }
+    const expAlpha = 1.0 - Math.exp(-3.7 * dt);
+    this.curExposure += (safeTarget - this.curExposure) * expAlpha;
     if (mainCamera) mainCamera.updateMatrixWorld();
 
     if (!this.enabled) {
@@ -148,30 +199,39 @@ export class SinglePassPostFX {
     this.material.uniforms.uExposure.value = this.curExposure;
 
     const prevTM = this.renderer.toneMapping;
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.setRenderTarget(this.target);
+    let fboFailed = false;
+    try {
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      this.renderer.setRenderTarget(this.target);
 
-    if (!this.fboVerified) {
-      this.fboVerified = true;
-      const gl = this.renderer.getContext();
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-        this.renderer.setRenderTarget(null);
-        this.renderer.toneMapping = prevTM;
-        this.enabled = false;
-        this.renderer.toneMappingExposure = this.curExposure;
+      if (!this.fboVerified) {
+        this.fboVerified = true;
+        const gl = this.renderer.getContext();
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          fboFailed = true;
+        }
+      }
+
+      if (!fboFailed) {
         this.renderer.render(mainScene, mainCamera);
         this.lastMainCalls = this.renderer.info.render.calls;
         this.lastMainTris = this.renderer.info.render.triangles;
-        return;
+
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(this.scene, this.camera);
       }
+    } finally {
+      this.renderer.setRenderTarget(null);
+      this.renderer.toneMapping = prevTM;
     }
 
-    this.renderer.render(mainScene, mainCamera);
-    this.lastMainCalls = this.renderer.info.render.calls;
-    this.lastMainTris = this.renderer.info.render.triangles;
-
-    this.renderer.setRenderTarget(null);
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.toneMapping = prevTM;
+    if (fboFailed) {
+      this.enabled = false;
+      this._releaseFbo();
+      this.renderer.toneMappingExposure = this.curExposure;
+      this.renderer.render(mainScene, mainCamera);
+      this.lastMainCalls = this.renderer.info.render.calls;
+      this.lastMainTris = this.renderer.info.render.triangles;
+    }
   }
 }
