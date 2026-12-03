@@ -33,9 +33,10 @@ const WATER_VERTEX_SHADER = /* glsl */ `
 precision highp float;
 
 attribute vec4 aWaterMeta; // x: flowDist(m), y: crossT(-1..+1), z: depth(m), w: slope
-attribute float aFloodScale; // 1.0 = main Kurosugi River, 0.22 = mountain tributaries
+attribute vec3 aWaterAux;  // x: floodScale (1.0 main, 0.22..1.0 trib), y: halfWidth(m), z: mouthAlpha (0..1)
 
 uniform float uTime;
+uniform float uFlowPhase;
 uniform float uFloodRise;
 uniform float uFloodMud;
 uniform vec3 uPlayerBubbleCenter;
@@ -45,6 +46,8 @@ varying vec3 vWorldPos;
 varying vec4 vWaterMeta;
 varying vec3 vFlowTangent;
 varying float vFloodScale;
+varying float vCrossM;
+varying float vMouthAlpha;
 #ifdef USE_LOGDEPTHBUF
   varying float vFragDepth;
   varying float vIsPerspective;
@@ -58,18 +61,21 @@ void main() {
   float midFactor = 1.0 - abs(aWaterMeta.y);
   vec3 dBub = abs(pos - uPlayerBubbleCenter);
   float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
-  float fRise = uFloodRise * aFloodScale;
+  float fScale = aWaterAux.x;
+  float fRise = uFloodRise * fScale;
   float floodWave = 1.0 + uFloodMud * 2.4;
-  // Never multiply uTime by spatially-varying in6m — scale amplitude by in6m so phase stays continuous!
-  float heave = (sin(aWaterMeta.x * 0.42 - uTime * (3.8 + uFloodMud * 2.8)) * 0.048 * floodWave
-              + cos(aWaterMeta.x * 0.95 + aWaterMeta.y * 5.2 - uTime * 5.1) * 0.022 * floodWave) * in6m;
+  // Monotonically integrated CPU uFlowPhase prevents storm-ramp phase strobing; amplitude-gated by in6m!
+  float heave = (sin(aWaterMeta.x * 0.42 - uFlowPhase * 3.8) * 0.048 * floodWave
+              + cos(aWaterMeta.x * 0.95 + aWaterMeta.y * 5.2 - uFlowPhase * 5.1) * 0.022 * floodWave) * in6m;
   pos.y += fRise + heave * midFactor * clamp((aWaterMeta.z + fRise) * 0.5, 0.0, 1.4);
   pos.xz += bankDir.xz * (aWaterMeta.y * fRise * 10.5);
 
   vWorldPos = pos;
   vWaterMeta = aWaterMeta;
   vFlowTangent = ft;
-  vFloodScale = aFloodScale;
+  vFloodScale = fScale;
+  vCrossM = aWaterMeta.y * (aWaterAux.y + fRise * 10.5);
+  vMouthAlpha = aWaterAux.z;
   gl_Position = projectionMatrix * viewMatrix * vec4(pos, 1.0);
   #ifdef USE_LOGDEPTHBUF
     vFragDepth = 1.0 + gl_Position.w;
@@ -84,6 +90,7 @@ precision highp float;
 uniform sampler2D uGeoMap;
 uniform vec2 uGeoAtlasSize;
 uniform vec2 uFords[8];
+uniform float uFlowPhase;
 uniform float uFloodRise;
 uniform float uFloodMud;
 
@@ -93,6 +100,8 @@ varying vec3 vWorldPos;
 varying vec4 vWaterMeta;
 varying vec3 vFlowTangent;
 varying float vFloodScale;
+varying float vCrossM;
+varying float vMouthAlpha;
 #include <logdepthbuf_pars_fragment>
 
 float wHash(vec2 p) {
@@ -250,11 +259,11 @@ const mat2 rotW2T = mat2( 0.8572, -0.5150,  0.5150, 0.8572);
 const mat2 rotW3  = mat2( 0.4695, -0.8829,  0.8829, 0.4695);
 const mat2 rotW3T = mat2( 0.4695,  0.8829, -0.8829, 0.4695);
 
-// Evaluates isotropic flowing wave height (x,y) and tangent-frame gradient (z,w) at a scalar time t
-vec4 evalWaterWavesAtTime(vec2 pMetric, float flowSpeed, float tVal, float midFade, float microFade) {
-  float adv1 = tVal * flowSpeed * 0.62;
-  float adv2 = tVal * flowSpeed * 1.02;
-  float adv3 = tVal * flowSpeed * 1.48;
+// Evaluates isotropic flowing wave height (x,y) and tangent-frame gradient (z,w) at a scalar flow phase
+vec4 evalWaterWavesAtPhase(vec2 pMetric, float phaseVal, float midFade, float microFade) {
+  float adv1 = phaseVal * 1.24;
+  float adv2 = phaseVal * 2.04;
+  float adv3 = phaseVal * 2.96;
   vec2 uvW1 = rotW1 * (pMetric - vec2(0.0, adv1)) * 0.78;
   vec2 uvW2 = rotW2 * (pMetric - vec2(0.0, adv2)) * 2.10 + vec2(7.3, -11.4);
   vec2 uvW3 = rotW3 * (pMetric - vec2(0.0, adv3)) * 5.10 + vec2(-15.2, 4.9);
@@ -273,12 +282,15 @@ void main() {
   float crossT = vWaterMeta.y;
   float localSlope = vWaterMeta.w;
 
-  // Per-pixel smooth riverbed depth (eliminates coarse ribbon triangle edges & follows terrain contours when flooded!)
+  // Per-pixel smooth riverbed depth on main Kurosugi River, while preserving baked gorge depth on steep tributaries!
   float geoBedY = sampleBedMacro(vWorldPos.xz);
   float pixelDepth = max(0.0, vWorldPos.y - geoBedY);
-  float depth = mix(mix(vWaterMeta.z, pixelDepth, 0.65), pixelDepth, clamp(uFloodMud * 1.2, 0.0, 1.0));
+  float mainDepth = mix(mix(vWaterMeta.z, pixelDepth, 0.65), pixelDepth, clamp(uFloodMud * 1.2, 0.0, 1.0));
+  float tribDepth = max(0.0, vWaterMeta.z + uFloodRise * vFloodScale);
+  float mainMix = smoothstep(0.35, 0.85, vFloodScale);
+  float depth = mix(tribDepth, mainDepth, mainMix);
 
-  float edgeFade = 1.0 - smoothstep(0.88, 1.0, abs(crossT));
+  float edgeFade = (1.0 - smoothstep(0.88, 1.0, abs(crossT))) * vMouthAlpha;
   float shoreAlpha = smoothstep(0.02, 0.30, depth) * edgeFade;
   if (shoreAlpha <= 0.01) discard;
 
@@ -299,30 +311,30 @@ void main() {
   vec3 bRaw = vec3(-T.z, 0.0, T.x);
   vec3 B = bRaw / max(length(bRaw), 1e-4);
 
-  // 1. CRISP ISOTROPIC WORLD-SPACE ALPINE STREAM RIPPLES (strictly animated inside 6m × 6m × 6m player bubble, ZERO phase-wall compression!)
+  // 1. CRISP CHANNEL-INTRINSIC STREAM RIPPLES (pMetric = cross-bank m × arc-length m -> ZERO bend shear!)
+  //    Spatially uniform monotonic uFlowPhase eliminates storm-ramp strobing & slope phase shear!
   vec3 dBubW = abs(vWorldPos - uPlayerBubbleCenter);
   float in6mW = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBubW.x, dBubW.y), dBubW.z));
-  float flowSpeed = (1.65 + clamp(localSlope * 26.0, 0.0, 5.2)) * (1.0 + uFloodMud * 1.65);
-  vec2 pMetric = vec2(dot(vWorldPos.xz, B.xz), dot(vWorldPos.xz, T.xz));
+  vec2 pMetric = vec2(vCrossM, vWaterMeta.x);
 
   float midFade   = 1.0 - smoothstep(38.0, 220.0, camDist);
   float microFade = 1.0 - smoothstep(12.0, 68.0, camDist);
 
   vec4 waveOut;
   if (in6mW <= 0.001) {
-    waveOut = evalWaterWavesAtTime(pMetric, flowSpeed, 0.0, midFade, microFade);
+    waveOut = evalWaterWavesAtPhase(pMetric, 0.0, midFade, microFade);
   } else if (in6mW >= 0.999) {
-    waveOut = evalWaterWavesAtTime(pMetric, flowSpeed, uTime, midFade, microFade);
+    waveOut = evalWaterWavesAtPhase(pMetric, uFlowPhase, midFade, microFade);
   } else {
-    vec4 wStat = evalWaterWavesAtTime(pMetric, flowSpeed, 0.0, midFade, microFade);
-    vec4 wAnim = evalWaterWavesAtTime(pMetric, flowSpeed, uTime, midFade, microFade);
+    vec4 wStat = evalWaterWavesAtPhase(pMetric, 0.0, midFade, microFade);
+    vec4 wAnim = evalWaterWavesAtPhase(pMetric, uFlowPhase, midFade, microFade);
     waveOut = mix(wStat, wAnim, in6mW);
   }
   float d1x = waveOut.x;
   float d2x = waveOut.y;
   vec2 gradBT = waveOut.zw;
 
-  float turbBoost = (1.0 + clamp(localSlope * 16.0, 0.0, 1.35) + (1.0 - smoothstep(0.05, 0.60, depth)) * 0.38) * (1.0 + uFloodMud * 0.85);
+  float turbBoost = (1.0 + clamp(localSlope * 20.0, 0.0, 1.55) + (1.0 - smoothstep(0.05, 0.60, depth)) * 0.38) * (1.0 + uFloodMud * 0.85);
   vec3 N = normalize(vec3(0.0, 1.0, 0.0) - B * (gradBT.x * turbBoost) - T * (gradBT.y * turbBoost));
 
   float roughness = mix(0.058, 0.21, 1.0 - microFade * 0.72) + clamp(localSlope * 1.8, 0.0, 0.12) + uFloodMud * 0.14;
@@ -331,8 +343,8 @@ void main() {
   vec3 ambient = mix(uHemiGroundColor, uHemiSkyColor, 0.72) * (uHemiIntensity * (0.48 + 0.52 * skyViewAO));
   vec3 bedColor = vec3(0.018, 0.034, 0.028);
   float bedFade = (1.0 - smoothstep(42.0, 155.0, camDist)) * (1.0 - uFloodMud * 0.88);
-  float adv1Anim = uTime * flowSpeed * 0.62;
-  float adv2Anim = uTime * flowSpeed * 1.02;
+  float adv1Anim = uFlowPhase * 1.24;
+  float adv2Anim = uFlowPhase * 2.04;
 
   if (bedFade > 0.01 && depth < 4.4) {
     vec2 refrXZ = vWorldPos.xz + N.xz * clamp(depth * 0.42, 0.03, 0.95);
@@ -437,7 +449,7 @@ void main() {
 
   float edgeNoise = smoothstep(0.02, 0.32, depth + (d1x - 0.5) * 0.14);
   float depthOpacity = 1.0 - exp(-depth * 2.2);
-  float finalAlpha = clamp(max(shoreAlpha * edgeNoise * (0.52 + 0.46 * depthOpacity + fresnel * 0.40), foamMask * 0.90), 0.0, 0.98);
+  float finalAlpha = clamp(max(shoreAlpha * edgeNoise * (0.52 + 0.46 * depthOpacity + fresnel * 0.40), foamMask * 0.90), 0.0, 0.98) * vMouthAlpha;
   gl_FragColor = vec4(col, finalAlpha);
   #include <logdepthbuf_fragment>
   #include <tonemapping_fragment>
@@ -466,7 +478,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const metas = new Float32Array(totalVerts * 4);
-  const floodScales = new Float32Array(totalVerts);
+  const auxData = new Float32Array(totalVerts * 3); // [floodScale, halfWidth, mouthAlpha]
   const indices = new Uint32Array(totalIdx);
 
   let vCursor = 0;
@@ -499,9 +511,10 @@ function buildUnifiedHydrologyGeometry(geomorph) {
     const bz = ftx;
     const slope = Math.max(0.002, (pPrev.waterY - pNext.waterY) / Math.max(1.0, pNext.flowDist - pPrev.flowDist));
 
-    const ribbonHW = p.halfWidth * 1.38;
-    const centerBed = rawH(p.x, p.z);
-    const safeWaterY = Math.max(p.waterY, Math.min(p.waterY + 0.4, centerBed + 0.95));
+    // Wide bank apron covers both broad southern valleys and narrow northern reaches without hard clip seams!
+    const ribbonHW = Math.max(p.halfWidth * 1.38, p.halfWidth + 16.0);
+    // Use exact hydraulic surface elevation (ZERO artificial +40cm floating hump over the 8 Natural Fords!)
+    const safeWaterY = p.waterY;
 
     for (let j = 0; j <= segsX; j++) {
       const crossT = (j / segsX) * 2.0 - 1.0;
@@ -515,7 +528,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
       positions[p3] = wx; positions[p3 + 1] = safeWaterY; positions[p3 + 2] = wz;
       normals[p3] = ftx; normals[p3 + 1] = 0.0; normals[p3 + 2] = ftz;
       metas[p4] = p.flowDist; metas[p4 + 1] = crossT; metas[p4 + 2] = depth; metas[p4 + 3] = slope;
-      floodScales[vCursor] = 1.0;
+      auxData[p3] = 1.0; auxData[p3 + 1] = ribbonHW; auxData[p3 + 2] = 1.0;
       vCursor++;
     }
   }
@@ -557,8 +570,9 @@ function buildUnifiedHydrologyGeometry(geomorph) {
       pts[i] = { x: wx, z: wz, groundY: terrainY, y: terrainY + 0.42, hw, along, flowDist: tAccum };
     }
 
-    // Smoothly blend stream elevation into Kurosugi River waterY over the mouth 550m without diving underground or floating!
+    // Smoothly blend stream elevation & flood response into Kurosugi River waterY over the mouth 550m!
     const smoothedY = new Float32Array(pts.length);
+    const mouthBlends = new Float32Array(pts.length);
     for (let i = 0; i < pts.length; i++) {
       const yPrev = pts[i > 0 ? i - 1 : 0].y;
       const yCurr = pts[i].y;
@@ -567,6 +581,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
       // Keep stream faithfully hugging its gorge floor (never >1.35m floating or buried deep underground)
       const clampedY = Math.max(pts[i].groundY - 0.15, Math.min(pts[i].groundY + 1.35, sY));
       const mouthBlend = 1.0 - quinticSmoothstepJS(0.0, 550.0, pts[i].along);
+      mouthBlends[i] = mouthBlend;
       smoothedY[i] = clampedY * (1.0 - mouthBlend) + (rv0.waterY - 0.06) * mouthBlend;
     }
     for (let i = 0; i < pts.length; i++) pts[i].y = smoothedY[i];
@@ -584,6 +599,9 @@ function buildUnifiedHydrologyGeometry(geomorph) {
       const bx = -ftz;
       const bz = ftx;
       const slope = Math.max(0.010, Math.abs(pPrev.y - pNext.y) / Math.max(1.0, pNext.flowDist - pPrev.flowDist));
+      // Blend confluence flood scale to 1.0 (eliminates 5.91m storm-flood step!) & fade alpha inside main channel!
+      const fScale = 0.22 + 0.78 * mouthBlends[i];
+      const mouthAlpha = quinticSmoothstepJS(rv0.halfWidth * 0.45, rv0.halfWidth * 1.25, p.along);
 
       for (let j = 0; j <= tribSegsX; j++) {
         const crossT = (j / tribSegsX) * 2.0 - 1.0;
@@ -596,7 +614,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
         positions[p3] = wx; positions[p3 + 1] = p.y; positions[p3 + 2] = wz;
         normals[p3] = ftx; normals[p3 + 1] = 0.0; normals[p3 + 2] = ftz;
         metas[p4] = p.flowDist; metas[p4 + 1] = crossT; metas[p4 + 2] = depth; metas[p4 + 3] = slope;
-        floodScales[vCursor] = 0.22; // Bounded lateral/vertical storm rise for narrow mountain streams
+        auxData[p3] = fScale; auxData[p3 + 1] = p.hw; auxData[p3 + 2] = mouthAlpha;
         vCursor++;
       }
     }
@@ -617,7 +635,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('aWaterMeta', new THREE.BufferAttribute(metas, 4));
-  geo.setAttribute('aFloodScale', new THREE.BufferAttribute(floodScales, 1));
+  geo.setAttribute('aWaterAux', new THREE.BufferAttribute(auxData, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   return geo;
 }
@@ -639,6 +657,7 @@ export function createTerrenoWater(geomorph, atmoUniforms) {
       uGeoMap: { value: geomorph.geoTexture },
       uGeoAtlasSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
       uFords: { value: fordsUniform },
+      uFlowPhase: { value: 0.0 },
       uFloodRise: { value: 0.0 },
       uFloodMud: { value: 0.0 },
     },
@@ -658,11 +677,23 @@ export function createTerrenoWater(geomorph, atmoUniforms) {
   unifiedWaterMesh.updateMatrix();
   group.add(unifiedWaterMesh);
 
+  let flowPhase = 0.0;
+  let currentMud = 0.0;
+
   function setFlood(riseMeters, mudMix) {
     const r = Number.isFinite(riseMeters) ? Math.max(0, riseMeters) : 0;
     const m = Number.isFinite(mudMix) ? Math.max(0, Math.min(1, mudMix)) : 0;
+    currentMud = m;
     waterMat.uniforms.uFloodRise.value = r;
     waterMat.uniforms.uFloodMud.value = m;
+  }
+
+  function update(dt) {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.1, dt) : 0;
+    if (safeDt > 0) {
+      flowPhase += safeDt * (1.0 + currentMud * 1.65);
+      waterMat.uniforms.uFlowPhase.value = flowPhase;
+    }
   }
 
   function dispose() {
@@ -675,6 +706,7 @@ export function createTerrenoWater(geomorph, atmoUniforms) {
     group,
     material: waterMat,
     setFlood,
+    update,
     dispose,
   };
 }

@@ -56,10 +56,16 @@ for (let i = 0; i < LIDAR_RAYS; i++) {
 }
 
 function silu(x) {
+  if (!Number.isFinite(x)) return 0.0;
+  if (x <= -60.0) return 0.0;
+  if (x >= 60.0) return x;
   return x / (1.0 + Math.exp(-x));
 }
 
 function sigmoid(x) {
+  if (!Number.isFinite(x)) return 0.5;
+  if (x <= -60.0) return 0.0;
+  if (x >= 60.0) return 1.0;
   return 1.0 / (1.0 + Math.exp(-x));
 }
 
@@ -95,7 +101,15 @@ function parseFloatTensor(raw, expectedLen, name) {
     if (!Number.isFinite(scale) || scale <= 0) {
       throw new Error(`重みテンソル ${name} の量子化スケールが不正です`);
     }
-    const bytes = decodeBase64ToBytes(raw.b64);
+    if (raw.len !== undefined && Number(raw.len) !== expectedLen) {
+      throw new Error(`重みテンソル ${name} のメタ長不一致 (${raw.len} != ${expectedLen})`);
+    }
+    let bytes;
+    try {
+      bytes = decodeBase64ToBytes(raw.b64);
+    } catch {
+      throw new Error(`重みテンソル ${name} のBase64デコードに失敗しました`);
+    }
     if (bytes.length !== expectedLen) {
       throw new Error(`重みテンソル ${name} のサイズ不一致 (${bytes.length} != ${expectedLen})`);
     }
@@ -125,7 +139,12 @@ function parseFloatTensor(raw, expectedLen, name) {
 
 function layerNormInPlace(src, dst, gamma, beta, dim) {
   let mean = 0.0;
-  for (let i = 0; i < dim; i++) mean += src[i];
+  for (let i = 0; i < dim; i++) {
+    const v = src[i];
+    const safeV = Number.isFinite(v) ? (v > 1e6 ? 1e6 : (v < -1e6 ? -1e6 : v)) : 0.0;
+    src[i] = safeV;
+    mean += safeV;
+  }
   mean /= dim;
   let varSum = 0.0;
   for (let i = 0; i < dim; i++) {
@@ -134,7 +153,8 @@ function layerNormInPlace(src, dst, gamma, beta, dim) {
   }
   const invStd = 1.0 / Math.sqrt(varSum / dim + 1e-5);
   for (let i = 0; i < dim; i++) {
-    dst[i] = ((src[i] - mean) * invStd) * gamma[i] + beta[i];
+    const out = ((src[i] - mean) * invStd) * gamma[i] + beta[i];
+    dst[i] = Number.isFinite(out) ? out : 0.0;
   }
 }
 
@@ -446,7 +466,7 @@ export function createNeuralDrivePolicy() {
       obsBuf64[33] = fwdUphillVal;
       obsBuf64[34] = fwdUphillVal;
       obsBuf64[35] = fwdUphillVal;
-      obsBuf64[36] = latSlopeVal;
+      obsBuf64[36] = clamp(latSlopeVal * 1.5, -1.0, 1.0);
       obsBuf64[37] = clamp(Math.abs(fwdUphillVal) + Math.abs(latSlopeVal), 0.0, 1.0);
       obsBuf64[38] = clamp(finiteOr(st.floodDepth, 0.0) / 2.0, 0.0, 1.0);
       obsBuf64[39] = clamp((1.0 - gripVal) * 1.25, 0.0, 1.0);
@@ -627,10 +647,14 @@ export function createNeuralDrivePolicy() {
 
   function inferLegacyV4(obs) {
     const { w1, b1, w2, b2, w3, b3 } = weights;
+    const obsLen = obs ? obs.length : 0;
     for (let i = 0; i < H1_DIM; i++) {
       let sum = b1[i];
       const off = i * LEGACY_OBS_DIM;
-      for (let j = 0; j < LEGACY_OBS_DIM; j++) sum += w1[off + j] * obs[j];
+      for (let j = 0; j < LEGACY_OBS_DIM; j++) {
+        const oj = j < obsLen && Number.isFinite(obs[j]) ? obs[j] : 0.0;
+        sum += w1[off + j] * oj;
+      }
       h1Buf[i] = silu(sum);
     }
     for (let i = 0; i < H2_DIM; i++) {
@@ -646,9 +670,9 @@ export function createNeuralDrivePolicy() {
       o1 += w3[H2_DIM + j] * v;
       o2 += w3[H2_DIM * 2 + j] * v;
     }
-    const st = Math.tanh(o0);
-    const spdScale = 0.22 + 0.78 * (0.5 * (Math.tanh(o1) + 1.0));
-    const kt = Math.tanh(o2);
+    const st = Number.isFinite(o0) ? Math.tanh(o0) : 0.0;
+    const spdScale = Number.isFinite(o1) ? (0.22 + 0.78 * (0.5 * (Math.tanh(o1) + 1.0))) : 0.6;
+    const kt = Number.isFinite(o2) ? Math.tanh(o2) : -1.0;
 
     outObj.steerCmd = st;
     outObj.throttleCmd = 0.0;

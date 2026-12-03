@@ -37,6 +37,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying float vBaseWaterY;
       #ifdef USE_LOGDEPTHBUF
         varying float vFragDepth;
         varying float vIsPerspective;
@@ -46,6 +47,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
       uniform float uAnimBubbleHalf;
       void main() {
         vUv = uv;
+        vBaseWaterY = modelMatrix[3].y;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vec3 dBub = abs(wp.xyz - uPlayerBubbleCenter);
         float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
@@ -63,6 +65,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
       precision highp float;
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying float vBaseWaterY;
       #include <logdepthbuf_pars_fragment>
 
       uniform sampler2D uGeoMap;
@@ -103,8 +106,8 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         return micro * (1.0 - suppressFactor);
       }
 
-      // Samples bilinear terrain height + verified enclosed-basin containment mask (uGeoMap.b > -1e5)
-      vec4 sampleGeoAndBasinMask(vec2 xz, out float basinMask) {
+      // Samples bilinear terrain height + elevation-matched enclosed-basin containment mask (prevents overlapping double water sheets!)
+      vec4 sampleGeoAndBasinMask(vec2 xz, float baseWaterY, out float basinMask) {
         vec2 gridPos = ((xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0);
         gridPos = clamp(gridPos, vec2(0.0), uAtlasSize - 1.0001);
         vec2 i0 = floor(gridPos);
@@ -114,10 +117,10 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         vec4 c10 = texture2D(uGeoMap, (i0 + vec2(1.5, 0.5)) * invS);
         vec4 c01 = texture2D(uGeoMap, (i0 + vec2(0.5, 1.5)) * invS);
         vec4 c11 = texture2D(uGeoMap, (i0 + vec2(1.5, 1.5)) * invS);
-        float m00 = step(-100000.0, c00.b);
-        float m10 = step(-100000.0, c10.b);
-        float m01 = step(-100000.0, c01.b);
-        float m11 = step(-100000.0, c11.b);
+        float m00 = step(-100000.0, c00.b) * (1.0 - smoothstep(0.5, 2.5, abs(c00.b - baseWaterY)));
+        float m10 = step(-100000.0, c10.b) * (1.0 - smoothstep(0.5, 2.5, abs(c10.b - baseWaterY)));
+        float m01 = step(-100000.0, c01.b) * (1.0 - smoothstep(0.5, 2.5, abs(c01.b - baseWaterY)));
+        float m11 = step(-100000.0, c11.b) * (1.0 - smoothstep(0.5, 2.5, abs(c11.b - baseWaterY)));
         basinMask = mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);
         return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
       }
@@ -142,8 +145,8 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         if (edgeMask < 0.01) discard;
 
         float basinMask = 0.0;
-        vec4 geo = sampleGeoAndBasinMask(vWorldPos.xz, basinMask);
-        // Strictly confine lake rendering to verified post-Pass-3 enclosed basin cells (ZERO floating slabs!)
+        vec4 geo = sampleGeoAndBasinMask(vWorldPos.xz, vBaseWaterY, basinMask);
+        // Strictly confine lake rendering to verified post-Pass-3 enclosed basin cells matching this lake's elevation!
         float basinFade = smoothstep(0.05, 0.45, basinMask);
         if (basinFade < 0.01) discard;
 
@@ -167,19 +170,27 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         vec3 toCam = cameraPosition - vWorldPos;
         vec3 viewDir = toCam / max(length(toCam), 1e-4);
         vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
+
+        // Mountain Horizon Self-Shadowing & Gorge Sky-View AO matching river & clipmap terrain!
+        vec2 hUV = (((vWorldPos.xz - uAtmoWorldMin) / uAtmoWorldSize) * (uAtmoAtlasSize - 1.0) + 0.5) / uAtmoAtlasSize;
+        vec4 horz = texture2D(uAtmoHorizonMap, clamp(hUV, 0.001, 0.999));
+        float horzSin = mix(horz.g, horz.r, uUseEastHorizon);
+        float horizonShadow = mix(1.0, smoothstep(horzSin - 0.04, horzSin + 0.09, sunDir.y), uHorizonShadowBlend);
+        float skyViewAO = horz.b;
+
         float ndv = clamp(dot(viewDir, nrm), 0.02, 1.0);
         float omv = 1.0 - ndv;
         float fresnel = 0.02 + 0.98 * (omv > 1e-4 ? pow(omv, 4.2) : 0.0);
 
-        // Physically lit Beer-Lambert lake body (matches time-of-day sun/moon & hemisphere sky — no glowing night lakes!)
+        // Physically lit Beer-Lambert lake body (matches time-of-day sun/moon, canyon horizon shadow & sky-view AO!)
         vec3 trans = exp(-uAbsorb * max(0.0, depth));
         vec3 waterAlbedo = mix(uDeepCol, uShallowCol, clamp((trans.r + trans.g + trans.b) * 0.33, 0.0, 1.0));
         float ndl = max(0.0, dot(nrm, sunDir));
-        vec3 lakeLight = uSunColor * (uSunIntensity * (0.24 + 0.56 * ndl))
-                       + mix(uHemiGroundColor, uHemiSkyColor, 0.72) * (uHemiIntensity * 1.15);
+        vec3 lakeLight = uSunColor * (uSunIntensity * horizonShadow * (0.24 + 0.56 * ndl))
+                       + mix(uHemiGroundColor, uHemiSkyColor, 0.72) * (uHemiIntensity * (0.48 + 0.52 * skyViewAO) * 1.15);
         vec3 waterBody = waterAlbedo * lakeLight;
 
-        // Shared sky horizon/zenith Fresnel reflection + solar/lunar specular glint
+        // Shared sky horizon/zenith Fresnel reflection + horizon-shadowed solar/lunar specular glint
         vec3 reflDir = reflect(-viewDir, nrm);
         float reflY = clamp(reflDir.y, 0.0, 1.0);
         vec3 skyRefl = mix(uSkyHorizon * 0.82, uSkyZenith * 1.06, reflY > 1e-4 ? pow(reflY, 0.68) : 0.0);
@@ -187,7 +198,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         float hLen = length(hSum);
         vec3 hVec = hLen > 1e-4 ? (hSum / hLen) : nrm;
         float ndh = max(0.0, dot(nrm, hVec));
-        float spec = (ndh > 1e-4 ? pow(ndh, 160.0) : 0.0) * 0.72 * uSunIntensity;
+        float spec = (ndh > 1e-4 ? pow(ndh, 160.0) : 0.0) * 0.72 * uSunIntensity * horizonShadow;
         vec3 col = mix(waterBody, skyRefl, clamp(fresnel * 0.76, 0.0, 0.78)) + uSunColor * spec;
         if (uFlashIntensity > 0.01) {
           col += evalTerrenoFlashlight(vWorldPos, nrm, waterAlbedo);
@@ -227,11 +238,17 @@ function createGeothermalVaporMaterial(atmoUniforms) {
         varying float vIsPerspective;
       #endif
       uniform float uTime;
+      uniform vec3 uPlayerBubbleCenter;
+      uniform float uAnimBubbleHalf;
       void main() {
         vUv = uv;
+        vec4 wpBase = modelMatrix * vec4(position, 1.0);
+        vec3 dBub = abs(wpBase.xyz - uPlayerBubbleCenter);
+        float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
         vec3 p = position;
-        p.x += sin(uv.y * 3.8 + uTime * 0.75) * 1.4 * uv.y;
-        p.z += cos(uv.y * 3.2 - uTime * 0.62) * 1.1 * uv.y;
+        // Strict 6m player-bubble dynamic animation gating (amplitude-scaled, zero phase wall!)
+        p.x += sin(uv.y * 3.8 + uTime * 0.75) * 1.4 * uv.y * in6m;
+        p.z += cos(uv.y * 3.2 - uTime * 0.62) * 1.1 * uv.y * in6m;
         vec4 wp = modelMatrix * vec4(p, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -255,7 +272,11 @@ function createGeothermalVaporMaterial(atmoUniforms) {
         if (rad2 >= 0.999) discard;
         // Strict quadratic radial fade -> ZERO quad edges ever visible!
         float softDisk = pow(max(1.0 - rad2, 1e-4), 2.4);
-        float wisp = 0.5 + 0.5 * sin(vUv.x * 6.0 + uTime * 0.65) * cos(vUv.y * 5.0 - uTime * 0.95);
+        vec3 dBub = abs(vWorldPos - uPlayerBubbleCenter);
+        float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
+        float wispStatic = 0.5 + 0.5 * sin(vUv.x * 6.0) * cos(vUv.y * 5.0);
+        float wispAnim = 0.5 + 0.5 * sin(vUv.x * 6.0 + uTime * 0.65) * cos(vUv.y * 5.0 - uTime * 0.95);
+        float wisp = mix(wispStatic, wispAnim, in6m);
         float a = softDisk * (0.35 + 0.65 * wisp) * 0.16;
         if (a < 0.008) discard;
         // Physically modulate vapor brightness by sun & hemisphere sky (no glowing white steam at night!)

@@ -262,8 +262,9 @@ vec3 applyTerrenoAtmosphere(vec3 surfaceCol, vec3 worldPos, vec3 camPos) {
       vec3 sunlitMistCol = uValleyFogColor * 1.14 + mieTint * 0.82;
       vec3 stepCol = mix(shadowMistCol, sunlitMistCol, sunVis);
 
-      volScatter += volTrans * stepCol * segExt;
-      volTrans *= (1.0 - segExt * 0.82);
+      float stepExt = segExt * 0.82;
+      volScatter += volTrans * stepCol * stepExt;
+      volTrans *= (1.0 - stepExt);
     }
     avgSunVis = sunVisSum * 0.2;
   }
@@ -310,7 +311,8 @@ vec3 applyTerrenoAtmosphereFast(vec3 surfaceCol, vec3 worldPos, vec3 camPos) {
     vec2 hUV = (((midP.xz - uAtmoWorldMin) / uAtmoWorldSize) * (uAtmoAtlasSize - 1.0) + 0.5) / uAtmoAtlasSize;
     vec4 hz = texture2D(uAtmoHorizonMap, clamp(hUV, 0.001, 0.999));
     float horzSin = mix(hz.g, hz.r, uUseEastHorizon);
-    sunVis = mix(1.0, smoothstep(horzSin - 0.035, horzSin + 0.085, sunDir.y), uHorizonShadowBlend);
+    float farSunVis = mix(1.0, smoothstep(horzSin - 0.035, horzSin + 0.085, sunDir.y), uHorizonShadowBlend);
+    sunVis = mix(0.72, farSunVis, smoothstep(75.0, 220.0, dist));
   }
   vec3 shadowedValley = mix(uAerialFogColor * 0.74, uValleyFogColor * 0.58, 0.50);
   vec3 sunlitValley   = uValleyFogColor * 1.08 + mieTint * 0.60;
@@ -334,7 +336,8 @@ vec3 evalTerrenoFlashlight(vec3 worldPos, vec3 N, vec3 albedo) {
   vec3 fDir = fLen > 1e-4 ? (uFlashDir / fLen) : vec3(0.0, 0.0, -1.0);
   float spotCos = dot(-lDir, fDir);
   float cone = smoothstep(0.76, 0.94, spotCos);
-  float atten = 1.0 / (1.0 + 0.025 * d + 0.0065 * d * d);
+  float rangeFade = 1.0 - smoothstep(42.0, 58.0, d);
+  float atten = rangeFade / (1.0 + 0.025 * d + 0.0065 * d * d);
   float ndl = max(0.0, dot(N, lDir));
   return albedo * vec3(1.0, 0.94, 0.82) * (uFlashIntensity * cone * atten * ndl * 0.95);
 }

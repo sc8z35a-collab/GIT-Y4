@@ -23,8 +23,18 @@ class FastMinHeap {
     this.len = 0;
   }
   clear() { this.len = 0; }
+  _grow() {
+    const nextCap = Math.max(64, this.nodes.length * 2);
+    const nextNodes = new Int32Array(nextCap);
+    const nextScores = new Float32Array(nextCap);
+    nextNodes.set(this.nodes);
+    nextScores.set(this.scores);
+    this.nodes = nextNodes;
+    this.scores = nextScores;
+  }
   push(node, score) {
-    if (this.len >= this.nodes.length) return;
+    if (!Number.isFinite(score)) return;
+    if (this.len >= this.nodes.length) this._grow();
     let i = this.len++;
     this.nodes[i] = node;
     this.scores[i] = score;
@@ -71,16 +81,19 @@ const HOLO_HALF = 35;
 const HOLO_SIZE = HOLO_HALF * 2 + 1; // 71
 const HOLO_CELL = 2.0;
 const HOLO_N = HOLO_SIZE * HOLO_SIZE; // 5,041 cells
+const TWO_PI = Math.PI * 2;
+const _rayObbBoxScratch = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
 
 function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return 0.0 < lo ? lo : (0.0 > hi ? hi : 0.0);
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
 function wrapAngle(a) {
-  let x = a;
-  while (x > Math.PI) x -= Math.PI * 2;
-  while (x < -Math.PI) x += Math.PI * 2;
-  return x;
+  if (!Number.isFinite(a)) return 0.0;
+  let x = (a + Math.PI) % TWO_PI;
+  if (x < 0.0) x += TWO_PI;
+  return x - Math.PI;
 }
 
 function obbVsAabbClearance(cx, cz, hw, hl, cosY, sinY, box) {
@@ -112,21 +125,20 @@ function obbVsObbClearance(cx, cz, hw, hl, cosA, sinA, other) {
 
   const cosB = Math.cos(other.yaw);
   const sinB = Math.sin(other.yaw);
-  const axes = [
-    [cosA, -sinA],
-    [sinA,  cosA],
-    [cosB, -sinB],
-    [sinB,  cosB],
-  ];
-  let maxGap = -1e9;
-  for (let i = 0; i < 4; i++) {
-    const ax = axes[i][0], az = axes[i][1];
-    const dist = Math.abs(dx * ax + dz * az);
-    const rA = hw * Math.abs(cosA * ax - sinA * az) + hl * Math.abs(sinA * ax + cosA * az);
-    const rB = other.hw * Math.abs(cosB * ax - sinB * az) + other.hl * Math.abs(sinB * ax + cosB * az);
-    const gap = dist - (rA + rB);
-    if (gap > maxGap) maxGap = gap;
-  }
+  const ohw = other.hw;
+  const ohl = other.hl;
+
+  // Unrolled zero-GC 4-axis SAT test
+  const dotAB_c = Math.abs(cosA * cosB + sinA * sinB);
+  const dotAB_s = Math.abs(sinA * cosB - cosA * sinB);
+
+  const g0 = Math.abs(dx * cosA - dz * sinA) - (hw + ohw * dotAB_c + ohl * dotAB_s);
+  const g1 = Math.abs(dx * sinA + dz * cosA) - (hl + ohw * dotAB_s + ohl * dotAB_c);
+  const g2 = Math.abs(dx * cosB - dz * sinB) - (ohw + hw * dotAB_c + hl * dotAB_s);
+  const g3 = Math.abs(dx * sinB + dz * cosB) - (ohl + hw * dotAB_s + hl * dotAB_c);
+  let maxGap = g0 > g1 ? g0 : g1;
+  if (g2 > maxGap) maxGap = g2;
+  if (g3 > maxGap) maxGap = g3;
   return maxGap;
 }
 
@@ -198,7 +210,11 @@ function rayObbHit(ox, oz, dirX, dirZ, obb, maxRange) {
   const loz = dx * sinY + dz * cosY;
   const ldx = dirX * cosY - dirZ * sinY;
   const ldz = dirX * sinY + dirZ * cosY;
-  return rayAabbHit(lox, loz, ldx, ldz, { minX: -obb.hw, maxX: obb.hw, minZ: -obb.hl, maxZ: obb.hl }, maxRange);
+  _rayObbBoxScratch.minX = -obb.hw;
+  _rayObbBoxScratch.maxX = obb.hw;
+  _rayObbBoxScratch.minZ = -obb.hl;
+  _rayObbBoxScratch.maxZ = obb.hl;
+  return rayAabbHit(lox, loz, ldx, ldz, _rayObbBoxScratch, maxRange);
 }
 
 export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
@@ -227,6 +243,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     circles: [],
     boxes: [],
     obbs: [],
+    maxCircleR: 2.8,
     count: 0,
   };
 
@@ -248,6 +265,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     unifiedObs.circles.length = 0;
     unifiedObs.boxes.length = 0;
     unifiedObs.obbs.length = 0;
+    unifiedObs.maxCircleR = 2.8;
 
     obOriginX = cx - OB_HALF * OB_CELL;
     obOriginZ = cz - OB_HALF * OB_CELL;
@@ -256,14 +274,28 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const r2 = radius * radius;
     const maxStepH = spec.maxStepH ?? (isArmor ? 0.95 : 0.62);
     const contactRelY = isArmor ? 1.55 : 1.15;
-    const seen = new Set();
+    const seen = new Map();
 
     const addCircle = (x, z, r, kind, rawR = r) => {
+      if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r) || r <= 0) return;
       const kHash = (Math.round(x * 4) + 200000) * 400001 + (Math.round(z * 4) + 200000);
-      if (seen.has(kHash)) return;
-      seen.add(kHash);
+      const prevIdx = seen.get(kHash);
+      if (prevIdx !== undefined) {
+        const prev = unifiedObs.circles[prevIdx];
+        if (r > prev.r || rawR > prev.rawR) {
+          prev.x = x;
+          prev.z = z;
+          prev.r = Math.max(prev.r, r);
+          prev.rawR = Math.max(prev.rawR, rawR);
+          prev.kind = kind;
+          if (prev.r > unifiedObs.maxCircleR) unifiedObs.maxCircleR = prev.r;
+        }
+        return;
+      }
       const idx = unifiedObs.circles.length;
+      seen.set(kHash, idx);
       unifiedObs.circles.push({ x, z, r, rawR, kind });
+      if (r > unifiedObs.maxCircleR) unifiedObs.maxCircleR = r;
       const bx = Math.floor((x - obOriginX) / OB_CELL);
       const bz = Math.floor((z - obOriginZ) / OB_CELL);
       if (bx >= 0 && bx < OB_DIM && bz >= 0 && bz < OB_DIM) {
@@ -373,7 +405,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     }
 
     const circles = obs.circles;
-    const searchRad = hl + hw + 2.8;
+    const searchRad = hl + hw + Math.max(2.8, obs.maxCircleR || 2.8) + 0.5;
     const minBx = Math.max(0, Math.floor((cx - searchRad - obOriginX) / OB_CELL));
     const maxBx = Math.min(OB_DIM - 1, Math.floor((cx + searchRad - obOriginX) / OB_CELL));
     const minBz = Math.max(0, Math.floor((cz - searchRad - obOriginZ) / OB_CELL));
@@ -417,8 +449,8 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
             return { hit: true, clearance: -0.8, reason: 'river' };
           }
         }
-        const natWaterY = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(cx, cz) : null;
-        if (natWaterY !== null && Number.isFinite(natWaterY) && (natWaterY - y) > spec.maxFordDepth * 0.90) {
+        const natWaterY = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(cx, cz) : -1e6;
+        if (Number.isFinite(natWaterY) && natWaterY > -1e5 && (natWaterY - y) > spec.maxFordDepth * 0.90) {
           return { hit: true, clearance: -0.8, reason: 'lake' };
         }
         for (let p = 0; p < SUBTERRANEAN_PORTALS.length; p++) {
@@ -468,7 +500,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const toWx = (gx) => holoOriginX + gx * HOLO_CELL;
     const toWz = (gz) => holoOriginZ + gz * HOLO_CELL;
 
-    // 1. Seed exact surface distance around every obstacle circle & static box
+    // 1. Seed exact surface distance around every obstacle circle, static box, and exact OBB
     const circles = obs.circles;
     for (let i = 0; i < circles.length; i++) {
       const o = circles[i];
@@ -505,18 +537,79 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const obbs = obs.obbs;
     for (let i = 0; i < obbs.length; i++) {
       const ob = obbs[i];
-      const rad = Math.hypot(ob.hw, ob.hl);
+      const cosB = Math.cos(ob.yaw);
+      const sinB = Math.sin(ob.yaw);
+      const rad = Math.hypot(ob.hw, ob.hl) + HOLO_CELL;
       const minGx = Math.max(0, Math.floor((ob.cx - rad - holoOriginX) / HOLO_CELL));
       const maxGx = Math.min(HOLO_SIZE - 1, Math.ceil((ob.cx + rad - holoOriginX) / HOLO_CELL));
       const minGz = Math.max(0, Math.floor((ob.cz - rad - holoOriginZ) / HOLO_CELL));
       const maxGz = Math.min(HOLO_SIZE - 1, Math.ceil((ob.cz + rad - holoOriginZ) / HOLO_CELL));
       for (let gz = minGz; gz <= maxGz; gz++) {
-        const dz = toWz(gz) - ob.cz;
+        const wz = toWz(gz);
         const row = gz * HOLO_SIZE;
         for (let gx = minGx; gx <= maxGx; gx++) {
-          const d = Math.hypot(toWx(gx) - ob.cx, dz) - rad * 0.72;
+          const d = obbVsCircleClearance(ob.cx, ob.cz, ob.hw, ob.hl, cosB, sinB, toWx(gx), wz, 0.0);
           const idx = row + gx;
           if (d < obsClear[idx]) obsClear[idx] = d < 0 ? 0 : d;
+        }
+      }
+    }
+
+    // 1B. Seed macro terrain hazards (unfordable river/floodplain, natural lakes, cliffs, portals) at 4m stride
+    // so Wide-Glade Dijkstra routes smoothly around chasms, cliffs & rivers instead of pulling Hybrid A* into walls!
+    if (geomorph) {
+      const floodRise = storm && storm.getFloodRise ? storm.getFloodRise() : 0.0;
+      const maxFord = (spec.maxFordDepth || 0.72) * 0.90;
+      const cliffLim = (spec.cliffHardSlope || 0.52) * 0.94;
+      for (let gz = 0; gz < HOLO_SIZE; gz += 2) {
+        const wz = toWz(gz);
+        const rv = evalMainRiver(wz);
+        const floodBand = rv.halfWidth * 1.35 + (floodRise > 0.05 ? floodRise * 11.5 + 12.0 : 0.0);
+        for (let gx = 0; gx < HOLO_SIZE; gx += 2) {
+          const wx = toWx(gx);
+          let blockedTerrain = false;
+          for (let p = 0; p < SUBTERRANEAN_PORTALS.length; p++) {
+            const pt = SUBTERRANEAN_PORTALS[p];
+            if (Math.hypot(wx - pt.x, wz - pt.z) < pt.radius * 0.96 + 3.0) {
+              blockedTerrain = true;
+              break;
+            }
+          }
+          if (!blockedTerrain) {
+            const onFlat =
+              Math.hypot(wx - TERRENO_WORLD.compoundCenterX, wz - TERRENO_WORLD.compoundCenterZ) < TERRENO_WORLD.compoundFlatRadius ||
+              Math.hypot(wx - TERRENO_WORLD.villageCenterX, wz - TERRENO_WORLD.villageCenterZ) < TERRENO_WORLD.villageFlatRadius;
+            if (!onFlat) {
+              const bHit = geomorph.queryBridgeAt ? geomorph.queryBridgeAt(wx, wz) : null;
+              const rq = geomorph.roadIndex ? geomorph.roadIndex.queryDist(wx, wz) : { dist: 9999, width: 9.5 };
+              const onRoadBridge = Boolean(bHit && bHit.onBridge) || rq.dist < (rq.width || 9.5) * 0.65;
+              if (!onRoadBridge) {
+                const y = geomorph.getHeightAt(wx, wz);
+                if (Math.abs(wx - rv.x) < floodBand) {
+                  const flood = storm ? storm.getFloodInfoAt(wx, wz) : null;
+                  const depth = flood ? flood.depth : Math.max(0, rv.waterY - y);
+                  if (depth > maxFord) blockedTerrain = true;
+                }
+                if (!blockedTerrain && geomorph.getNaturalWaterYAt) {
+                  const nw = geomorph.getNaturalWaterYAt(wx, wz);
+                  if (Number.isFinite(nw) && nw > -1e5 && (nw - y) > maxFord) blockedTerrain = true;
+                }
+                if (!blockedTerrain) {
+                  const mn = geomorph.getMacroNormalAt(wx, wz, 3.6);
+                  if (mn.slope > cliffLim) blockedTerrain = true;
+                }
+              }
+            }
+          }
+          if (blockedTerrain) {
+            const r0 = gz * HOLO_SIZE + gx;
+            obsClear[r0] = -2.0;
+            if (gx + 1 < HOLO_SIZE) obsClear[r0 + 1] = -2.0;
+            if (gz + 1 < HOLO_SIZE) {
+              obsClear[r0 + HOLO_SIZE] = -2.0;
+              if (gx + 1 < HOLO_SIZE) obsClear[r0 + HOLO_SIZE + 1] = -2.0;
+            }
+          }
         }
       }
     }
@@ -1774,27 +1867,34 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
   function evaluateApexControl(ctx) {
     const {
       pose,
-      speed,
+      speed: rawSpeed,
       velX,
       velZ,
-      steerAngle,
-      grip,
+      steerAngle: rawSteerAngle,
+      grip: rawGrip,
       route,
       vehicleKey,
       spec,
       providers,
-      dt,
+      dt: rawDt,
       wasBlocked,
       onRoad,
       isTowing,
       fwdUphill,
       latSlope,
-    } = ctx;
+    } = ctx || {};
 
     if (!route || !route.points || route.points.length < 2) {
       if (neuralPolicy && neuralPolicy.resetHidden) neuralPolicy.resetHidden(vehicleKey || 'default');
       return { throttle: 0, steer: 0, arrived: true, mode: 'IDLE', lidarFrontMin: LIDAR_MAX_RANGE };
     }
+    if (!pose || !Number.isFinite(pose.cx) || !Number.isFinite(pose.cz) || !Number.isFinite(pose.yaw)) {
+      return { throttle: 0, steer: 0, arrived: false, mode: 'SAFE_HOLD', lidarFrontMin: LIDAR_MAX_RANGE };
+    }
+    const dt = Number.isFinite(rawDt) ? clamp(rawDt, 0.001, 0.25) : 0.016;
+    const speed = Number.isFinite(rawSpeed) ? rawSpeed : 0.0;
+    const steerAngle = Number.isFinite(rawSteerAngle) ? rawSteerAngle : 0.0;
+    const grip = clamp(Number.isFinite(rawGrip) ? rawGrip : 0.96, 0.08, 1.0);
 
     const pts = route.points;
     const goal = pts[pts.length - 1];

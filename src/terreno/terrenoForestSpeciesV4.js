@@ -76,17 +76,18 @@ function mergeGeos(geos) {
 
 function limb(ax, ay, az, bx, by, bz, rBot, rTop, segs = 6, heightSegs = 1) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
-  const len = Math.hypot(dx, dy, dz) || 0.001;
+  const rawLen = Math.hypot(dx, dy, dz);
+  const len = rawLen > 1e-6 ? rawLen : 0.001;
+  const dir = rawLen > 1e-6
+    ? new THREE.Vector3(dx / rawLen, dy / rawLen, dz / rawLen)
+    : new THREE.Vector3(0, 1, 0);
   const pad = Math.min(len * 0.10, Math.max(rBot, rTop) * 0.50);
   const dr = (rTop - rBot) / len;
   const rBotExt = Math.max(0.002, rBot - dr * pad);
   const rTopExt = Math.max(0.002, rTop + dr * pad);
   const c = new THREE.CylinderGeometry(rTopExt, rBotExt, len + pad * 2.0, segs, heightSegs, true);
   c.translate(0, len * 0.5, 0);
-  const q = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    new THREE.Vector3(dx, dy, dz).normalize(),
-  );
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
   c.applyQuaternion(q);
   c.translate(ax, ay, az);
   return c;
@@ -134,12 +135,14 @@ function unitCard(opts) {
   for (let iv = 0; iv <= segV; iv++) {
     const t = iv / segV;
     const wt = 1.0 + (tipTaper - 1.0) * t;
+    // When segV === 1, t is only {0, 1} so sin(t*PI) is identically 0 -> use non-zero V-cup profile (0.30 + 0.70*t)!
+    const cupProf = segV > 1 ? Math.sin(t * Math.PI) : (0.30 + 0.70 * t);
     for (let iu = 0; iu <= segU; iu++) {
       const s = iu / segU;
       const uCentered = (s - 0.5) * 2.0; // -1 .. +1
       const sw = (s - 0.5) * width * wt;
       const sl = t * length;
-      const archCup = (1.0 - uCentered * uCentered) * width * 0.12 * Math.sin(t * Math.PI);
+      const archCup = (1.0 - uCentered * uCentered) * width * 0.14 * cupProf;
       const dy = -droop * t * t;
       const px = ox + fwd[0] * sl + right[0] * sw + up[0] * archCup;
       const py = oy + fwd[1] * sl + right[1] * sw + up[1] * archCup + dy;
@@ -641,8 +644,8 @@ export const ALL_TREE_SPECIES_28 = [
   },
 ];
 
-// Export backwards-compatible slice of the 20 extended species
-export const EXTENDED_TREE_SPECIES_V4 = ALL_TREE_SPECIES_28.slice(7, 27);
+// Export backwards-compatible slice of all 21 extended species (7..27, including #27 himekomatsu_alpine!)
+export const EXTENDED_TREE_SPECIES_V4 = ALL_TREE_SPECIES_28.slice(7);
 
 /**
  * TERRENO 6.0 — True Japanese Phytosociological Community Selector!

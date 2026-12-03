@@ -199,24 +199,26 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     lsGroup.visible = false;
     group.add(lsGroup);
 
-    // Sculpted wet mudslide lobe cone/dome
+    // Sculpted wet mudslide lobe conformed vertex-by-vertex to real sloped terrain (ZERO downhill floating / uphill burial!)
     const moundGeo = new THREE.ConeGeometry(site.radius * 0.92, site.peakH * 2.0, 18, 2);
     const pos = moundGeo.attributes.position;
+    const invConeH = 1.0 / Math.max(0.01, site.peakH * 2.0);
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
       const py = pos.getY(i);
       const pz = pos.getZ(i);
-      const n = Math.sin(px * 0.55 + idx) * Math.cos(pz * 0.48 - idx * 2) * 0.22;
-      pos.setY(i, py * 0.5 + n * (py > 0 ? 1.0 : 0.2));
+      const uH = Math.max(0.0, Math.min(1.0, py * invConeH + 0.5));
+      const hLocal = geomorph.getHeightAt(site.x + px, site.z + pz) - baseY;
+      const n = Math.sin(px * 0.55 + idx) * Math.cos(pz * 0.48 - idx * 2) * 0.20;
+      pos.setY(i, hLocal - 0.35 + uH * (site.peakH * 1.15 + 0.35) + n * uH);
     }
     moundGeo.computeVertexNormals();
     moundGeos.push(moundGeo);
     const mound = new THREE.Mesh(moundGeo, mudMat);
-    mound.position.y = site.peakH * 0.15;
     mound.receiveShadow = true;
     lsGroup.add(mound);
 
-    // 7 Fallen jagged granite boulders resting on the mudslide lobe (with real dynamic colliders!)
+    // 7 Fallen jagged granite boulders resting on the terrain-conformed mudslide lobe (with real dynamic colliders!)
     const colliders = [];
     const tumblingRocks = [];
     for (let b = 0; b < 7; b++) {
@@ -226,8 +228,9 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
       const bz = Math.sin(ang) * dist;
       const br = 0.65 + (b % 3) * 0.42;
       const bMesh = new THREE.Mesh(unitRockGeo, rockMat);
+      const bGroundLocal = geomorph.getHeightAt(site.x + bx, site.z + bz) - baseY;
       const localH = Math.max(0.05, site.peakH * (1 - dist / site.radius));
-      bMesh.position.set(bx, localH * 0.65 + br * 0.35, bz);
+      bMesh.position.set(bx, bGroundLocal + localH * 0.65 + br * 0.25, bz);
       bMesh.rotation.set(b * 0.8, b * 1.3, b * 0.5);
       bMesh.scale.set(br * 1.15, br * 0.78, br * 0.95);
       lsGroup.add(bMesh);
@@ -241,13 +244,13 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
       });
     }
 
-    // 5 animated tumbling debris boulders that visibly cascade down the slope while storm rages!
+    // 5 animated tumbling debris boulders parented directly to root group with uniform scale (ZERO parent non-uniform shear!)
     for (let t = 0; t < 5; t++) {
       const trRad = 0.42 + (t % 2) * 0.24;
       const tr = new THREE.Mesh(unitRockGeo, rockMat);
       tr.scale.set(trRad, trRad, trRad);
       tr.visible = false;
-      lsGroup.add(tr);
+      group.add(tr);
       tumblingRocks.push({ mesh: tr, rad: trRad, phase: t * 0.2, offsetSide: (t - 2) * 2.4, lastCyc: t * 0.2 });
     }
 
@@ -307,7 +310,7 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
   let thunderCallback = null;
   let rainWindOffX = 0.0;
   let rainWindOffZ = 0.0;
-  const windVec = new THREE.Vector3(-10.5, 0, 6.0);
+  const windVec = new THREE.Vector3(0.0, 0.0, 0.0);
 
   function triggerLightning(camPos) {
     if (!camPos || !Number.isFinite(camPos.x) || !Number.isFinite(camPos.z)) return;
@@ -358,6 +361,23 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     atmoUniforms.uCloudBrightness.value = calmSnap.cloudBrightness * (1.0 - s * 0.68) + flashBoost * 0.3;
   }
 
+  // Smoothly layers storm darkening, dense fog, and lightning ON TOP of weather-modulated atmosphere (ZERO binary flashes!)
+  function applyOverlayAtmosphere() {
+    const s = intensity;
+    const flashBoost = lightningFlash * 2.4;
+    if (s <= 1e-4 && flashBoost <= 1e-4) return;
+    atmoUniforms.uSunIntensity.value = atmoUniforms.uSunIntensity.value * (1.0 - s * 0.72) + flashBoost;
+    atmoUniforms.uHemiIntensity.value = atmoUniforms.uHemiIntensity.value * (1.0 - s * 0.42) + flashBoost * 0.45;
+    _lerpColorOrVec(atmoUniforms.uSkyZenith.value, atmoUniforms.uSkyZenith.value, stormSkyZenith, s);
+    _lerpColorOrVec(atmoUniforms.uSkyHorizon.value, atmoUniforms.uSkyHorizon.value, stormSkyHorizon, s);
+    _lerpColorOrVec(atmoUniforms.uSkyGlow.value, atmoUniforms.uSkyGlow.value, stormSkyGlow, s);
+    _lerpColorOrVec(atmoUniforms.uValleyFogColor.value, atmoUniforms.uValleyFogColor.value, stormValleyFog, s);
+    _lerpColorOrVec(atmoUniforms.uAerialFogColor.value, atmoUniforms.uAerialFogColor.value, stormAerialFog, s);
+    atmoUniforms.uValleyFogDensity.value += s * 0.0022;
+    atmoUniforms.uAerialDensity.value += s * 0.00055;
+    atmoUniforms.uCloudBrightness.value = atmoUniforms.uCloudBrightness.value * (1.0 - s * 0.68) + flashBoost * 0.3;
+  }
+
   let anyActiveLandslide = false;
   const ZERO_LANDSLIDE = Object.freeze({ heightAdd: 0, mudFactor: 0 });
 
@@ -368,7 +388,7 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
       floodRise = stormEnabled ? 7.5 : 0.0;
       lightningFlash = 0.0;
       boltMat.opacity = 0.0;
-      windVec.set(stormEnabled ? -11.5 : 0.0, 0, stormEnabled ? 6.2 : 0.0);
+      windVec.set(stormEnabled ? -11.5 : 0.0, 0.0, stormEnabled ? 6.2 : 0.0);
       anyActiveLandslide = stormEnabled;
       group.visible = stormEnabled;
       rain.mat.uniforms.uIntensity.value = intensity;
@@ -376,7 +396,7 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
       landslides.forEach((ls) => {
         ls.progress = stormEnabled ? 1.0 : 0.0;
         ls.group.visible = stormEnabled;
-        ls.group.scale.y = stormEnabled ? 1.0 : 0.05;
+        ls.group.position.y = ls.baseY - (1.0 - ls.progress) * (ls.peakH + 1.45);
         for (let t = 0; t < ls.tumblingRocks.length; t++) {
           ls.tumblingRocks[t].mesh.visible = false;
         }
@@ -387,8 +407,9 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     return stormEnabled;
   }
 
-  function update(cameraPos, dt, elapsed) {
+  function update(cameraPos, dt, elapsed, freezingLocalY = 1e6) {
     const safeDt = Number.isFinite(dt) ? Math.max(0.0, Math.min(0.1, dt)) : 0.016;
+    const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0.0;
     const targetI = stormEnabled ? 1.0 : 0.0;
     if (Math.abs(intensity - targetI) > 0.001) {
       intensity += (targetI - intensity) * Math.min(1, safeDt * (stormEnabled ? 0.55 : 0.85));
@@ -398,15 +419,22 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     // Keep stepping until floodRise, landslides, AND lightning ALL fully decay to zero (prevents permanent +1.05m flood!)
     const stillActive = stormEnabled || intensity > 0.005 || floodRise > 0.005 || anyActiveLandslide || lightningFlash > 0.001;
     if (!stillActive) {
-      if (group.visible || floodRise !== 0 || intensity !== 0 || lightningFlash !== 0) {
+      if (group.visible || floodRise !== 0 || intensity !== 0 || lightningFlash !== 0 || windVec.lengthSq() > 0) {
         intensity = 0.0;
         floodRise = 0.0;
         lightningFlash = 0.0;
         boltMat.opacity = 0.0;
+        windVec.set(0.0, 0.0, 0.0);
         anyActiveLandslide = false;
         group.visible = false;
         rain.mat.uniforms.uIntensity.value = 0.0;
         rain.mat.uniforms.uLightning.value = 0.0;
+        for (let i = 0; i < landslides.length; i++) {
+          const ls = landslides[i];
+          ls.progress = 0.0;
+          ls.group.visible = false;
+          for (let t = 0; t < ls.tumblingRocks.length; t++) ls.tumblingRocks[t].mesh.visible = false;
+        }
         if (water && water.setFlood) water.setFlood(0.0, 0.0);
         _applyStormAtmosphere();
       }
@@ -423,7 +451,7 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     }
 
     // Howling shifting storm wind gusts + smooth incremental wrap advection (zero Mach-speed sweep!)
-    const gust = 1.0 + Math.sin(elapsed * 1.4) * 0.35 + Math.cos(elapsed * 3.1) * 0.20;
+    const gust = 1.0 + Math.sin(safeElapsed * 1.4) * 0.35 + Math.cos(safeElapsed * 3.1) * 0.20;
     windVec.set(-11.5 * intensity * gust, 0, 6.2 * intensity * gust);
     rainWindOffX = (rainWindOffX + windVec.x * safeDt) % 6.0;
     rainWindOffZ = (rainWindOffZ + windVec.z * safeDt) % 6.0;
@@ -439,29 +467,34 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     lightningFlash = Math.max(0, lightningFlash - safeDt * 4.2);
     boltMat.opacity = lightningFlash > 0.2 ? lightningFlash * 0.95 : 0.0;
 
-    // Rain shader uniforms
+    // Rain shader uniforms — smoothly hand off liquid storm rain to alpine snow above freezing level!
+    let liquidRainScale = 1.0;
     if (cameraPos && Number.isFinite(cameraPos.x) && Number.isFinite(cameraPos.y) && Number.isFinite(cameraPos.z)) {
       rain.mat.uniforms.uCamPos.value.copy(cameraPos);
+      if (Number.isFinite(freezingLocalY) && cameraPos.y > freezingLocalY - 35.0) {
+        const ft = Math.max(0.0, Math.min(1.0, (cameraPos.y - (freezingLocalY - 35.0)) / 50.0));
+        liquidRainScale = 1.0 - ft * ft * (3.0 - 2.0 * ft);
+      }
     }
-    rain.mat.uniforms.uTime.value = elapsed;
-    rain.mat.uniforms.uIntensity.value = intensity;
+    rain.mat.uniforms.uTime.value = safeElapsed;
+    rain.mat.uniforms.uIntensity.value = intensity * liquidRainScale;
     rain.mat.uniforms.uWind.value.copy(windVec);
     rain.mat.uniforms.uWindOffset.value.set(rainWindOffX, rainWindOffZ);
     rain.mat.uniforms.uLightning.value = lightningFlash;
 
-    // Landslide slump progression & live cascading debris animation
+    // Landslide slump progression (vertical terrain-conformed shift, NEVER non-uniform scale.y!) & live debris
+    const bub = atmoUniforms && atmoUniforms.uPlayerBubbleCenter ? atmoUniforms.uPlayerBubbleCenter.value : cameraPos;
     let activeLs = false;
     for (let i = 0; i < landslides.length; i++) {
       const ls = landslides[i];
       const targetP = intensity > 0.25 ? Math.min(1.0, (intensity - 0.25) / 0.55) : 0.0;
       ls.progress += (targetP - ls.progress) * Math.min(1, safeDt * (stormEnabled ? 0.45 : 0.85));
       if (!stormEnabled && ls.progress < 0.008) ls.progress = 0.0;
-      if (ls.progress > 0.05) activeLs = true;
-      ls.group.visible = ls.progress > 0.02;
-      if (ls.group.visible) {
-        const sy = Math.max(0.05, ls.progress);
-        ls.group.scale.y = sy;
-        const invSy = 1.0 / sy;
+      const isVis = ls.progress > 0.02;
+      if (isVis) activeLs = true;
+      ls.group.visible = isVis;
+      if (isVis) {
+        ls.group.position.y = ls.baseY - (1.0 - ls.progress) * (ls.peakH + 1.45);
         const nearLs = cameraPos
           && Math.abs(ls.x - cameraPos.x) <= 26.0 + ls.radius
           && Math.abs(ls.z - cameraPos.z) <= 26.0 + ls.radius;
@@ -471,15 +504,20 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
             tr.mesh.visible = false;
             continue;
           }
-          // Compute current boulder position; animate motion strictly inside 6m player bubble (freeze rather than pop-vanish!)
-          const liveCyc = (elapsed * 0.48 + tr.phase) % 1.0;
+          // Compute world-space boulder position; incrementally advance ONLY inside 3D 6m player bubble (ZERO jump!)
           const upDist0 = (1.0 - tr.lastCyc) * 18.0;
           const downDist0 = tr.lastCyc * ls.radius * 0.9;
           const ox0 = -ls.slopeDirX * upDist0 + ls.slopeDirX * downDist0 - ls.slopeDirZ * tr.offsetSide;
           const oz0 = -ls.slopeDirZ * upDist0 + ls.slopeDirZ * downDist0 + ls.slopeDirX * tr.offsetSide;
-          const in6mRock = Math.abs((ls.x + ox0) - cameraPos.x) <= 3.0 && Math.abs((ls.z + oz0) - cameraPos.z) <= 3.0;
+          const rx0 = ls.x + ox0;
+          const rz0 = ls.z + oz0;
+          const ry0 = geomorph.getHeightAt(rx0, rz0) + 0.35 + Math.sin(tr.lastCyc * Math.PI * 6) * 0.25;
+          const in6mRock = bub
+            && Math.abs(rx0 - bub.x) <= 3.0
+            && Math.abs(ry0 - bub.y) <= 3.0
+            && Math.abs(rz0 - bub.z) <= 3.0;
           if (in6mRock) {
-            tr.lastCyc = liveCyc;
+            tr.lastCyc = (tr.lastCyc + safeDt * 0.48) % 1.0;
             tr.mesh.rotation.x += safeDt * 4.2;
             tr.mesh.rotation.z += safeDt * 3.1;
           }
@@ -490,11 +528,13 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
           const oz = -ls.slopeDirZ * upDist + ls.slopeDirZ * downDist + ls.slopeDirX * tr.offsetSide;
           const rx = ls.x + ox;
           const rz = ls.z + oz;
-          const wy = geomorph.getHeightAt(rx, rz) - ls.baseY;
-          // Compensate parent ls.group.scale.y so tumbling rocks track true world ground height!
-          tr.mesh.position.set(ox, (wy + 0.35 + Math.sin(cyc * Math.PI * 6) * 0.25) * invSy, oz);
-          tr.mesh.scale.set(tr.rad, tr.rad * invSy, tr.rad);
+          const wy = geomorph.getHeightAt(rx, rz);
+          tr.mesh.position.set(rx, wy + 0.35 + Math.sin(cyc * Math.PI * 6) * 0.25, rz);
           tr.mesh.visible = true;
+        }
+      } else {
+        for (let t = 0; t < ls.tumblingRocks.length; t++) {
+          ls.tumblingRocks[t].mesh.visible = false;
         }
       }
     }
@@ -628,6 +668,7 @@ export function createTerrenoStorm(geomorph, water, atmoUniforms) {
     landslides,
     setStormEnabled,
     captureBaseAtmosphere,
+    applyOverlayAtmosphere,
     isStormEnabled: () => stormEnabled,
     hasActiveLandslides: () => anyActiveLandslide,
     getIntensity: () => intensity,
