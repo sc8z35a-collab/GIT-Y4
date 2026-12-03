@@ -33,6 +33,21 @@ const _lookDir = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _flashWorldPos = new THREE.Vector3();
 const _flashWorldDir = new THREE.Vector3();
+const _tmpWorldPos = new THREE.Vector3();
+
+function _wrapAnglePi(angle) {
+  if (!Number.isFinite(angle)) return 0;
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function _evalRiverChannelDepth(wx, wz, terrY, widthScale = 1.15) {
+  if (!Number.isFinite(wx) || !Number.isFinite(wz) || !Number.isFinite(terrY)) return 0;
+  const rv = evalMainRiver(wz);
+  if (!rv || !Number.isFinite(rv.x) || !Number.isFinite(rv.waterY)) return 0;
+  const halfW = (Number.isFinite(rv.halfWidth) ? rv.halfWidth : 12.0) * widthScale;
+  if (Math.abs(wx - rv.x) > halfW) return 0;
+  return Math.max(0, rv.waterY - terrY);
+}
 
 // Exact Ground-Level Static Building World AABBs for Movable Vehicles (ZERO invisible air under high balconies!)
 const STATIC_VEHICLE_OBSTACLES = [
@@ -122,6 +137,13 @@ export class FirstPersonHouseExplorer {
     this._prevSuspHitTime = 0;
     this._prevLandslideRumbleTime = 0;
     this._prevK11Airborne = false;
+    this._prevWeatherLightning = 0;
+    this._prevRiderAutoEngine = false;
+    this._baseNorthMoonIntensity = 0.45;
+    this._deepDynamicGroup = null;
+    this.disposed = false;
+    this._contextLost = false;
+    this._boundListeners = [];
 
     this._initRenderer();
     this._initScene();
@@ -169,13 +191,31 @@ export class FirstPersonHouseExplorer {
     });
     // Unlock parallel KHR_parallel_shader_compile (eliminates synchronous getProgramInfoLog boot stalls!)
     this.renderer.debug.checkShaderErrors = false;
-    this.renderer.setSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
+
+    const onContextLost = (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+    };
+    const onContextRestored = () => {
+      this._contextLost = false;
+      this.resize();
+      if (this.adaptive) this.adaptive.markShadowsDirty();
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+    this._boundListeners.push(
+      [this.renderer.domElement, 'webglcontextlost', onContextLost],
+      [this.renderer.domElement, 'webglcontextrestored', onContextRestored],
+    );
   }
 
   _initScene() {
@@ -185,9 +225,9 @@ export class FirstPersonHouseExplorer {
     // Avoid Three.js internal 48-pass PMREMGenerator & USE_ENVMAP shader bloat across 600+ PBR materials
     this.scene.environment = null;
 
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(64, w / Math.max(1, h), 0.16, 95000);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.16, 95000);
     this.scene.add(this.camera);
   }
 
@@ -226,17 +266,20 @@ export class FirstPersonHouseExplorer {
     this.hemiLight.groundColor.setHex(preset.hemiGround);
     this.hemiLight.intensity = isNight ? 0.20 : preset.hemiIntensity;
 
-    this.moonLight.color.setRGB(preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]);
+    if (Array.isArray(preset.sunColor) && preset.sunColor.length >= 3) {
+      this.moonLight.color.setRGB(preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]);
+    }
     this.moonLight.intensity = preset.sunIntensity;
+    this._baseNorthMoonIntensity = isNight ? 0.62 : (isDay ? 0.45 : 0.32);
     if (this.northMoon) {
-      this.northMoon.intensity = isNight ? 0.62 : (isDay ? 0.45 : 0.32);
+      this.northMoon.intensity = this._baseNorthMoonIntensity;
       this.northMoon.color.setHex(preset.hemiSky);
     }
 
-    if (this.scene.background) {
+    if (this.scene.background && Array.isArray(preset.skyHorizon) && preset.skyHorizon.length >= 3) {
       this.scene.background.setRGB(preset.skyHorizon[0], preset.skyHorizon[1], preset.skyHorizon[2]);
     }
-    if (this.scene.fog) {
+    if (this.scene.fog && Array.isArray(preset.aerialFogColor) && preset.aerialFogColor.length >= 3) {
       this.scene.fog.color.setRGB(preset.aerialFogColor[0], preset.aerialFogColor[1], preset.aerialFogColor[2]);
     }
     this.scene.environmentIntensity = isNight ? 0.042 : (isDay ? 0.14 : 0.085);
@@ -292,9 +335,11 @@ export class FirstPersonHouseExplorer {
   }
 
   _syncCameraFrustum() {
-    const underground = this.currentFloor <= 0;
+    const siloRoofOpen = this.currentFloor === -40
+      && Boolean(this.house?.nullErea?.silo && !this.house.nullErea.silo.isRoofSealed());
+    const underground = this.currentFloor <= 0 && !siloRoofOpen;
     const outdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && !this.drivingVehicle;
-    const targetNear = underground ? 0.08 : (outdoors ? 0.22 : 0.16);
+    const targetNear = this.currentFloor <= 0 ? 0.08 : (outdoors ? 0.22 : 0.16);
     const targetFar = underground ? 140 : 95000;
     const targetFov = this.drivingVehicle ? (this.driveCamMode === 'chase' ? 68 : 74) : 64;
     if (this.terreno) {
@@ -311,17 +356,23 @@ export class FirstPersonHouseExplorer {
   }
 
   teleportToWorld(x, z, yaw = null, pitch = -0.06) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     if (this.drivingVehicle) this.toggleVehicleDrive(this.drivingVehicle, false);
     this.cancelAutopilot();
     this.inElevator = false;
     this.inExtElevator = false;
+    this.inNullElevator = false;
+    this.onNullLift = false;
     this.activeFlight = null;
     this.currentFloor = 1;
+    this.playerVel.set(0, 0, 0);
     this.jumpOffset = 0;
     this.jumpVelY = 0;
     const cx = Math.max(TERRENO_WORLD.playMinX, Math.min(TERRENO_WORLD.playMaxX, x));
     const cz = Math.max(TERRENO_WORLD.playMinZ, Math.min(TERRENO_WORLD.playMaxZ, z));
-    this.setPose(cx, cz, yaw !== null ? yaw : this.yaw, pitch, 1);
+    const safeYaw = (yaw !== null && Number.isFinite(yaw)) ? yaw : this.yaw;
+    const safePitch = Number.isFinite(pitch) ? Math.max(-1.22, Math.min(1.18, pitch)) : -0.06;
+    this.setPose(cx, cz, safeYaw, safePitch, 1);
     if (this.terreno) {
       this._syncCameraFrustum();
       this.terreno.update(this.camera.position, 0, null);
@@ -352,18 +403,23 @@ export class FirstPersonHouseExplorer {
   }
 
   setVirtualMove(nx, nz, sprint = false) {
-    this.virtualMove.x = nx;
-    this.virtualMove.z = nz;
-    this.virtualMove.sprint = sprint;
-    if ((Math.abs(nx) > 0.1 || Math.abs(nz) > 0.1) && !this.audio.enabled) {
+    const safeX = Number.isFinite(nx) ? Math.max(-1, Math.min(1, nx)) : 0;
+    const safeZ = Number.isFinite(nz) ? Math.max(-1, Math.min(1, nz)) : 0;
+    this.virtualMove.x = safeX;
+    this.virtualMove.z = safeZ;
+    this.virtualMove.sprint = Boolean(sprint);
+    if ((Math.abs(safeX) > 0.1 || Math.abs(safeZ) > 0.1) && !this.audio.enabled) {
       this.audio.init();
     }
   }
 
   applyTouchLook(dx, dy) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const s = this.cameraSensitivity;
-    this.yaw -= dx * 0.0048 * s;
-    this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - dy * 0.0040 * s));
+    const cdx = Math.max(-240, Math.min(240, dx));
+    const cdy = Math.max(-240, Math.min(240, dy));
+    this.yaw = _wrapAnglePi(this.yaw - cdx * 0.0048 * s);
+    this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - cdy * 0.0040 * s));
   }
 
   toggleFlashlight(force = null) {
@@ -554,11 +610,15 @@ export class FirstPersonHouseExplorer {
       this.terreno.storm.setStormEnabled(this.stormEnabled, instant);
     }
     if (this.terreno && this.terreno.weather) {
-      if (this.stormEnabled && this.terreno.weather.getWeatherId() !== 'thunderstorm') {
-        this._preStormWeatherId = this.terreno.weather.getWeatherId();
+      const curId = this.terreno.weather.getWeatherId();
+      if (this.stormEnabled && curId !== 'thunderstorm') {
+        this._preStormWeatherId = curId;
         this.terreno.weather.setWeather('thunderstorm', instant);
-      } else if (!this.stormEnabled && this.terreno.weather.getWeatherId() === 'thunderstorm') {
-        this.terreno.weather.setWeather(this._preStormWeatherId || 'partly_cloudy', instant);
+      } else if (!this.stormEnabled && curId === 'thunderstorm') {
+        const restoreId = (this._preStormWeatherId && this._preStormWeatherId !== 'thunderstorm')
+          ? this._preStormWeatherId
+          : 'partly_cloudy';
+        this.terreno.weather.setWeather(restoreId, instant);
       }
     }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
@@ -570,8 +630,16 @@ export class FirstPersonHouseExplorer {
 
   setWeather(weatherId, instant = false) {
     if (!this.terreno || !this.terreno.weather) return null;
+    const prevId = this.terreno.weather.getWeatherId();
     const st = this.terreno.weather.setWeather(weatherId, instant);
-    this.stormEnabled = weatherId === 'thunderstorm';
+    const isStorm = Boolean(st && st.id === 'thunderstorm');
+    if (isStorm && prevId && prevId !== 'thunderstorm') {
+      this._preStormWeatherId = prevId;
+    }
+    this.stormEnabled = isStorm;
+    if (this.terreno.storm && this.terreno.storm.setStormEnabled) {
+      this.terreno.storm.setStormEnabled(this.stormEnabled, instant);
+    }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
     if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(st);
     if (st && st.nameJp) {
@@ -582,8 +650,16 @@ export class FirstPersonHouseExplorer {
 
   cycleWeather(instant = false) {
     if (!this.terreno || !this.terreno.weather) return null;
+    const prevId = this.terreno.weather.getWeatherId();
     const st = this.terreno.weather.cycleWeather(instant);
-    this.stormEnabled = st && st.id === 'thunderstorm';
+    const isStorm = Boolean(st && st.id === 'thunderstorm');
+    if (isStorm && prevId && prevId !== 'thunderstorm') {
+      this._preStormWeatherId = prevId;
+    }
+    this.stormEnabled = isStorm;
+    if (this.terreno.storm && this.terreno.storm.setStormEnabled) {
+      this.terreno.storm.setStormEnabled(this.stormEnabled, instant);
+    }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
     if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(st);
     if (st && st.nameJp) {
@@ -609,6 +685,7 @@ export class FirstPersonHouseExplorer {
    * Elevators and active Autopilot vehicles are explicitly exempt!
    */
   _in6mBubble(wx, wy, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return false;
     const px = this.playerPos.x;
     const py = this.floorY + this.jumpOffset + 1.0;
     const pz = this.playerPos.z;
@@ -624,8 +701,8 @@ export class FirstPersonHouseExplorer {
     const ra = this.autopilotRoutes.armor;
     const rk = this.autopilotRoutes.k11;
     return {
-      camper: rc ? pred('camper', this.house.camper.pose, this.house.camper.speed, this.house.camper.steerAngle, rc) : null,
-      armor: ra ? pred('armor', this.house.armorCamper.pose, this.house.armorCamper.speed, this.house.armorCamper.steerAngle, ra) : null,
+      camper: rc && this.house.camper ? pred('camper', this.house.camper.pose, this.house.camper.speed, this.house.camper.steerAngle, rc) : null,
+      armor: ra && this.house.armorCamper ? pred('armor', this.house.armorCamper.pose, this.house.armorCamper.speed, this.house.armorCamper.steerAngle, ra) : null,
       k11: rk && this.house.airshipK11 ? pred('k11', this.house.airshipK11.pose, (this.house.airshipK11.groundSpeedKmh || 0) / 3.6, 0, rk) : null,
     };
   }
@@ -654,6 +731,32 @@ export class FirstPersonHouseExplorer {
     return closed;
   }
 
+  _containerBlockedAt(cx, cz, yaw) {
+    const hw = TOW_CONTAINER.width * 0.5;
+    const hl = TOW_CONTAINER.length * 0.5;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const corners = [[-hw, -hl], [hw, -hl], [-hw, hl], [hw, hl]];
+    for (let i = 0; i < 4; i++) {
+      const wx = cx + corners[i][0] * c + corners[i][1] * s;
+      const wz = cz - corners[i][0] * s + corners[i][1] * c;
+      if (
+        wx < TERRENO_WORLD.playMinX || wx > TERRENO_WORLD.playMaxX ||
+        wz < TERRENO_WORLD.playMinZ || wz > TERRENO_WORLD.playMaxZ
+      ) return true;
+    }
+    if (Math.abs(cx - 6) < 28 && Math.abs(cz - 4) < 28) {
+      for (let i = 0; i < STATIC_VEHICLE_OBSTACLES.length; i++) {
+        if (this._obbIntersectsAABB(cx, cz, hw, hl, yaw, STATIC_VEHICLE_OBSTACLES[i])) return true;
+      }
+    }
+    const others = this._getOtherVehicleObbs('armor').filter((o) => o && o.key !== 'container');
+    for (let i = 0; i < others.length; i++) {
+      if (this._obbIntersectsOBB({ cx, cz, hw, hl, yaw }, others[i])) return true;
+    }
+    return false;
+  }
+
   toggleArmorHitch(force = null) {
     const armor = this.house.armorCamper;
     const cont = this.house.towContainer;
@@ -665,27 +768,52 @@ export class FirstPersonHouseExplorer {
         this.audio.playAutopilotCue('error');
         return false;
       }
-      cont.hitched = true;
-      cont.jockeyLeg.position.y = TOW_CONTAINER.groundY + 0.66; // Retract support leg cleanly
-      // Snap coupled trailer neatly aligned directly behind ARMOR-155 rear pintle ball!
+      // Compute aligned coupled position behind ARMOR-155 rear pintle ball and verify no building/bounds overlap
       const rearDist = ARMOR_CAMPER.hitchLocalZ - ARMOR_CAMPER.length * 0.5;
       const hx = armor.pose.cx + Math.sin(armor.pose.yaw) * rearDist;
       const hz = armor.pose.cz + Math.cos(armor.pose.yaw) * rearDist;
       const dHitch = TOW_CONTAINER.length * 0.5 + TOW_CONTAINER.drawbarLength;
-      cont.pose.yaw = armor.pose.yaw;
-      cont.pose.cx = hx + Math.sin(cont.pose.yaw) * dHitch;
-      cont.pose.cz = hz + Math.cos(cont.pose.yaw) * dHitch;
-      this._applyVehicleTerrainPose(cont, 'container');
+      const nextYaw = armor.pose.yaw;
+      const nextCx = hx + Math.sin(nextYaw) * dHitch;
+      const nextCz = hz + Math.cos(nextYaw) * dHitch;
+      if (force !== true && this._containerBlockedAt(nextCx, nextCz, nextYaw)) {
+        this.audio.playAutopilotCue('error');
+        this._notifyStatus('連結不可：後方に障害物またはエリア境界があります', 'warn');
+        return false;
+      }
+      const riderWasInCont = !this.drivingVehicle && this.activeBuilding === 'container';
+      const riderLocal = riderWasInCont
+        ? worldToVehicleLocal3D(cont.pose, TOW_CONTAINER.width, TOW_CONTAINER.length, this.playerPos.x, this.floorY, this.playerPos.z)
+        : null;
+      cont.hitched = true;
+      if (cont.jockeyLeg) cont.jockeyLeg.position.y = TOW_CONTAINER.groundY + 0.66; // Retract support leg cleanly
+      cont.pose.yaw = nextYaw;
+      cont.pose.cx = nextCx;
+      cont.pose.cz = nextCz;
+      this._applyVehicleTerrainPose(cont, 'container', 0, 0, true);
+      if (riderLocal) {
+        const w3 = vehicleLocalToWorld3D(cont.pose, TOW_CONTAINER.width, TOW_CONTAINER.length, riderLocal.lx, TOW_CONTAINER.floorWorldY, riderLocal.lz);
+        this.playerPos.x = w3.x;
+        this.playerPos.z = w3.z;
+        this.floorY = w3.y;
+      }
       // If hitching inside garage, auto-open South shutter so hitched trailer never clips closed gate
       if (cont.pose.cx > 11.0 && cont.pose.cx < 23.0 && cont.pose.cz > 10.0 && cont.pose.cz < 17.5) {
         const dgs = this.house.interactiveDoors.find((d) => d.id === 'DG-S');
-        if (dgs) { dgs.isOpen = true; dgs.autoHoldTimer = 2.0; }
+        if (dgs) {
+          dgs.isOpen = true;
+          dgs.autoHoldTimer = 2.0;
+        }
       }
     } else {
       cont.hitched = false;
-      cont.jockeyLeg.position.y = TOW_CONTAINER.groundY + 0.33; // Lower support leg to ground
+      if (cont.jockeyLeg) {
+        cont.jockeyLeg.position.y = TOW_CONTAINER.groundY + 0.33; // Lower support leg to ground
+        if (cont.root) cont.root.updateMatrixWorld(true);
+      }
     }
     armor.setHitchVisual(cont.hitched);
+    if (armor.root) armor.root.updateMatrixWorld(true);
     this.house.interactiveProps.forEach((p) => {
       if (p.id === 'armor_hitch' || p.id === 'armor_hitch_cab') p.isOn = cont.hitched;
     });
@@ -719,12 +847,15 @@ export class FirstPersonHouseExplorer {
     if (this.house.airshipK11 && this.house.airshipK11.dockedInSilo) {
       this.house.airshipK11.pose.y = ne.silo.liftY;
       this.house.airshipK11.syncTransform();
+      if (this.house.airshipK11.root) this.house.airshipK11.root.updateMatrixWorld(true);
     }
+    if (ne.root) ne.root.updateMatrixWorld(true);
   }
 
   snapNullElevator(floor = 1, open = true) {
     if (this.house.nullElevator) {
       this.house.nullElevator.snapToFloor(floor, open);
+      if (this.house.nullErea?.root) this.house.nullErea.root.updateMatrixWorld(true);
     }
   }
 
@@ -734,16 +865,22 @@ export class FirstPersonHouseExplorer {
 
   setK11Pose(cx, y, cz, yaw = 0, dockedInSilo = false) {
     const k11 = this.house.airshipK11;
-    if (!k11) return;
+    if (!k11 || !Number.isFinite(cx) || !Number.isFinite(y) || !Number.isFinite(cz)) return;
     k11.pose.cx = cx;
     k11.pose.y = y;
     k11.pose.cz = cz;
-    k11.pose.yaw = yaw;
+    k11.pose.yaw = _wrapAnglePi(yaw);
+    k11.pose.pitch = 0;
+    k11.pose.roll = 0;
+    k11.pitchAngle = 0;
+    k11.rollAngle = 0;
+    k11.yawRate = 0;
     k11.dockedInSilo = Boolean(dockedInSilo);
-    k11.velX = 0; k11.velY = 0; k11.velZ = 0; k11.speed = 0;
+    k11.velX = 0; k11.velY = 0; k11.velZ = 0; k11.speed = 0; k11.groundSpeedKmh = 0;
     const surfY = this.terreno ? this.terreno.getHeightAt(cx, cz) : 0;
     k11.altitudeAGL = Math.max(0, y - surfY);
     k11.syncTransform();
+    if (k11.root) k11.root.updateMatrixWorld(true);
   }
 
   isK11AtRefuelStation() {
@@ -838,17 +975,23 @@ export class FirstPersonHouseExplorer {
   startK11AutopilotTo(goalX, goalZ, targetId = 'custom') {
     const k11 = this.house.airshipK11;
     if (!k11 || !this.terreno || !this.terreno.autopilot) return null;
-    if (k11.fuelL <= 0.1) {
+    if (!Number.isFinite(goalX) || !Number.isFinite(goalZ)) return null;
+    if ((k11.fuelL ?? 0) <= 0.1) {
       this.audio.playAutopilotCue('error');
       this._notifyStatus('燃料切れ(0L)：車庫または自宅で給油してください', 'error');
       return null;
     }
-    const points = this.terreno.autopilot.computeAirshipRoute(k11.pose.cx, k11.pose.cz, goalX, goalZ);
+    const clampedX = Math.max(TERRENO_WORLD.playMinX + 40, Math.min(TERRENO_WORLD.playMaxX - 40, goalX));
+    const clampedZ = Math.max(TERRENO_WORLD.playMinZ + 40, Math.min(TERRENO_WORLD.playMaxZ - 40, goalZ));
+    const points = this.terreno.autopilot.computeAirshipRoute(k11.pose.cx, k11.pose.cz, clampedX, clampedZ);
+    const safePts = (Array.isArray(points) && points.length >= 2)
+      ? points
+      : [[k11.pose.cx, k11.pose.cz], [clampedX, clampedZ]];
     const route = {
       targetId,
-      goalX,
-      goalZ,
-      points,
+      goalX: clampedX,
+      goalZ: clampedZ,
+      points: safePts,
       cursor: 0,
       isAirship: true,
     };
@@ -860,7 +1003,7 @@ export class FirstPersonHouseExplorer {
     } else {
       this.audio.playAutopilotCue('engage');
     }
-    const distKm = (Math.hypot(goalX - k11.pose.cx, goalZ - k11.pose.cz) / 1000).toFixed(2);
+    const distKm = (Math.hypot(clampedX - k11.pose.cx, clampedZ - k11.pose.cz) / 1000).toFixed(2);
     this._notifyStatus(`K-11 自動飛行開始 (目標まで ${distKm} km)`, 'ok');
     this._notifyDriveHUD();
     return route;
@@ -877,7 +1020,7 @@ export class FirstPersonHouseExplorer {
       this.autopilotRoutes.k11 = null;
       this.terreno?.autopilot?.neuralPolicy?.resetHidden?.();
     }
-    if (hadAny) this.audio.playAutopilotCue('cancel');
+    if (hadAny) this.audio.playAutopilotCue('disengage');
     this._notifyDriveHUD();
   }
 
@@ -916,24 +1059,36 @@ export class FirstPersonHouseExplorer {
         d.isOpen = true;
         d.progress = Math.max(d.progress, 0.95);
         d.autoHoldTimer = 8.0;
-        if (d.kind === 'rollup') d.pivot.position.y = d.closedY + d.openLiftY * d.progress;
+        if (d.kind === 'rollup') {
+          d.pivot.position.y = d.closedY + d.openLiftY * d.progress;
+          d.pivot.updateMatrixWorld(true);
+        }
       }
     }
   }
 
   startCamperAutopilotTo(vehicleKey, goalX, goalZ, targetId = 'custom') {
     if (!this.terreno || !this.terreno.autopilot) return null;
+    if (!Number.isFinite(goalX) || !Number.isFinite(goalZ)) return null;
     if (vehicleKey === 'k11') {
       return this.startK11AutopilotTo(goalX, goalZ, targetId);
     }
     const key = vehicleKey === 'armor' ? 'armor' : 'camper';
     if (key === 'armor') this._ensureGarageGatesOpenForArmor();
     const veh = this._getVehicleObj(key);
-    const points = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, goalX, goalZ);
+    const clampedX = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, goalX));
+    const clampedZ = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, goalZ));
+    const points = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
+    if (!Array.isArray(points) || points.length < 2) {
+      this.audio.playAutopilotCue('error');
+      this._notifyStatus('安全経路を生成できませんでした', 'error');
+      return null;
+    }
+    this.terreno.autopilot.neuralPolicy?.resetHidden?.(key);
     const route = {
       targetId,
-      goalX,
-      goalZ,
+      goalX: clampedX,
+      goalZ: clampedZ,
       points,
       cursor: 0,
       stuckTimer: 0,
@@ -1003,8 +1158,7 @@ export class FirstPersonHouseExplorer {
       || 'camper';
     if (key !== 'camper' && key !== 'armor' && key !== 'k11') return false;
     if (this.autopilotRoutes[key]) {
-      this.autopilotRoutes[key] = null;
-      this._notifyDriveHUD();
+      this.cancelAutopilot(key);
       return false;
     }
     if (!this.terreno || !this.terreno.autopilot) return false;
@@ -1019,6 +1173,12 @@ export class FirstPersonHouseExplorer {
     if (key === 'armor') this._ensureGarageGatesOpenForArmor();
     const veh = this._getVehicleObj(key);
     const points = this.terreno.autopilot.buildCruiseAheadRoute(veh.pose.cx, veh.pose.cz, veh.pose.yaw, 2800);
+    if (!Array.isArray(points) || points.length < 2) {
+      this.audio.playAutopilotCue('error');
+      this._notifyStatus('前方クルーズ経路を生成できませんでした', 'warn');
+      return false;
+    }
+    this.terreno.autopilot.neuralPolicy?.resetHidden?.(key);
     const last = points[points.length - 1];
     this.autopilotRoutes[key] = {
       targetId: 'cruise',
@@ -1035,6 +1195,7 @@ export class FirstPersonHouseExplorer {
       checkClock: 0,
     };
     this.selectedAutopilotVehicle = key;
+    this.audio.playAutopilotCue('engage');
     this._notifyDriveHUD();
     return true;
   }
@@ -1104,7 +1265,9 @@ export class FirstPersonHouseExplorer {
   toggleVehicleHeadlights(force = null, vehicleKey = null) {
     const key = vehicleKey || this.drivingVehicle || 'camper';
     const veh = this._getVehicleObj(key);
-    veh.headlightsOn = force !== null ? force : !veh.headlightsOn;
+    if (!veh || !Array.isArray(veh.headlights)) return;
+    this.audio.init();
+    veh.headlightsOn = force !== null ? Boolean(force) : !veh.headlightsOn;
     const beamInt = key === 'k11' ? 16.0 : (key === 'kei' ? 8.2 : (key === 'armor' ? 12.0 : 9.5));
     veh.headlights.forEach((h) => {
       h.intensity = veh.headlightsOn ? beamInt : 0.0;
@@ -1140,30 +1303,56 @@ export class FirstPersonHouseExplorer {
     if (next && isPiloting) return;
     if (!next && !isPiloting) return;
 
+    // Cleanly release any previous ground vehicle driving state before piloting K-11
+    if (next && this.drivingVehicle && this.drivingVehicle !== 'k11') {
+      this.toggleVehicleDrive(this.drivingVehicle, false);
+    }
+
     this.drivingVehicle = next ? 'k11' : null;
     this.k11ClimbInput = 0;
+    this.jumpOffset = 0;
+    this.jumpVelY = 0;
     if (next) {
       this.inElevator = false;
       this.inExtElevator = false;
       this.inNullElevator = false;
+      this.onNullLift = false;
       this.activeFlight = null;
       this.activeBuilding = 'k11';
+      this.crouching = false;
       this.currentFloor = k11.dockedInSilo && this.house.nullErea && this.house.nullErea.silo.liftProgress < 0.5 ? -40 : 1;
-      const seatW = this.k11LocalToWorld(AIRSHIP_K11.pilotSeatLocal.x, AIRSHIP_K11.pilotSeatLocal.z);
+      const seatW = vehicleLocalToWorld3D(
+        k11.pose,
+        AIRSHIP_K11.cabin.outerWidth,
+        AIRSHIP_K11.cabin.outerLength,
+        AIRSHIP_K11.pilotSeatLocal.x,
+        AIRSHIP_K11.cabin.floorLocalY,
+        AIRSHIP_K11.pilotSeatLocal.z,
+      );
       this.playerPos.set(seatW.x, 0, seatW.z);
-      this.floorY = k11.pose.y + AIRSHIP_K11.cabin.floorLocalY;
+      this.floorY = seatW.y;
       this.eyeHeight = 1.48;
+      this.targetEyeHeight = 1.48;
       this.yaw = k11.pose.yaw;
       this.pitch = -0.05;
       this.audio.playEngineStart('k11');
     } else {
-      const standW = this.k11LocalToWorld(2.40, 2.85);
+      const standW = vehicleLocalToWorld3D(
+        k11.pose,
+        AIRSHIP_K11.cabin.outerWidth,
+        AIRSHIP_K11.cabin.outerLength,
+        2.40,
+        AIRSHIP_K11.cabin.floorLocalY,
+        2.85,
+      );
       this.playerPos.set(standW.x, 0, standW.z);
       this.playerVel.set(0, 0, 0);
       this.activeBuilding = 'k11';
+      this.crouching = false;
       this.currentFloor = k11.dockedInSilo && this.house.nullErea && this.house.nullErea.silo.liftProgress < 0.5 ? -40 : 1;
-      this.floorY = k11.pose.y + AIRSHIP_K11.cabin.floorLocalY;
+      this.floorY = standW.y;
       this.eyeHeight = 1.56;
+      this.targetEyeHeight = 1.56;
       if (!this.autopilotRoutes.k11 && k11.altitudeAGL < 1.5) {
         this.audio.updateAirshipEngine(false, 0);
         this.audio.playEngineStop('k11');
@@ -1171,6 +1360,16 @@ export class FirstPersonHouseExplorer {
     }
     this._syncCameraFrustum();
     this._notifyDriveHUD();
+  }
+
+  _snapDoorVisualProgress(door) {
+    if (!door || !door.pivot) return;
+    if (door.kind === 'swing') door.pivot.rotation.y = door.openAngle * door.progress;
+    else if (door.kind === 'liftgate') door.pivot.rotation.x = door.openAngle * door.progress;
+    else if (door.kind === 'rollup') door.pivot.position.y = door.closedY + door.openLiftY * door.progress;
+    else if (door.axis === 'x') door.pivot.position.x = door.closedPos.x + door.slideDelta * door.progress;
+    else door.pivot.position.z = door.closedPos.z + door.slideDelta * door.progress;
+    door.pivot.updateMatrixWorld(true);
   }
 
   _findSafeVehicleExitWorld(activeKey) {
@@ -1185,8 +1384,7 @@ export class FirstPersonHouseExplorer {
         dc01.isOpen = true;
         dc01.progress = Math.max(dc01.progress, 0.92);
         dc01.autoHoldTimer = 2.6;
-        if (dc01.axis === 'x') dc01.pivot.position.x = dc01.closedPos.x + dc01.slideDelta * dc01.progress;
-        else dc01.pivot.position.z = dc01.closedPos.z + dc01.slideDelta * dc01.progress;
+        this._snapDoorVisualProgress(dc01);
       }
       const cands = [
         [1.35, 1.54],
@@ -1252,22 +1450,23 @@ export class FirstPersonHouseExplorer {
       // falling back to left side (DK-L) or clear interior cargo bay so player NEVER gets stuck!
       const dkD = this.house.interactiveDoors.find((d) => d.id === 'DK-D');
       const dkL = this.house.interactiveDoors.find((d) => d.id === 'DK-L');
-      const extRight = this.keiLocalToWorld(1.92, 0.78);
+      const extRight = vehicleLocalToWorld3D(this.house.kei.pose, KEI.width, KEI.length, 1.92, 0.0, 0.78);
       if (!this._collidesAt(extRight.x, extRight.z)) {
         if (dkD) {
           dkD.isOpen = true;
           dkD.progress = Math.max(dkD.progress, 0.85);
           dkD.autoHoldTimer = 2.4;
-          dkD.pivot.rotation.y = dkD.openAngle * dkD.progress;
+          this._snapDoorVisualProgress(dkD);
         }
         chosen = { x: extRight.x, z: extRight.z, building: 'courtyard', eye: 1.56, floorY: this._computeFloorY(extRight.x, extRight.z) };
       } else {
-        const extLeft = this.keiLocalToWorld(-0.46, 1.66);
+        const extLeft = vehicleLocalToWorld3D(this.house.kei.pose, KEI.width, KEI.length, -0.46, 0.0, 1.66);
         if (!this._collidesAt(extLeft.x, extLeft.z)) {
           if (dkL) {
             dkL.isOpen = true;
             dkL.progress = Math.max(dkL.progress, 0.85);
             dkL.autoHoldTimer = 2.4;
+            this._snapDoorVisualProgress(dkL);
           }
           chosen = { x: extLeft.x, z: extLeft.z, building: 'courtyard', eye: 1.56, floorY: this._computeFloorY(extLeft.x, extLeft.z) };
         } else {
@@ -1275,6 +1474,7 @@ export class FirstPersonHouseExplorer {
             dkL.isOpen = true;
             dkL.progress = Math.max(dkL.progress, 0.85);
             dkL.autoHoldTimer = 2.4;
+            this._snapDoorVisualProgress(dkL);
           }
           const inCargo = vehicleLocalToWorld3D(this.house.kei.pose, KEI.width, KEI.length, 0.64, KEI.floorWorldY, 1.66);
           chosen = {
@@ -1293,21 +1493,44 @@ export class FirstPersonHouseExplorer {
   }
 
   toggleVehicleDrive(vehicleKey, force = null) {
-    if (vehicleKey === 'k11' || (!force && this.drivingVehicle === 'k11')) {
+    if (vehicleKey === 'k11' || (force === false && this.drivingVehicle === 'k11') || (force === null && this.drivingVehicle === 'k11' && !vehicleKey)) {
       return this.toggleK11Pilot(force);
     }
     const isDrivingThis = this.drivingVehicle === vehicleKey;
-    const next = force !== null ? force : !isDrivingThis;
+    const next = force !== null ? Boolean(force) : !isDrivingThis;
     if (next && this.drivingVehicle === vehicleKey) return;
     if (!next && !this.drivingVehicle) return;
 
+    // Cleanly exit any currently driven different vehicle before entering the target vehicle!
+    if (next && this.drivingVehicle && this.drivingVehicle !== vehicleKey) {
+      if (this.drivingVehicle === 'k11') {
+        this.toggleK11Pilot(false);
+      } else {
+        const prevKey = this.drivingVehicle;
+        const prevVeh = this._getVehicleObj(prevKey);
+        if (prevVeh?.driveProp) prevVeh.driveProp.isOn = false;
+        if (!this.autopilotRoutes[prevKey] && prevVeh) {
+          prevVeh.speed = 0;
+          prevVeh.velX = 0;
+          prevVeh.velZ = 0;
+          prevVeh.slipSpeed = 0;
+          const prevProf = prevKey === 'kei' ? 'kei' : (prevKey === 'armor' ? 'armor' : 'diesel');
+          this.audio.updateEngine(false, 0, prevProf);
+        }
+        this.drivingVehicle = null;
+      }
+    }
+
     const activeKey = next ? vehicleKey : this.drivingVehicle;
     const veh = this._getVehicleObj(activeKey);
+    if (!veh) return;
     const engProfile = activeKey === 'kei' ? 'kei' : (activeKey === 'armor' ? 'armor' : 'diesel');
     const keepAutopilotRunning = !next && Boolean(this.autopilotRoutes[activeKey]);
 
     this.drivingVehicle = next ? activeKey : null;
-    veh.driveProp.isOn = next;
+    if (veh.driveProp) veh.driveProp.isOn = next;
+    this.jumpOffset = 0;
+    this.jumpVelY = 0;
 
     // Only zero speed when entering manually OR exiting without active autopilot!
     if (!keepAutopilotRunning) {
@@ -1320,8 +1543,11 @@ export class FirstPersonHouseExplorer {
     if (next) {
       this.inElevator = false;
       this.inExtElevator = false;
+      this.inNullElevator = false;
+      this.onNullLift = false;
       this.currentFloor = 1;
       this.activeFlight = null;
+      this.crouching = false;
       if (activeKey === 'camper') {
         const dc1 = this.house.interactiveDoors.find((d) => d.id === 'DC-1');
         if (dc1) dc1.isOpen = false;
@@ -1330,6 +1556,7 @@ export class FirstPersonHouseExplorer {
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight = 1.44;
+        this.targetEyeHeight = 1.44;
         this.yaw = veh.pose.yaw;
         this.pitch = -0.06;
       } else if (activeKey === 'armor') {
@@ -1342,6 +1569,7 @@ export class FirstPersonHouseExplorer {
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight = 1.54;
+        this.targetEyeHeight = 1.54;
         this.yaw = veh.pose.yaw;
         this.pitch = -0.05;
       } else {
@@ -1354,6 +1582,7 @@ export class FirstPersonHouseExplorer {
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight = 1.04;
+        this.targetEyeHeight = 1.04;
         this.yaw = veh.pose.yaw;
         this.pitch = -0.06;
       }
@@ -1367,6 +1596,8 @@ export class FirstPersonHouseExplorer {
       this.activeBuilding = exitInfo.building;
       this.floorY = exitInfo.floorY;
       this.eyeHeight = exitInfo.eye;
+      this.targetEyeHeight = exitInfo.eye;
+      this.crouching = false;
       if (!keepAutopilotRunning) {
         this.audio.updateEngine(false, 0, engProfile);
         this.audio.playEngineStop(engProfile);
@@ -1379,9 +1610,13 @@ export class FirstPersonHouseExplorer {
   }
 
   _applyVehicleTerrainPose(veh, kind, stepLift = 0, dt = 0, instant = false) {
-    const cx = veh.pose.cx;
-    const cz = veh.pose.cz;
-    const yaw = veh.pose.yaw;
+    if (!veh || !veh.pose) return;
+    const cx = Number.isFinite(veh.pose.cx) ? veh.pose.cx : 0;
+    const cz = Number.isFinite(veh.pose.cz) ? veh.pose.cz : 0;
+    const yaw = _wrapAnglePi(veh.pose.yaw);
+    veh.pose.cx = cx;
+    veh.pose.cz = cz;
+    veh.pose.yaw = yaw;
     let targetY = 0;
     let targetPitch = 0;
     let targetRoll = 0;
@@ -1397,14 +1632,18 @@ export class FirstPersonHouseExplorer {
       const rx = Math.cos(yaw);
       const rz = -Math.sin(yaw);
 
+      const safeH = (qx, qz, fb = 0) => {
+        const h = this.terreno.getHeightAt(qx, qz);
+        return Number.isFinite(h) ? h : fb;
+      };
       // Smooth 7-point multi-wheel tire contact patch (eliminates single-point bump jitter!)
-      const yCenter = this.terreno.getHeightAt(cx, cz);
-      const yFL = this.terreno.getHeightAt(cx + fx * halfWB - rx * halfTr, cz + fz * halfWB - rz * halfTr);
-      const yFR = this.terreno.getHeightAt(cx + fx * halfWB + rx * halfTr, cz + fz * halfWB + rz * halfTr);
-      const yRL = this.terreno.getHeightAt(cx - fx * halfWB - rx * halfTr, cz - fz * halfWB - rz * halfTr);
-      const yRR = this.terreno.getHeightAt(cx - fx * halfWB + rx * halfTr, cz - fz * halfWB + rz * halfTr);
-      const yML = this.terreno.getHeightAt(cx - rx * halfTr, cz - rz * halfTr);
-      const yMR = this.terreno.getHeightAt(cx + rx * halfTr, cz + rz * halfTr);
+      const yCenter = safeH(cx, cz, Number.isFinite(veh.pose.y) ? veh.pose.y - 0.35 : 0);
+      const yFL = safeH(cx + fx * halfWB - rx * halfTr, cz + fz * halfWB - rz * halfTr, yCenter);
+      const yFR = safeH(cx + fx * halfWB + rx * halfTr, cz + fz * halfWB + rz * halfTr, yCenter);
+      const yRL = safeH(cx - fx * halfWB - rx * halfTr, cz - fz * halfWB - rz * halfTr, yCenter);
+      const yRR = safeH(cx - fx * halfWB + rx * halfTr, cz - fz * halfWB + rz * halfTr, yCenter);
+      const yML = safeH(cx - rx * halfTr, cz - rz * halfTr, yCenter);
+      const yMR = safeH(cx + rx * halfTr, cz + rz * halfTr, yCenter);
 
       const yFront = (yFL + yFR) * 0.5;
       const yRear = (yRL + yRR) * 0.5;
@@ -1412,13 +1651,22 @@ export class FirstPersonHouseExplorer {
       const yRight = (yFR + yMR + yRR) / 3.0;
 
       const avgGround = 0.28 * yCenter + 0.18 * (yFront + yRear + yLeft + yRight);
-      targetY = avgGround + 0.35 + (veh.suspLift || 0) + stepLift * 0.22;
+      const safeLift = Number.isFinite(veh.suspLift) ? veh.suspLift : 0;
+      const safeStep = Number.isFinite(stepLift) ? stepLift : 0;
+      targetY = avgGround + 0.35 + safeLift + safeStep * 0.22;
       targetPitch = Math.max(-0.46, Math.min(0.46, Math.atan2(yFront - yRear, 2 * halfWB)));
       targetRoll = Math.max(-0.42, Math.min(0.42, Math.atan2(yRight - yLeft, 2 * halfTr)));
     }
 
+    const poseHasValidSpring = Number.isFinite(veh.pose.y)
+      && Number.isFinite(veh.pose.pitch)
+      && Number.isFinite(veh.pose.roll)
+      && (veh._pitchVel === undefined || Number.isFinite(veh._pitchVel))
+      && (veh._rollVel === undefined || Number.isFinite(veh._rollVel))
+      && (veh._heaveVel === undefined || Number.isFinite(veh._heaveVel));
+
     // Critically-damped 2nd-order hydraulic overland suspension spring-damper -> buttery smooth tilt!
-    if (instant || !dt || dt <= 0 || veh.pose.y === undefined || Number.isNaN(veh.pose.pitch)) {
+    if (instant || !Number.isFinite(dt) || dt <= 0 || !poseHasValidSpring) {
       veh.pose.y = targetY;
       veh.pose.pitch = targetPitch;
       veh.pose.roll = targetRoll;
@@ -1438,16 +1686,29 @@ export class FirstPersonHouseExplorer {
       let pv = veh._pitchVel || 0;
       let rv = veh._rollVel || 0;
       let yv = veh._heaveVel || 0;
+      const curY = veh.pose.y;
+      const curPitch = veh.pose.pitch;
+      const curRoll = veh.pose.roll;
 
-      pv += ((targetPitch - (veh.pose.pitch || 0)) * (wPitch * wPitch) - pv * (2 * zeta * wPitch)) * clampedDt;
-      rv += ((targetRoll - (veh.pose.roll || 0)) * (wRoll * wRoll) - rv * (2 * zeta * wRoll)) * clampedDt;
-      yv += ((targetY - (veh.pose.y || targetY)) * (wHeave * wHeave) - yv * (2 * zeta * wHeave)) * clampedDt;
+      pv += ((targetPitch - curPitch) * (wPitch * wPitch) - pv * (2 * zeta * wPitch)) * clampedDt;
+      rv += ((targetRoll - curRoll) * (wRoll * wRoll) - rv * (2 * zeta * wRoll)) * clampedDt;
+      yv += ((targetY - curY) * (wHeave * wHeave) - yv * (2 * zeta * wHeave)) * clampedDt;
 
-      veh.pose.pitch = Math.max(-0.48, Math.min(0.48, (veh.pose.pitch || 0) + pv * clampedDt));
-      veh.pose.roll = Math.max(-0.44, Math.min(0.44, (veh.pose.roll || 0) + rv * clampedDt));
+      const rawPitch = curPitch + pv * clampedDt;
+      const rawRoll = curRoll + rv * clampedDt;
+      veh.pose.pitch = Math.max(-0.48, Math.min(0.48, rawPitch));
+      veh.pose.roll = Math.max(-0.44, Math.min(0.44, rawRoll));
+      if (rawPitch !== veh.pose.pitch) pv = 0;
+      if (rawRoll !== veh.pose.roll) rv = 0;
+
       // Keep chassis height tightly tracked to ground while damping sharp bumps
-      const nextY = (veh.pose.y || targetY) + yv * clampedDt;
-      veh.pose.y = Math.abs(nextY - targetY) > 1.2 ? targetY : nextY;
+      const nextY = curY + yv * clampedDt;
+      if (Math.abs(nextY - targetY) > 1.2) {
+        veh.pose.y = targetY;
+        yv = 0;
+      } else {
+        veh.pose.y = nextY;
+      }
 
       veh._pitchVel = pv;
       veh._rollVel = rv;
@@ -1471,65 +1732,112 @@ export class FirstPersonHouseExplorer {
 
     const dx = hx - cont.pose.cx;
     const dz = hz - cont.pose.cz;
+    let nextYaw = armor.pose.yaw;
     if (Math.hypot(dx, dz) > 0.01) {
       const desiredYaw = Math.atan2(-dx, -dz);
-      let delta = desiredYaw - armor.pose.yaw;
-      while (delta > Math.PI) delta -= Math.PI * 2;
-      while (delta < -Math.PI) delta += Math.PI * 2;
+      let delta = _wrapAnglePi(desiredYaw - armor.pose.yaw);
       // Clamp articulation angle to ±62° so trailer follows naturally without jackknifing into rear bumper
       delta = Math.max(-1.08, Math.min(1.08, delta));
-      cont.pose.yaw = armor.pose.yaw + delta;
-    } else {
-      cont.pose.yaw = armor.pose.yaw;
+      nextYaw = _wrapAnglePi(armor.pose.yaw + delta);
     }
 
-    cont.pose.cx = hx + Math.sin(cont.pose.yaw) * dHitch;
-    cont.pose.cz = hz + Math.cos(cont.pose.yaw) * dHitch;
+    let nextCx = hx + Math.sin(nextYaw) * dHitch;
+    let nextCz = hz + Math.cos(nextYaw) * dHitch;
+    // Prevent hitched trailer from clipping into buildings/other vehicles/world perimeter by flexing articulation
+    if (this._containerBlockedAt(nextCx, nextCz, nextYaw)) {
+      const alignedYaw = armor.pose.yaw;
+      const altCx = hx + Math.sin(alignedYaw) * dHitch;
+      const altCz = hz + Math.cos(alignedYaw) * dHitch;
+      if (!this._containerBlockedAt(altCx, altCz, alignedYaw)) {
+        nextYaw = alignedYaw;
+        nextCx = altCx;
+        nextCz = altCz;
+      } else {
+        nextCx = Math.max(TERRENO_WORLD.playMinX + 4, Math.min(TERRENO_WORLD.playMaxX - 4, nextCx));
+        nextCz = Math.max(TERRENO_WORLD.playMinZ + 4, Math.min(TERRENO_WORLD.playMaxZ - 4, nextCz));
+      }
+    }
+
+    cont.pose.yaw = nextYaw;
+    cont.pose.cx = nextCx;
+    cont.pose.cz = nextCz;
     this._applyVehicleTerrainPose(cont, 'container', 0, dt, dt <= 0);
     if (Math.abs(movedDist) > 0.0001) {
       const spin = movedDist / TOW_CONTAINER.wheelRadius;
       cont.wheelMeshes.forEach((w) => { w.rotation.x -= spin; });
+      if (cont.root) cont.root.updateMatrixWorld(true);
     }
+  }
+
+  _resetVehicleDynamics(veh) {
+    if (!veh) return;
+    veh.speed = 0;
+    veh.velX = 0;
+    veh.velZ = 0;
+    veh.slipSpeed = 0;
+    veh.suspLift = 0;
+    veh.suspVelY = 0;
+    veh._pitchVel = 0;
+    veh._rollVel = 0;
+    veh._heaveVel = 0;
   }
 
   setCamperPose(cx, cz, yaw = 0, force = false) {
     const camper = this.house.camper;
-    if (!force && this._camperCollidesAt(cx, cz, yaw).hit) return false;
+    if (!camper || !Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(yaw)) return false;
+    const nyaw = _wrapAnglePi(yaw);
+    if (!force && this._camperCollidesAt(cx, cz, nyaw).hit) return false;
     camper.pose.cx = cx;
     camper.pose.cz = cz;
-    camper.pose.yaw = yaw;
-    this._applyVehicleTerrainPose(camper, 'camper');
+    camper.pose.yaw = nyaw;
+    this._resetVehicleDynamics(camper);
+    this._applyVehicleTerrainPose(camper, 'camper', 0, 0, true);
     this.adaptive.markShadowsDirty();
     return true;
   }
 
   setKeiPose(cx, cz, yaw = 0, force = false) {
     const kei = this.house.kei;
-    if (!force && this._keiCollidesAt(cx, cz, yaw).hit) return false;
+    if (!kei || !Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(yaw)) return false;
+    const nyaw = _wrapAnglePi(yaw);
+    if (!force && this._keiCollidesAt(cx, cz, nyaw).hit) return false;
     kei.pose.cx = cx;
     kei.pose.cz = cz;
-    kei.pose.yaw = yaw;
-    this._applyVehicleTerrainPose(kei, 'kei');
+    kei.pose.yaw = nyaw;
+    this._resetVehicleDynamics(kei);
+    this._applyVehicleTerrainPose(kei, 'kei', 0, 0, true);
     this.adaptive.markShadowsDirty();
     return true;
   }
 
   setArmorPose(cx, cz, yaw = 0, force = false) {
     const armor = this.house.armorCamper;
-    if (!force && this._armorCollidesAt(cx, cz, yaw).hit) return false;
+    if (!armor || !Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(yaw)) return false;
+    const nyaw = _wrapAnglePi(yaw);
+    if (!force && this._armorCollidesAt(cx, cz, nyaw).hit) return false;
+    const hasHitched = Boolean(this.house.towContainer && this.house.towContainer.hitched);
+    let contCx = 0;
+    let contCz = 0;
+    if (hasHitched) {
+      const rearDist = ARMOR_CAMPER.hitchLocalZ - ARMOR_CAMPER.length * 0.5;
+      const hx = cx + Math.sin(nyaw) * rearDist;
+      const hz = cz + Math.cos(nyaw) * rearDist;
+      const dHitch = TOW_CONTAINER.length * 0.5 + TOW_CONTAINER.drawbarLength;
+      contCx = hx + Math.sin(nyaw) * dHitch;
+      contCz = hz + Math.cos(nyaw) * dHitch;
+      if (!force && this._containerBlockedAt(contCx, contCz, nyaw)) return false;
+    }
     armor.pose.cx = cx;
     armor.pose.cz = cz;
-    armor.pose.yaw = yaw;
-    this._applyVehicleTerrainPose(armor, 'armor');
-    if (this.house.towContainer && this.house.towContainer.hitched) {
-      const rearDist = ARMOR_CAMPER.hitchLocalZ - ARMOR_CAMPER.length * 0.5;
-      const hx = cx + Math.sin(yaw) * rearDist;
-      const hz = cz + Math.cos(yaw) * rearDist;
-      const dHitch = TOW_CONTAINER.length * 0.5 + TOW_CONTAINER.drawbarLength;
-      this.house.towContainer.pose.yaw = yaw;
-      this.house.towContainer.pose.cx = hx + Math.sin(yaw) * dHitch;
-      this.house.towContainer.pose.cz = hz + Math.cos(yaw) * dHitch;
-      this._applyVehicleTerrainPose(this.house.towContainer, 'container');
+    armor.pose.yaw = nyaw;
+    this._resetVehicleDynamics(armor);
+    this._applyVehicleTerrainPose(armor, 'armor', 0, 0, true);
+    if (hasHitched) {
+      this.house.towContainer.pose.yaw = nyaw;
+      this.house.towContainer.pose.cx = contCx;
+      this.house.towContainer.pose.cz = contCz;
+      this._resetVehicleDynamics(this.house.towContainer);
+      this._applyVehicleTerrainPose(this.house.towContainer, 'container', 0, 0, true);
     }
     this.adaptive.markShadowsDirty();
     return true;
@@ -1537,12 +1845,13 @@ export class FirstPersonHouseExplorer {
 
   setContainerPose(cx, cz, yaw = 0) {
     const cont = this.house.towContainer;
-    if (!cont) return false;
+    if (!cont || !Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(yaw)) return false;
     if (cont.hitched) this.toggleArmorHitch(false);
     cont.pose.cx = cx;
     cont.pose.cz = cz;
-    cont.pose.yaw = yaw;
-    this._applyVehicleTerrainPose(cont, 'container');
+    cont.pose.yaw = _wrapAnglePi(yaw);
+    this._resetVehicleDynamics(cont);
+    this._applyVehicleTerrainPose(cont, 'container', 0, 0, true);
     this.adaptive.markShadowsDirty();
     return true;
   }
@@ -1631,13 +1940,13 @@ export class FirstPersonHouseExplorer {
           ? this.terreno.storm.getFloodInfoAt(ncx, ncz)
           : null;
         const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(ncx, ncz) : this.terreno.getHeightAt(ncx, ncz);
-        const nextDepth = flood ? flood.depth : Math.max(0, evalMainRiver(ncz).waterY - terrY);
+        const nextDepth = flood ? flood.depth : _evalRiverChannelDepth(ncx, ncz, terrY, 1.15);
         if (nextDepth > maxFordDepth) {
           const prevFlood = this.terreno.storm
             ? this.terreno.storm.getFloodInfoAt(prevCx, prevCz)
             : null;
           const prevTerrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(prevCx, prevCz) : this.terreno.getHeightAt(prevCx, prevCz);
-          const prevDepth = prevFlood ? prevFlood.depth : Math.max(0, evalMainRiver(prevCz).waterY - prevTerrY);
+          const prevDepth = prevFlood ? prevFlood.depth : _evalRiverChannelDepth(prevCx, prevCz, prevTerrY, 1.15);
           if (nextDepth >= prevDepth - 0.02) {
             return { hit: true, reason: 'river', stepLift: 0 };
           }
@@ -1690,7 +1999,7 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    // 3. Exact SAT OBB vs Other Movable Vehicles & Unhitched Container
+    // 3. Exact SAT OBB vs Other Movable Vehicles, Unhitched Container & Landed Airship K-11
     for (let i = 0; i < otherObbs.length; i++) {
       if (otherObbs[i] && this._obbIntersectsOBB({ cx: ncx, cz: ncz, hw, hl, yaw: nyaw }, otherObbs[i])) {
         return { hit: true, reason: 'vehicle', stepLift: 0 };
@@ -1720,6 +2029,7 @@ export class FirstPersonHouseExplorer {
         if (dx * dx + dz * dz > maxRange * maxRange) continue;
 
         let intersects = false;
+        let hitTreeR = o.r || 0;
         if (o.kind === 'log' && o.ax !== undefined) {
           // Exact 5-sample full-length oriented capsule test against vehicle OBB!
           const segR = o.r || 0.24;
@@ -1731,7 +2041,7 @@ export class FirstPersonHouseExplorer {
             }
           }
         } else if (o.rx && o.rz && o.yaw !== undefined) {
-          // Oriented ellipsoidal boulder vs vehicle OBB nearest point!
+          // Oriented ellipsoidal boulder vs vehicle OBB nearest point (exact inverse Y-rotation!)
           const rx = dx * c - dz * s;
           const rz = dx * s + dz * c;
           const clx = rx < -hw ? -hw : (rx > hw ? hw : rx);
@@ -1741,13 +2051,14 @@ export class FirstPersonHouseExplorer {
           const nearWdz = (-clx * s + clz * c) - dz;
           const bc = Math.cos(o.yaw);
           const bs = Math.sin(o.yaw);
-          const ex = nearWdx * bc + nearWdz * bs;
-          const ez = -nearWdx * bs + nearWdz * bc;
+          const ex = nearWdx * bc - nearWdz * bs;
+          const ez = nearWdx * bs + nearWdz * bc;
           intersects = (ex * ex) / (o.rx * o.rx) + (ez * ez) / (o.rz * o.rz) < 1.0;
         } else if (o.kind === 'tree' && o.trunkLut) {
           // 0.1 mm exact vertex-measured trunk radius & leaning axis at vehicle bumper height!
           const vehContactY = (o.baseY ?? 0) + 1.15;
           const exact = evalExactTrunkAtHeight(o, vehContactY);
+          hitTreeR = exact.r;
           intersects = testPointCircleAgainstOBB(exact.cx, exact.cz, exact.r);
         } else {
           intersects = testPointCircleAgainstOBB(o.x, o.z, o.r);
@@ -1764,7 +2075,7 @@ export class FirstPersonHouseExplorer {
             stepLift = Math.max(stepLift, o.height * 0.65);
             continue;
           }
-          if (isArmored && o.kind === 'tree' && o.r < 0.20) {
+          if (isArmored && o.kind === 'tree' && hitTreeR < 0.20) {
             stepLift = Math.max(stepLift, 0.14);
             continue;
           }
@@ -1799,19 +2110,35 @@ export class FirstPersonHouseExplorer {
     const out = [];
     if (excludeKey !== 'camper' && this.house.camper) {
       const p = this.house.camper.pose;
-      out.push({ cx: p.cx, cz: p.cz, hw: CAMPER.width * 0.5, hl: CAMPER.length * 0.5, yaw: p.yaw });
+      out.push({ key: 'camper', cx: p.cx, cz: p.cz, hw: CAMPER.width * 0.5, hl: CAMPER.length * 0.5, yaw: p.yaw });
     }
     if (excludeKey !== 'kei' && this.house.kei) {
       const p = this.house.kei.pose;
-      out.push({ cx: p.cx, cz: p.cz, hw: KEI.width * 0.5, hl: KEI.length * 0.5, yaw: p.yaw });
+      out.push({ key: 'kei', cx: p.cx, cz: p.cz, hw: KEI.width * 0.5, hl: KEI.length * 0.5, yaw: p.yaw });
     }
     if (excludeKey !== 'armor' && this.house.armorCamper) {
       const p = this.house.armorCamper.pose;
-      out.push({ cx: p.cx, cz: p.cz, hw: ARMOR_CAMPER.width * 0.5, hl: ARMOR_CAMPER.length * 0.5, yaw: p.yaw });
+      out.push({ key: 'armor', cx: p.cx, cz: p.cz, hw: ARMOR_CAMPER.width * 0.5, hl: ARMOR_CAMPER.length * 0.5, yaw: p.yaw });
     }
     if (this.house.towContainer && !(excludeKey === 'armor' && this.house.towContainer.hitched)) {
       const p = this.house.towContainer.pose;
-      out.push({ cx: p.cx, cz: p.cz, hw: TOW_CONTAINER.width * 0.5, hl: TOW_CONTAINER.length * 0.5, yaw: p.yaw });
+      out.push({ key: 'container', cx: p.cx, cz: p.cz, hw: TOW_CONTAINER.width * 0.5, hl: TOW_CONTAINER.length * 0.5, yaw: p.yaw });
+    }
+    if (excludeKey !== 'k11' && this.house.airshipK11) {
+      const k11 = this.house.airshipK11;
+      const onSurface = (!k11.dockedInSilo && (k11.altitudeAGL ?? 0) < 3.5)
+        || (k11.dockedInSilo && this.house.nullErea?.silo?.isSurfaceReady?.());
+      if (onSurface && k11.pose) {
+        const p = k11.pose;
+        out.push({
+          key: 'k11',
+          cx: p.cx,
+          cz: p.cz,
+          hw: AIRSHIP_K11.cabin.outerWidth * 0.5,
+          hl: AIRSHIP_K11.cabin.outerLength * 0.5,
+          yaw: p.yaw,
+        });
+      }
     }
     return out;
   }
@@ -1845,11 +2172,14 @@ export class FirstPersonHouseExplorer {
   }
 
   _gatherApexObstacleProviders(vehicleKey, cx, cz, yaw = 0) {
+    const safeCx = Number.isFinite(cx) ? cx : 0;
+    const safeCz = Number.isFinite(cz) ? cz : 0;
+    const safeYaw = Number.isFinite(yaw) ? yaw : 0;
     const staticBoxes = [];
     let lanternCols = null;
     let houseBoulderCols = null;
 
-    if (Math.abs(cx - 6) < 75 && Math.abs(cz - 4) < 75) {
+    if (Math.abs(safeCx - 6) < 75 && Math.abs(safeCz - 4) < 75) {
       for (let i = 0; i < STATIC_VEHICLE_OBSTACLES.length; i++) {
         staticBoxes.push(STATIC_VEHICLE_OBSTACLES[i]);
       }
@@ -1865,11 +2195,11 @@ export class FirstPersonHouseExplorer {
       }
       lanternCols = LANTERN_OBSTACLES;
       houseBoulderCols = this.house.boulderColliders || null;
-    } else if (Math.hypot(cx - VILLAGE.centerX, cz - VILLAGE.centerZ) < 115.0) {
+    } else if (Math.hypot(safeCx - VILLAGE.centerX, safeCz - VILLAGE.centerZ) < 115.0) {
       for (let i = 0; i < VILLAGE_VEHICLE_OBSTACLES.length; i++) {
         staticBoxes.push(VILLAGE_VEHICLE_OBSTACLES[i]);
       }
-    } else if (Math.hypot(cx - NULL_EREA.originX, cz - NULL_EREA.originZ) < 110.0) {
+    } else if (Math.hypot(safeCx - NULL_EREA.originX, safeCz - NULL_EREA.originZ) < 110.0) {
       staticBoxes.push({ minX: -28.2, maxX: -22.0, minZ: 29906.5, maxZ: 29913.5, reason: 'building' });
       staticBoxes.push({ minX: -14.7, maxX: -13.7, minZ: 29909.2, maxZ: 29910.8, reason: 'building' });
       const silo = this.house.nullErea ? this.house.nullErea.silo : null;
@@ -1880,10 +2210,10 @@ export class FirstPersonHouseExplorer {
     }
 
     const forestCols = this.terreno
-      ? (this.terreno.getCollidersNear ? this.terreno.getCollidersNear(cx, cz) : this.terreno.getLocalColliders())
+      ? (this.terreno.getCollidersNear ? this.terreno.getCollidersNear(safeCx, safeCz) : this.terreno.getLocalColliders())
       : null;
-    const aheadX = cx - Math.sin(yaw) * 52.0;
-    const aheadZ = cz - Math.cos(yaw) * 52.0;
+    const aheadX = safeCx - Math.sin(safeYaw) * 52.0;
+    const aheadZ = safeCz - Math.cos(safeYaw) * 52.0;
     const forestColsAhead = this.terreno && this.terreno.getCollidersNear
       ? this.terreno.getCollidersNear(aheadX, aheadZ)
       : null;
@@ -1952,8 +2282,19 @@ export class FirstPersonHouseExplorer {
     const isKei = vehicleKey === 'kei';
     const isArmor = vehicleKey === 'armor';
     const veh = this._getVehicleObj(vehicleKey);
-    if (veh.suspLift === undefined) { veh.suspLift = 0; veh.suspVelY = 0; }
-    if (veh.velX === undefined) { veh.velX = 0; veh.velZ = 0; veh.slipSpeed = 0; }
+    if (!veh || !veh.pose || !Number.isFinite(dt) || dt <= 0) {
+      return {
+        moved: false, totalDYaw: 0, blocked: false, blockedReason: null,
+        cliffMacroSlope: 0, grip: 0.96, maxFwd: 16, speedKmh: 0, autopilotActive: false,
+      };
+    }
+    if (!Number.isFinite(veh.suspLift)) veh.suspLift = 0;
+    if (!Number.isFinite(veh.suspVelY)) veh.suspVelY = 0;
+    if (!Number.isFinite(veh.velX)) veh.velX = 0;
+    if (!Number.isFinite(veh.velZ)) veh.velZ = 0;
+    if (!Number.isFinite(veh.slipSpeed)) veh.slipSpeed = 0;
+    if (!Number.isFinite(veh.speed)) veh.speed = 0;
+    if (!Number.isFinite(veh.steerAngle)) veh.steerAngle = 0;
 
     let throttle = 0;
     let steerIn = 0;
@@ -1976,7 +2317,8 @@ export class FirstPersonHouseExplorer {
       : { depth: 0, submerged: false, currentX: 0, currentZ: 0 };
 
     const distFromCompound = Math.hypot(veh.pose.cx - TERRENO_WORLD.compoundCenterX, veh.pose.cz - TERRENO_WORLD.compoundCenterZ);
-    const openRoad = distFromCompound > 28.0;
+    const openRoad = distFromCompound > 26.0;
+    const roadBlend = Math.max(0, Math.min(1, (distFromCompound - 22.0) / 20.0));
     const towingTrailer = isArmor && this.house.towContainer && this.house.towContainer.hitched;
     const towMassScale = towingTrailer ? 0.86 : 1.0;
 
@@ -1994,10 +2336,12 @@ export class FirstPersonHouseExplorer {
       macroNormal = this.terreno.getMacroNormalAt
         ? this.terreno.getMacroNormalAt(veh.pose.cx, veh.pose.cz, 3.2)
         : this.terreno.getNormalAt(veh.pose.cx, veh.pose.cz, 3.2);
-      cliffMacroSlope = macroNormal.slope;
-      fwdUphill = -(fwdX * macroNormal.x + fwdZ * macroNormal.z);
-      latSlope = -(rightX * macroNormal.x + rightZ * macroNormal.z);
-      climbGravAccel = -fwdUphill * 12.8;
+      if (macroNormal) {
+        cliffMacroSlope = macroNormal.slope;
+        fwdUphill = -(fwdX * macroNormal.x + fwdZ * macroNormal.z);
+        latSlope = -(rightX * macroNormal.x + rightZ * macroNormal.z);
+        climbGravAccel = -fwdUphill * 12.8;
+      }
     }
 
     const maxClimbSlope = isArmor ? 0.49 : (isKei ? 0.46 : 0.42);
@@ -2005,6 +2349,11 @@ export class FirstPersonHouseExplorer {
     const maxSteer = isKei ? 0.54 : (isArmor ? 0.42 : 0.46);
     const steerRate = isKei ? 8.2 : (isArmor ? 6.0 : 7.4);
     const wheelbase = isArmor ? 7.80 : (isKei ? 1.98 : 4.55);
+
+    const clampBoardCoord = (bx, bz) => [
+      Math.max(TERRENO_WORLD.playMinX + 4, Math.min(TERRENO_WORLD.playMaxX - 4, bx)),
+      Math.max(TERRENO_WORLD.playMinZ + 4, Math.min(TERRENO_WORLD.playMaxZ - 4, bz)),
+    ];
 
     // ---- APEX-DRIVE v4.0 Autonomous Driving Controller (RoadGraph A* + 1.25m Local C-Space + 19-Cand MPPI + 32-Ray LiDAR + Smart K-Turn + Shielded Neural Policy) ----
     let autopilotActive = false;
@@ -2053,39 +2402,64 @@ export class FirstPersonHouseExplorer {
             // PHASE 1: Instant Maximum-Deceleration Emergency Stop until full standstill!
             holdEmergencyBrake = true;
             route.emergencyStopTimer = Math.max(0, (route.emergencyStopTimer || 0) - dt);
-            veh.speed *= Math.max(0, 1.0 - dt * 14.0);
+            const stopDecay = Math.exp(-14.0 * dt);
+            veh.speed *= stopDecay;
             if (Math.abs(veh.speed) < 0.08) veh.speed = 0;
-            veh.velX *= Math.max(0, 1.0 - dt * 14.0);
-            veh.velZ *= Math.max(0, 1.0 - dt * 14.0);
+            veh.velX *= stopDecay;
+            veh.velZ *= stopDecay;
             throttle = 0;
             steerIn = 0;
             route.mode = 'EMERGENCY_STOP';
             autopilotActive = true;
 
             if (Math.abs(veh.speed) < 0.12 && route.emergencyStopTimer <= 0) {
-              // PHASE 2: Transition into Precision Autonomous Player Pickup Mode!
-              const toVehX = veh.pose.cx - this.playerPos.x;
-              const toVehZ = veh.pose.cz - this.playerPos.z;
-              const invD = 1.0 / Math.max(0.01, Math.hypot(toVehX, toVehZ));
-              const boardOffset = isArmor ? 5.2 : 4.0;
-              const boardX = this.playerPos.x + toVehX * invD * boardOffset;
-              const boardZ = this.playerPos.z + toVehZ * invD * boardOffset;
-              const pickupPts = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, boardX, boardZ);
-              route.points = pickupPts && pickupPts.length >= 2 ? pickupPts : [[veh.pose.cx, veh.pose.cz], [boardX, boardZ]];
-              route.cursor = 0;
-              route.se2Plan = null;
-              route.targetId = 'player_pickup';
-              route.pickupPhase = 'PICKUP_PLAYER';
-              route.pickupGoalPlayerX = this.playerPos.x;
-              route.pickupGoalPlayerZ = this.playerPos.z;
-              this._lastPickupEvent = {
-                vehicleKey,
-                phase: 'PICKUP_PLAYER',
-                startDistM: Math.round(distToPlayer * 10) / 10,
-                ts: performance.now(),
-              };
-              if (this.audio && this.audio.playAutopilotCue) this.audio.playAutopilotCue('start');
-              this._notifyStatus('🚕 正確送迎モード：プレイヤーの元へ自律帰還中', 'info');
+              const playerUnreachable = this.currentFloor <= 0
+                || this.activeBuilding === 'k11'
+                || this._isInSubterraneanCavern();
+              if (playerUnreachable) {
+                veh.speed = 0;
+                veh.velX = 0;
+                veh.velZ = 0;
+                this.autopilotRoutes[vehicleKey] = null;
+                if (this.terreno.autopilot.neuralPolicy?.resetHidden) {
+                  this.terreno.autopilot.neuralPolicy.resetHidden(vehicleKey);
+                }
+                autopilotActive = false;
+                if (this.audio && this.audio.playAutopilotCue) this.audio.playAutopilotCue('disengage');
+                this._notifyStatus('🛑 運転手離脱により安全停止しました（プレイヤーは地下・飛行中のため待機）', 'warn');
+                this._notifyDriveHUD();
+              } else {
+                // PHASE 2: Transition into Precision Autonomous Player Pickup Mode!
+                const toVehX = veh.pose.cx - this.playerPos.x;
+                const toVehZ = veh.pose.cz - this.playerPos.z;
+                const invD = 1.0 / Math.max(0.01, Math.hypot(toVehX, toVehZ));
+                const boardOffset = isArmor ? 5.2 : 4.0;
+                const [boardX, boardZ] = clampBoardCoord(
+                  this.playerPos.x + toVehX * invD * boardOffset,
+                  this.playerPos.z + toVehZ * invD * boardOffset,
+                );
+                const pickupPts = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, boardX, boardZ);
+                route.points = pickupPts && pickupPts.length >= 2 ? pickupPts : [[veh.pose.cx, veh.pose.cz], [boardX, boardZ]];
+                route.cursor = 0;
+                route.se2Plan = null;
+                route.stuckTimer = 0;
+                route.stuckStage = 0;
+                route.checkClock = 0;
+                route.lastCheckX = veh.pose.cx;
+                route.lastCheckZ = veh.pose.cz;
+                route.targetId = 'player_pickup';
+                route.pickupPhase = 'PICKUP_PLAYER';
+                route.pickupGoalPlayerX = this.playerPos.x;
+                route.pickupGoalPlayerZ = this.playerPos.z;
+                this._lastPickupEvent = {
+                  vehicleKey,
+                  phase: 'PICKUP_PLAYER',
+                  startDistM: Math.round(distToPlayer * 10) / 10,
+                  ts: performance.now(),
+                };
+                if (this.audio && this.audio.playAutopilotCue) this.audio.playAutopilotCue('engage');
+                this._notifyStatus('🚕 正確送迎モード：プレイヤーの元へ自律帰還中', 'info');
+              }
             }
           } else if (route.pickupPhase === 'PICKUP_PLAYER') {
             // Re-plan dynamically if player walks > 7.5m while vehicle is approaching!
@@ -2098,8 +2472,10 @@ export class FirstPersonHouseExplorer {
               const toVehZ = veh.pose.cz - this.playerPos.z;
               const invD = 1.0 / Math.max(0.01, Math.hypot(toVehX, toVehZ));
               const boardOffset = isArmor ? 5.2 : 4.0;
-              const boardX = this.playerPos.x + toVehX * invD * boardOffset;
-              const boardZ = this.playerPos.z + toVehZ * invD * boardOffset;
+              const [boardX, boardZ] = clampBoardCoord(
+                this.playerPos.x + toVehX * invD * boardOffset,
+                this.playerPos.z + toVehZ * invD * boardOffset,
+              );
               const pickupPts = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, boardX, boardZ);
               if (pickupPts && pickupPts.length >= 2) {
                 route.points = pickupPts;
@@ -2112,7 +2488,7 @@ export class FirstPersonHouseExplorer {
             // Hard anti-collision gentle stop right beside player upon arrival!
             if (distToPlayer <= safeBoardDist) {
               holdEmergencyBrake = true;
-              veh.speed *= Math.max(0, 1.0 - dt * 12.0);
+              veh.speed *= Math.exp(-12.0 * dt);
               if (Math.abs(veh.speed) < 0.12) {
                 veh.speed = 0;
                 veh.velX = 0;
@@ -2124,6 +2500,9 @@ export class FirstPersonHouseExplorer {
                   ts: performance.now(),
                 };
                 this.autopilotRoutes[vehicleKey] = null;
+                if (this.terreno.autopilot.neuralPolicy?.resetHidden) {
+                  this.terreno.autopilot.neuralPolicy.resetHidden(vehicleKey);
+                }
                 throttle = 0;
                 steerIn = 0;
                 if (this.audio && this.audio.playElevatorChime) this.audio.playElevatorChime(1);
@@ -2148,9 +2527,13 @@ export class FirstPersonHouseExplorer {
           const onRoad = rqNow.dist < (rqNow.width || 9.5) * 0.65 + 1.5;
 
           const pickupSlowScale = route.isPickupMode && distToPlayer < 18.0 ? Math.max(0.32, (distToPlayer - 4.0) / 14.0) : 1.0;
-          const baseAccelFwd = (unmannedFarTransit ? 16.0 : (isArmor ? (openRoad ? 7.8 : 5.0) : (openRoad ? 8.4 : 5.2))) * towMassScale;
+          const compAccelFwd = isArmor ? 5.0 : 5.2;
+          const openAccelFwd = isArmor ? 7.8 : 8.4;
+          const compMaxFwd = isArmor ? 7.2 : 7.0;
+          const openMaxFwd = isArmor ? 17.5 : 18.5;
+          const baseAccelFwd = (unmannedFarTransit ? 16.0 : (compAccelFwd + (openAccelFwd - compAccelFwd) * roadBlend)) * towMassScale;
           const baseAccelRev = (isArmor ? 4.2 : 4.6) * towMassScale;
-          const baseMaxFwd = (unmannedFarTransit ? 36.0 : (isArmor ? (openRoad ? 17.5 : 7.2) : (openRoad ? 18.5 : 7.0))) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
+          const baseMaxFwd = (unmannedFarTransit ? 36.0 : (compMaxFwd + (openMaxFwd - compMaxFwd) * roadBlend)) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
 
           const apexSpec = {
             hw: (isArmor ? ARMOR_CAMPER.width : CAMPER.width) * 0.5,
@@ -2207,6 +2590,12 @@ export class FirstPersonHouseExplorer {
               };
             }
             this.autopilotRoutes[vehicleKey] = null;
+            if (this.terreno.autopilot.neuralPolicy?.resetHidden) {
+              this.terreno.autopilot.neuralPolicy.resetHidden(vehicleKey);
+            }
+            veh.speed = 0;
+            veh.velX = 0;
+            veh.velZ = 0;
             throttle = 0;
             steerIn = 0;
             if (wasSummon) {
@@ -2218,27 +2607,39 @@ export class FirstPersonHouseExplorer {
             } else if (wasPickup) {
               if (this.audio && this.audio.playElevatorChime) this.audio.playElevatorChime(1);
               this._notifyStatus('✅ 送迎完了：車両がプレイヤー横の安全位置に停車しました', 'ok');
+            } else if (this.audio && this.audio.playAutopilotCue) {
+              this.audio.playAutopilotCue('arrived');
             }
             this._notifyDriveHUD();
           } else {
-            throttle = ctrl.throttle;
-            steerIn = ctrl.steer;
+            throttle = Number.isFinite(ctrl.throttle) ? Math.max(-1, Math.min(1, ctrl.throttle)) : 0;
+            steerIn = Number.isFinite(ctrl.steer) ? Math.max(-1, Math.min(1, ctrl.steer)) : 0;
             autopilotActive = true;
           }
         }
       }
     }
 
+    const prevSteerAngle = veh.steerAngle;
     const targetSteer = steerIn * maxSteer;
     veh.steerAngle += (targetSteer - veh.steerAngle) * Math.min(1, dt * steerRate);
-    veh.frontSteerPivots.forEach((p, idx) => {
-      p.rotation.y = isArmor && idx >= 2 ? veh.steerAngle * 0.58 : veh.steerAngle;
-    });
-    veh.steerWheelGroup.rotation.z = veh.steerAngle * 2.4;
+    const steerChanged = Math.abs(veh.steerAngle - prevSteerAngle) > 0.0004;
+    if (veh.frontSteerPivots) {
+      veh.frontSteerPivots.forEach((p, idx) => {
+        p.rotation.y = isArmor && idx >= 2 ? veh.steerAngle * 0.58 : veh.steerAngle;
+      });
+    }
+    if (veh.steerWheelGroup) {
+      veh.steerWheelGroup.rotation.z = veh.steerAngle * 2.4;
+    }
 
-    const accelFwd = (unmannedFarTransit ? 16.0 : (isKei ? (openRoad ? 9.4 : 5.6) : (isArmor ? (openRoad ? 7.8 : 5.0) : (openRoad ? 8.4 : 5.2)))) * towMassScale;
+    const compAccel = isKei ? 5.6 : (isArmor ? 5.0 : 5.2);
+    const openAccel = isKei ? 9.4 : (isArmor ? 7.8 : 8.4);
+    const compMax = isKei ? 7.2 : (isArmor ? 7.2 : 7.0);
+    const openMax = isKei ? 19.0 : (isArmor ? 17.5 : 18.5);
+    const accelFwd = (unmannedFarTransit ? 16.0 : (compAccel + (openAccel - compAccel) * roadBlend)) * towMassScale;
     const accelRev = (isKei ? 5.2 : (isArmor ? 4.2 : 4.6)) * towMassScale;
-    const maxFwd = (unmannedFarTransit ? 36.0 : (isKei ? (openRoad ? 19.0 : 7.2) : (isArmor ? (openRoad ? 17.5 : 7.2) : (openRoad ? 18.5 : 7.0)))) * (towingTrailer ? 0.90 : 1.0);
+    const maxFwd = (unmannedFarTransit ? 36.0 : (compMax + (openMax - compMax) * roadBlend)) * (towingTrailer ? 0.90 : 1.0);
     const maxRev = isKei ? 5.0 : 4.5;
 
     const tractionAccelScale = 0.42 + 0.58 * grip;
@@ -2246,7 +2647,7 @@ export class FirstPersonHouseExplorer {
 
     if (holdEmergencyBrake) {
       // Hydraulic ABS Emergency Brake Lock: stops dead cleanly even on steep 25-deg mountain slopes!
-      veh.speed *= Math.max(0, 1 - dt * 16.0);
+      veh.speed *= Math.exp(-16.0 * dt);
       if (Math.abs(veh.speed) < 0.14) veh.speed = 0;
       veh.velX = -Math.sin(veh.pose.yaw) * veh.speed;
       veh.velZ = -Math.cos(veh.pose.yaw) * veh.speed;
@@ -2270,7 +2671,11 @@ export class FirstPersonHouseExplorer {
         veh.speed += effectiveGrav * dt;
       }
 
-      veh.speed = Math.max(-maxRev, Math.min(maxFwd, veh.speed));
+      if (veh.speed > maxFwd) {
+        veh.speed = Math.max(maxFwd, veh.speed - Math.max(8.5, accelFwd * 1.4) * dt);
+      } else if (veh.speed < -maxRev) {
+        veh.speed = -maxRev;
+      }
 
       const targetVx = -Math.sin(veh.pose.yaw) * veh.speed;
       const targetVz = -Math.cos(veh.pose.yaw) * veh.speed;
@@ -2322,6 +2727,7 @@ export class FirstPersonHouseExplorer {
           : this._camperCollidesAt(cx, cz, yaw, pcx, pcz))
     );
 
+    let rootMatrixUpdated = false;
     if (planarSpeed > 0.005 || Math.abs(veh.speed) > 0.005) {
       const subSteps = Math.abs(veh.speed) > 20.0 ? 5 : 3;
       const subDt = dt / subSteps;
@@ -2351,9 +2757,10 @@ export class FirstPersonHouseExplorer {
 
           if (uphillDot > 0.14 && nextMacro.slope > cliffHardSlope) {
             const travelSign = Math.sign(veh.speed) || 1;
-            veh.speed = -travelSign * Math.min(2.2, (nextMacro.slope - cliffHardSlope) * 5.0 + 0.65);
-            veh.velX *= 0.25;
-            veh.velZ *= 0.25;
+            const recoilSpd = -travelSign * Math.min(2.2, (nextMacro.slope - cliffHardSlope) * 5.0 + 0.65);
+            veh.speed = recoilSpd;
+            veh.velX = -Math.sin(veh.pose.yaw) * recoilSpd;
+            veh.velZ = -Math.cos(veh.pose.yaw) * recoilSpd;
             blocked = true;
             blockedReason = 'cliff';
             break;
@@ -2409,6 +2816,7 @@ export class FirstPersonHouseExplorer {
             veh.velZ *= 0.35;
             break;
           }
+          const preImpactSpeed = Math.max(Math.abs(veh.speed), Math.hypot(veh.velX, veh.velZ));
           veh.speed = isArmor ? -Math.sign(veh.speed) * Math.min(0.45, Math.abs(veh.speed) * 0.12) : 0;
           veh.velX *= 0.1;
           veh.velZ *= 0.1;
@@ -2417,7 +2825,7 @@ export class FirstPersonHouseExplorer {
           if (isPlayerDriving) {
             this.vehicleBlockedTimer = 0.55;
             if (this.bumpCooldown <= 0) {
-              const impact = Math.max(0.35, Math.min(1.0, Math.abs(veh.speed) / 9.0 + 0.30));
+              const impact = Math.max(0.30, Math.min(1.0, preImpactSpeed / 9.0 + 0.22));
               this.audio.playBump(res.reason || 'generic', impact);
               if (navigator.vibrate) navigator.vibrate(isArmor ? 14 : 25);
               this.bumpCooldown = 0.45;
@@ -2441,20 +2849,29 @@ export class FirstPersonHouseExplorer {
 
       const hasSuspActivity = Math.abs(veh.suspLift) > 0.002 || Math.abs(veh._pitchVel || 0) > 0.0005 || Math.abs(veh._rollVel || 0) > 0.0005 || Math.abs(veh._heaveVel || 0) > 0.001;
       if (Math.abs(totalMoved) > 0.0001 || hasSuspActivity || Math.abs(veh.slipSpeed) > 0.02) {
-        this._applyVehicleTerrainPose(veh, vehicleKey, maxStepLift, dt, false);
-        if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
-          this._updateTowedContainer(totalMoved, dt);
-        }
         if (Math.abs(totalMoved) > 0.0001) {
           const wheelSpin = totalMoved / wheelRad;
           veh.wheelMeshes.forEach((w) => { w.rotation.x -= wheelSpin; });
           this.adaptive.markShadowsDirty();
         }
+        this._applyVehicleTerrainPose(veh, vehicleKey, maxStepLift, dt, false);
+        rootMatrixUpdated = true;
+        if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
+          this._updateTowedContainer(totalMoved, dt);
+        }
       }
     } else if (Math.abs(veh.suspLift) > 0.002 || Math.abs(veh.suspVelY) > 0.002 || Math.abs(veh._pitchVel || 0) > 0.0005 || Math.abs(veh._rollVel || 0) > 0.0005 || Math.abs(veh._heaveVel || 0) > 0.001) {
       veh.suspVelY += (-veh.suspLift * 44.0 - veh.suspVelY * 10.0) * dt;
-      veh.suspLift += veh.suspVelY * dt;
+      veh.suspLift = Math.max(-0.08, Math.min(isArmor ? 0.85 : (isKei ? 0.45 : 0.65), veh.suspLift + veh.suspVelY * dt));
+      if (Math.abs(veh.suspLift) < 0.0015 && Math.abs(veh.suspVelY) < 0.005) {
+        veh.suspLift = 0;
+        veh.suspVelY = 0;
+      }
       this._applyVehicleTerrainPose(veh, vehicleKey, 0, dt, false);
+      rootMatrixUpdated = true;
+    }
+    if (steerChanged && !rootMatrixUpdated && veh.root) {
+      veh.root.updateMatrixWorld(true);
     }
 
     // ---- APEX-DRIVE v4.0 EMERGENCY DEADLOCK GUARD (Only triggers if physically wedged after K-Turns!) ----
@@ -2520,6 +2937,9 @@ export class FirstPersonHouseExplorer {
           veh.velX = -Math.sin(bestEsc.probeYaw) * 3.8;
           veh.velZ = -Math.cos(bestEsc.probeYaw) * 3.8;
           this._applyVehicleTerrainPose(veh, vehicleKey, 0, dt, true);
+          if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
+            this._updateTowedContainer(0, 0);
+          }
           route.localPlanTimer = 0;
           route.stuckTimer = 2.5;
         }
@@ -2530,8 +2950,13 @@ export class FirstPersonHouseExplorer {
         const nxt = route.points[nextIdx];
         const lookIdx = Math.min(route.points.length - 1, nextIdx + 1);
         const lookPt = route.points[lookIdx];
+        let recovered = false;
         if (nxt) {
-          const aimYaw = Math.atan2(-(lookPt[0] - nxt[0]), -(lookPt[1] - nxt[1]));
+          const aimDx = lookPt ? (lookPt[0] - nxt[0]) : 0;
+          const aimDz = lookPt ? (lookPt[1] - nxt[1]) : 0;
+          const aimYaw = Math.hypot(aimDx, aimDz) > 0.1
+            ? Math.atan2(-aimDx, -aimDz)
+            : veh.pose.yaw;
           const offsets = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [6, 6], [-6, -6], [8, 0], [-8, 0]];
           for (let oi = 0; oi < offsets.length; oi++) {
             const tx = nxt[0] + offsets[oi][0];
@@ -2557,9 +2982,13 @@ export class FirstPersonHouseExplorer {
               route.localPlanTimer = 0;
               route.lastCheckX = veh.pose.cx;
               route.lastCheckZ = veh.pose.cz;
+              recovered = true;
               break;
             }
           }
+        }
+        if (!recovered) {
+          route.stuckTimer = 10.5;
         }
       }
     }
@@ -2588,7 +3017,12 @@ export class FirstPersonHouseExplorer {
   _stepAirshipK11(dt, elapsed) {
     const k11 = this.house.airshipK11;
     const ne = this.house.nullErea;
-    if (!k11) return { moved: false, totalDYaw: 0 };
+    if (!k11 || !k11.pose || !Number.isFinite(dt) || dt <= 0) return { moved: false, totalDYaw: 0 };
+    if (!Number.isFinite(k11.fuelL)) k11.fuelL = AIRSHIP_K11.maxFuelL;
+    if (!Number.isFinite(k11.velX)) k11.velX = 0;
+    if (!Number.isFinite(k11.velY)) k11.velY = 0;
+    if (!Number.isFinite(k11.velZ)) k11.velZ = 0;
+    if (!Number.isFinite(k11.yawRate)) k11.yawRate = 0;
 
     const isPiloted = this.drivingVehicle === 'k11';
     const route = this.autopilotRoutes.k11;
@@ -2621,18 +3055,24 @@ export class FirstPersonHouseExplorer {
     const prevX = k11.pose.cx;
     const prevY = k11.pose.y;
     const prevZ = k11.pose.cz;
-    const prevYaw = k11.pose.yaw;
+    const prevYaw = _wrapAnglePi(k11.pose.yaw || 0);
+    k11.pose.yaw = prevYaw;
 
     // 2. Silo-40 Docked State Handling (Rides 40m Mega-Lift & Auto-Launches on Thrust/Autopilot!)
     if (k11.dockedInSilo && silo) {
       k11.pose.cx = NULL_EREA.originX;
       k11.pose.cz = NULL_EREA.originZ;
       k11.pose.y = silo.liftY;
-      k11.velX = 0; k11.velY = 0; k11.velZ = 0; k11.speed = 0;
+      k11.velX = 0; k11.velY = 0; k11.velZ = 0; k11.speed = 0; k11.yawRate = 0;
       k11.groundSpeedKmh = 0;
       k11.altitudeAGL = 0;
-      k11.pitchAngle *= 0.85;
-      k11.rollAngle *= 0.85;
+      const dockDecay = Math.exp(-9.5 * dt);
+      k11.pitchAngle *= dockDecay;
+      k11.rollAngle *= dockDecay;
+      if (Math.abs(k11.pitchAngle) < 1e-4) k11.pitchAngle = 0;
+      if (Math.abs(k11.rollAngle) < 1e-4) k11.rollAngle = 0;
+      k11.pose.pitch = k11.pitchAngle;
+      k11.pose.roll = k11.rollAngle;
 
       // Auto-refuel cleanly when fully stowed underground at -40m!
       if (silo.state === 'STORED_B40' && k11.fuelL < AIRSHIP_K11.maxFuelL) {
@@ -2671,7 +3111,10 @@ export class FirstPersonHouseExplorer {
     // 3. Free Flight & Aerial Autopilot Physics!
     const overSiloWell = Math.abs(k11.pose.cx - NULL_EREA.originX) < 12.0 && Math.abs(k11.pose.cz - NULL_EREA.originZ) < 23.0;
     const terrainSurfY = this.terreno ? this.terreno.getHeightAt(k11.pose.cx, k11.pose.cz) : 0;
-    const surfY = (overSiloWell && silo && silo.isSurfaceReady()) ? silo.groundY : terrainSurfY;
+    const rvHere = evalMainRiver(k11.pose.cz);
+    const inRiverChannel = Boolean(rvHere && Math.abs(k11.pose.cx - rvHere.x) < (rvHere.halfWidth || 12.0) * 1.15);
+    const waterSafeSurfY = (inRiverChannel && terrainSurfY < rvHere.waterY) ? rvHere.waterY : terrainSurfY;
+    const surfY = (overSiloWell && silo && silo.isSurfaceReady()) ? silo.groundY : waterSafeSurfY;
     k11.altitudeAGL = Math.max(0, k11.pose.y - surfY);
 
     // Real-time Wind Vector (Zero wind in calm weather => exact 250.0 km/h max speed!)
@@ -2690,15 +3133,18 @@ export class FirstPersonHouseExplorer {
     let desiredVz = 0;
     let desiredVy = 0;
     let targetYawRate = 0;
+    let inTerminalLanding = false;
 
     if (!hasFuel) {
       // Fuel Empty: Safe controlled emergency auto-glide descent (never crashes!)
       if (this.autopilotRoutes.k11) {
         this.autopilotRoutes.k11 = null;
         this._notifyStatus('燃料切れ (0.0L)：緊急緩降下着陸 — 車庫または自宅で給油してください', 'error');
+        this._notifyDriveHUD();
       }
-      desiredVx = k11.velX * 0.90;
-      desiredVz = k11.velZ * 0.90;
+      const glideDecay = Math.exp(-6.0 * dt);
+      desiredVx = k11.velX * glideDecay;
+      desiredVz = k11.velZ * glideDecay;
       desiredVy = k11.altitudeAGL > 0.2 ? -4.5 : 0;
     } else if (this.autopilotRoutes.k11) {
       // Breakthrough #3: K-11 Autonomous Flight to Marked Map Destination!
@@ -2714,9 +3160,9 @@ export class FirstPersonHouseExplorer {
       }
 
       if (distG < 10.0) {
-        // Smooth terminal descent / hover at marked destination
-        const rvDest = evalMainRiver(k11.pose.cz);
-        const overWater = Math.abs(k11.pose.cx - rvDest.x) < rvDest.halfWidth * 1.1 && terrainSurfY < rvDest.waterY + 0.8;
+        // Smooth terminal descent / hover at marked destination (with storm crosswind station-keeping!)
+        inTerminalLanding = true;
+        const overWater = inRiverChannel && terrainSurfY < rvHere.waterY + 0.8;
         const targetLandingY = overWater ? (surfY + 18.0) : surfY;
         const dyDest = targetLandingY - k11.pose.y;
         desiredVx = dxG * 0.8;
@@ -2724,13 +3170,14 @@ export class FirstPersonHouseExplorer {
         desiredVy = Math.max(-9.0, Math.min(9.0, dyDest * 0.95));
         if (Math.abs(dyDest) < 0.45 && Math.hypot(k11.velX, k11.velZ) < 1.2) {
           this.autopilotRoutes.k11 = null;
-          k11.velX = 0; k11.velY = 0; k11.velZ = 0;
+          k11.velX = 0; k11.velY = 0; k11.velZ = 0; k11.yawRate = 0;
           if (!overWater) k11.pose.y = targetLandingY;
           if (goingToNullSilo && silo && silo.isSurfaceReady()) {
             k11.dockedInSilo = true;
             k11.pose.cx = NULL_EREA.originX;
             k11.pose.cz = NULL_EREA.originZ;
             k11.pose.y = silo.liftY;
+            k11.pose.yaw = Math.abs(_wrapAnglePi(k11.pose.yaw)) > Math.PI * 0.5 ? Math.PI : 0;
           }
           // Auto-refuel if arrived at Home Base or NULL EREA!
           const rf = this.isK11AtRefuelStation();
@@ -2746,9 +3193,7 @@ export class FirstPersonHouseExplorer {
       } else {
         // High-speed 250 km/h cruise toward destination!
         const targetYaw = Math.atan2(-dxG, -dzG);
-        let yawDiff = targetYaw - k11.pose.yaw;
-        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
-        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        const yawDiff = _wrapAnglePi(targetYaw - k11.pose.yaw);
         targetYawRate = Math.max(-1.05, Math.min(1.05, yawDiff * 1.9));
 
         const brakeDist = 420.0;
@@ -2786,15 +3231,15 @@ export class FirstPersonHouseExplorer {
 
     // Apply Aerodynamic Wind Resistance & Thrust Integration
     // In zero wind: thrust overcomes drag cleanly to exact 250.0 km/h (69.444 m/s).
-    // With wind: headwind opposes groundspeed proportionally to aerodynamic wind drag!
-    const windEffectVx = windX * 0.68;
-    const windEffectVz = windZ * 0.68;
+    // With wind: headwind opposes groundspeed proportionally to aerodynamic wind drag; terminal autopilot compensates crosswind.
+    const windEffectVx = inTerminalLanding ? 0 : (windX * 0.68);
+    const windEffectVz = inTerminalLanding ? 0 : (windZ * 0.68);
     const effectiveTargetVx = (hasFuel && (Math.abs(desiredVx) > 0.1 || Math.abs(desiredVz) > 0.1))
       ? desiredVx + windEffectVx
-      : desiredVx + (k11.altitudeAGL > 2.0 ? windX * 0.12 : 0);
+      : desiredVx + (!inTerminalLanding && k11.altitudeAGL > 2.0 ? windX * 0.12 : 0);
     const effectiveTargetVz = (hasFuel && (Math.abs(desiredVx) > 0.1 || Math.abs(desiredVz) > 0.1))
       ? desiredVz + windEffectVz
-      : desiredVz + (k11.altitudeAGL > 2.0 ? windZ * 0.12 : 0);
+      : desiredVz + (!inTerminalLanding && k11.altitudeAGL > 2.0 ? windZ * 0.12 : 0);
 
     // Clamp max airspeed with aerodynamic drag envelope (never exceeds 250 km/h in zero wind!)
     const targetPlanar = Math.hypot(effectiveTargetVx, effectiveTargetVz);
@@ -2818,7 +3263,7 @@ export class FirstPersonHouseExplorer {
     k11.velY += (desiredVy - k11.velY) * vertAccel;
     k11.yawRate += (targetYawRate - k11.yawRate) * Math.min(1, dt * 4.5);
 
-    k11.pose.yaw += k11.yawRate * dt;
+    k11.pose.yaw = _wrapAnglePi(k11.pose.yaw + k11.yawRate * dt);
     k11.pose.cx = Math.max(TERRENO_WORLD.playMinX + 20, Math.min(TERRENO_WORLD.playMaxX - 20, k11.pose.cx + k11.velX * dt));
     k11.pose.cz = Math.max(TERRENO_WORLD.playMinZ + 20, Math.min(TERRENO_WORLD.playMaxZ - 20, k11.pose.cz + k11.velZ * dt));
     k11.pose.y = Math.max(surfY, Math.min(surfY + AIRSHIP_K11.maxAltitudeAGL, k11.pose.y + k11.velY * dt));
@@ -2827,13 +3272,19 @@ export class FirstPersonHouseExplorer {
     if (k11.pose.y <= surfY + 0.05 && k11.velY <= 0) {
       k11.pose.y = surfY;
       k11.velY = 0;
-      k11.velX *= 0.85;
-      k11.velZ *= 0.85;
+      const tdDecay = Math.exp(-9.5 * dt);
+      k11.velX *= tdDecay;
+      k11.velZ *= tdDecay;
       if (overSiloWell && silo && silo.isSurfaceReady() && Math.hypot(k11.velX, k11.velZ) < 2.2) {
         k11.dockedInSilo = true;
+        k11.velX = 0;
+        k11.velY = 0;
+        k11.velZ = 0;
+        k11.yawRate = 0;
         k11.pose.cx = NULL_EREA.originX;
         k11.pose.cz = NULL_EREA.originZ;
         k11.pose.y = silo.liftY;
+        k11.pose.yaw = Math.abs(_wrapAnglePi(k11.pose.yaw)) > Math.PI * 0.5 ? Math.PI : 0;
       }
     }
 
@@ -2860,12 +3311,14 @@ export class FirstPersonHouseExplorer {
     k11.groundSpeedKmh = planarV * 3.6;
     k11.altitudeAGL = Math.max(0, k11.pose.y - surfY);
 
-    // Smooth Aerodynamic Banking Roll & Pitch Attitude
+    // Smooth Aerodynamic Banking Roll & Pitch Attitude (synced back to pose for 6-DOF cabin lock & OBBs!)
     const speedRatio = Math.min(1, planarV / AIRSHIP_K11.maxSpeedMs);
     const targetRoll = Math.max(-0.24, Math.min(0.24, k11.yawRate * 0.24 * (0.25 + speedRatio * 0.75)));
     const targetPitch = Math.max(-0.14, Math.min(0.14, k11.velY * 0.009 - speedRatio * 0.03));
     k11.rollAngle += (targetRoll - k11.rollAngle) * Math.min(1, dt * 3.8);
     k11.pitchAngle += (targetPitch - k11.pitchAngle) * Math.min(1, dt * 3.8);
+    k11.pose.pitch = k11.pitchAngle;
+    k11.pose.roll = k11.rollAngle;
 
     k11.updateVisuals(dt, elapsed, {
       isPiloted,
@@ -2873,9 +3326,10 @@ export class FirstPersonHouseExplorer {
       siloState: silo ? silo.state : 'FREE FLIGHT',
     });
 
+    const dYawDelta = _wrapAnglePi(k11.pose.yaw - prevYaw);
     return {
-      moved: distMovedM > 0.0001 || Math.abs(k11.pose.yaw - prevYaw) > 0.00001,
-      totalDYaw: k11.pose.yaw - prevYaw,
+      moved: distMovedM > 0.0001 || Math.abs(dYawDelta) > 0.00001,
+      totalDYaw: dYawDelta,
     };
   }
 
@@ -2912,11 +3366,23 @@ export class FirstPersonHouseExplorer {
     // Step Flagship Airship K-11!
     const k11Res = this._stepAirshipK11(dt, elapsed);
 
+    const hasMotion = (v) => Boolean(
+      v && (
+        Math.abs(v.speed || 0) > 0.015
+        || Math.abs(v.velX || 0) > 0.015
+        || Math.abs(v.velZ || 0) > 0.015
+        || Math.abs(v.suspLift || 0) > 0.002
+        || Math.abs(v.suspVelY || 0) > 0.002
+        || Math.abs(v._pitchVel || 0) > 0.0005
+        || Math.abs(v._rollVel || 0) > 0.0005
+        || Math.abs(v._heaveVel || 0) > 0.001
+      ),
+    );
     const toStep = new Set();
     if (this.drivingVehicle && this.drivingVehicle !== 'k11') toStep.add(this.drivingVehicle);
-    if (this.autopilotRoutes.camper || Math.abs(this.house.camper.speed || 0) > 0.02 || Math.abs(this.house.camper._pitchVel || 0) > 0.0005 || Math.abs(this.house.camper._rollVel || 0) > 0.0005) toStep.add('camper');
-    if (this.autopilotRoutes.armor || Math.abs(this.house.armorCamper.speed || 0) > 0.02 || Math.abs(this.house.armorCamper._pitchVel || 0) > 0.0005 || Math.abs(this.house.armorCamper._rollVel || 0) > 0.0005) toStep.add('armor');
-    if (Math.abs(this.house.kei?.speed || 0) > 0.02 || Math.abs(this.house.kei?._pitchVel || 0) > 0.0005) toStep.add('kei');
+    if (this.autopilotRoutes.camper || hasMotion(this.house.camper)) toStep.add('camper');
+    if (this.autopilotRoutes.armor || hasMotion(this.house.armorCamper)) toStep.add('armor');
+    if (hasMotion(this.house.kei)) toStep.add('kei');
 
     let playerDriveResult = null;
     const stepResults = { k11: k11Res };
@@ -2927,6 +3393,7 @@ export class FirstPersonHouseExplorer {
       if (isDriven) playerDriveResult = res;
     }
 
+    let riderAutoEngineOn = false;
     // Apply EXACT 6-DOF rigid-body platform coupling to walking/standing rider inside a moving camper, armor, container, kei, OR flying Airship K-11!
     if (riderKey && riderLocal3D && prevRiderPose) {
       const sp = getVehicleSpec(riderKey);
@@ -2935,7 +3402,7 @@ export class FirstPersonHouseExplorer {
         : riderKey;
       if (sp && sp.veh && sp.veh.pose) {
         const p = sp.veh.pose;
-        const dYaw = (p.yaw || 0) - prevRiderPose.yaw;
+        const dYaw = _wrapAnglePi((p.yaw || 0) - prevRiderPose.yaw);
         const poseDelta = Math.abs(p.cx - prevRiderPose.cx)
           + Math.abs((p.y || 0) - prevRiderPose.y)
           + Math.abs(p.cz - prevRiderPose.cz)
@@ -2947,7 +3414,10 @@ export class FirstPersonHouseExplorer {
           let localY = riderLocal3D.ly;
           if (riderKey === 'k11') {
             localY = AIRSHIP_K11.cabin.floorLocalY;
-            if (!this.house.airshipK11.dockedInSilo || (this.house.nullErea && this.house.nullErea.silo.liftProgress > 0.5)) {
+            const k11Obj = this.house.airshipK11;
+            if (k11Obj.dockedInSilo && this.house.nullErea) {
+              this.currentFloor = this.house.nullErea.silo.liftProgress < 0.5 ? -40 : 1;
+            } else {
               this.currentFloor = 1;
             }
           } else if (riderKey === 'camper') {
@@ -2978,7 +3448,7 @@ export class FirstPersonHouseExplorer {
         let waterDepth = 0;
         if (!onBridge && this.terreno) {
           const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(cx, cz) : this.terreno.getHeightAt(cx, cz);
-          waterDepth = Math.max(0, evalMainRiver(cz).waterY - terrY);
+          waterDepth = _evalRiverChannelDepth(cx, cz, terrY);
         }
         if (bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
           this._prevBridgeJointTime = elapsed;
@@ -2996,8 +3466,13 @@ export class FirstPersonHouseExplorer {
       } else if (coupledDriverKey && this.autopilotRoutes[coupledDriverKey]) {
         const rv = this._getVehicleObj(coupledDriverKey);
         this.audio.updateEngine(true, Math.abs(rv.speed || 0) / 16.0, coupledDriverKey === 'armor' ? 'armor' : 'diesel', sampleVehAudio(rv));
+        riderAutoEngineOn = true;
       }
     }
+    if (!riderAutoEngineOn && this._prevRiderAutoEngine && !this.drivingVehicle) {
+      this.audio.updateEngine(false, 0);
+    }
+    this._prevRiderAutoEngine = riderAutoEngineOn;
 
     // Update seated K-11 Captain Pose, Airship Audio & Flight HUD!
     if (this.drivingVehicle === 'k11') {
@@ -3015,7 +3490,7 @@ export class FirstPersonHouseExplorer {
       this.floorY = seatW.y;
       this.currentFloor = (k11.dockedInSilo && this.house.nullErea && this.house.nullErea.silo.liftProgress < 0.5) ? -40 : 1;
       this.eyeHeight = 1.48;
-      this.bobAmount *= 0.85;
+      this.bobAmount *= Math.exp(-10.0 * dt);
       this.audio.updateAirshipEngine(true, Math.min(1, (k11.groundSpeedKmh || 0) / 250.0), {
         climbRate: k11.velY || 0,
         altitudeAgl: k11.altitudeAGL || 0,
@@ -3051,7 +3526,7 @@ export class FirstPersonHouseExplorer {
       let waterDepth = 0;
       if (!onBridge && this.terreno) {
         const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(cx, cz) : this.terreno.getHeightAt(cx, cz);
-        waterDepth = Math.max(0, evalMainRiver(cz).waterY - terrY);
+        waterDepth = _evalRiverChannelDepth(cx, cz, terrY);
       }
       if (bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
         this._prevBridgeJointTime = elapsed;
@@ -3059,7 +3534,8 @@ export class FirstPersonHouseExplorer {
       }
       const surfOpts = { onBridge, onRoad, waterDepth, slipSpeed: Math.abs(veh.slipSpeed || 0) };
       const spdKmh = Math.abs(playerDriveResult.speedKmh || 0);
-      const spdNorm = Math.min(1.1, Math.abs(veh.speed || 0) / Math.max(1, playerDriveResult.maxFwd || 16));
+      const safeMaxFwd = Math.max(1, playerDriveResult.maxFwd || 16);
+      const spdNorm = Math.min(1.1, Math.abs(veh.speed || 0) / safeMaxFwd);
       const engProf = key === 'kei' ? 'kei' : (key === 'armor' ? 'armor' : 'diesel');
 
       // V4 Realistic Drivetrain & Road Foley: gear shifts, air brakes, wipers, gravel pings, water surge, turbo, blinker!
@@ -3105,21 +3581,21 @@ export class FirstPersonHouseExplorer {
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.04 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / playerDriveResult.maxFwd, 'kei', surfOpts);
+        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'kei', surfOpts);
       } else if (key === 'armor') {
         const seatW = vehicleLocalToWorld3D(veh.pose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, ARMOR_CAMPER.driverSeatLocal.x, ARMOR_CAMPER.floorWorldY, 1.06);
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.54 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / playerDriveResult.maxFwd, 'armor', surfOpts);
+        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'armor', surfOpts);
       } else {
         const seatW = vehicleLocalToWorld3D(veh.pose, CAMPER.width, CAMPER.length, 0.72, CAMPER.floor1WorldY, 0.68);
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.44 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / playerDriveResult.maxFwd, 'diesel', surfOpts);
+        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'diesel', surfOpts);
       }
-      this.bobAmount *= 0.85;
+      this.bobAmount *= Math.exp(-10.0 * dt);
 
       if (this.callbacks.onDriveChange) {
         this.callbacks.onDriveChange(true, {
@@ -3219,11 +3695,22 @@ export class FirstPersonHouseExplorer {
   }
 
   setPose(x, z, yaw, pitch = -0.04, floorIdx = null) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     if (floorIdx !== null && ((floorIdx >= -3 && floorIdx < FLOORS.length) || floorIdx === -40)) {
       this.currentFloor = floorIdx;
       this.activeFlight = null;
     }
+    this.playerVel.set(0, 0, 0);
+    this.jumpOffset = 0;
+    this.jumpVelY = 0;
     this.playerPos.set(x, 0, z);
+    if (this.currentFloor === -40 && this.house.nullErea) {
+      this.floorY = this.house.nullErea.b40Y;
+    } else if (this.currentFloor === 1 && this.terreno) {
+      this.floorY = this.terreno.getHeightAt(x, z);
+    } else {
+      this.floorY = getFloorByPhysicalIndex(this.currentFloor).baseY;
+    }
     this.activeBuilding = this._getBuildingAt(x, z);
     this.inElevator = this._isPointInElevatorCab(x, z, this.currentFloor);
     this.inExtElevator = this._isPointInExtElevatorCab(x, z, this.currentFloor);
@@ -3233,11 +3720,30 @@ export class FirstPersonHouseExplorer {
       && x >= sa.minX && x <= sa.maxX && z >= sa.minZ && z <= sa.maxZ
       && this.activeBuilding !== 'k11'
       && Boolean(this.house.nullErea && !this.house.nullErea.silo.isRoofSealed());
-    if (this.adaptive) this.adaptive.snapFloorLights(this.currentFloor, this.activeBuilding, this.inElevator, x, z, this.inExtElevator);
     this.floorY = this._computeFloorY(x, z);
+    const refinedBuilding = this._getBuildingAt(x, z);
+    if (refinedBuilding !== this.activeBuilding) {
+      this.activeBuilding = refinedBuilding;
+      this.floorY = this._computeFloorY(x, z);
+    }
+    const propStates = {};
+    for (const p of this.house.interactiveProps || []) propStates[p.id] = p.isOn;
+    if (this.adaptive) {
+      this.adaptive.snapFloorLights(
+        this.currentFloor,
+        this.activeBuilding,
+        this.inElevator,
+        x,
+        z,
+        this.inExtElevator,
+        this.inNullElevator,
+        propStates,
+      );
+    }
     this.eyeHeight = this._computeDesiredEyeHeight(x, z);
-    this.yaw = yaw;
-    this.pitch = pitch;
+    this.targetEyeHeight = this.eyeHeight;
+    this.yaw = Number.isFinite(yaw) ? _wrapAnglePi(yaw) : this.yaw;
+    this.pitch = Number.isFinite(pitch) ? Math.max(-1.22, Math.min(1.18, pitch)) : -0.04;
     this._syncCameraFrustum();
     this._updateCameraTransform(0);
     this._updateSpatialZoneCulling();
@@ -3251,11 +3757,7 @@ export class FirstPersonHouseExplorer {
         d.isOpen = true;
         d.forceOpen = true;
         d.progress = 1;
-        if (d.kind === 'swing') d.pivot.rotation.y = d.openAngle;
-        else if (d.kind === 'liftgate') d.pivot.rotation.x = d.openAngle;
-        else if (d.kind === 'rollup') d.pivot.position.y = d.closedY + d.openLiftY;
-        else if (d.axis === 'x') d.pivot.position.x = d.closedPos.x + d.slideDelta;
-        else d.pivot.position.z = d.closedPos.z + d.slideDelta;
+        this._snapDoorVisualProgress(d);
       }
     });
     this.adaptive.markShadowsDirty();
@@ -3265,19 +3767,23 @@ export class FirstPersonHouseExplorer {
     this.raycaster = new THREE.Raycaster();
     this.centerNDC = new THREE.Vector2(0, 0);
     const dom = this.renderer.domElement;
+    const addListener = (target, type, fn, opts) => {
+      target.addEventListener(type, fn, opts);
+      this._boundListeners.push([target, type, fn, opts]);
+    };
 
-    dom.addEventListener('pointerdown', (e) => {
-      if (this.mapOpen || e.pointerType === 'touch') return;
+    addListener(dom, 'pointerdown', (e) => {
+      if (this.mapOpen || e.pointerType === 'touch' || e.button !== 0) return;
       this.audio.init();
       this.isDragging = true;
       this.dragMoved = 0;
       this.lastMouse = { x: e.clientX, y: e.clientY };
-      if (this.isLocked && e.button === 0) {
+      if (this.isLocked) {
         this._interactAimed();
       }
     });
 
-    dom.addEventListener('click', (e) => {
+    addListener(dom, 'click', (e) => {
       if (this.mapOpen || e.pointerType === 'touch') return;
       this.audio.init();
       if (!this.isLocked && this.dragMoved < 6) {
@@ -3291,57 +3797,70 @@ export class FirstPersonHouseExplorer {
       }
     });
 
-    window.addEventListener('pointermove', (e) => {
+    addListener(window, 'pointermove', (e) => {
       if (this.mapOpen || e.pointerType === 'touch') return;
       const s = this.cameraSensitivity;
       if (this.isLocked) {
-        this.yaw -= e.movementX * 0.0022 * s;
-        this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - e.movementY * 0.0020 * s));
+        const mx = Number.isFinite(e.movementX) ? Math.max(-240, Math.min(240, e.movementX)) : 0;
+        const my = Number.isFinite(e.movementY) ? Math.max(-240, Math.min(240, e.movementY)) : 0;
+        this.yaw = _wrapAnglePi(this.yaw - mx * 0.0022 * s);
+        this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - my * 0.0020 * s));
       } else if (this.isDragging) {
-        const dx = e.clientX - this.lastMouse.x;
-        const dy = e.clientY - this.lastMouse.y;
+        const dx = Math.max(-240, Math.min(240, e.clientX - this.lastMouse.x));
+        const dy = Math.max(-240, Math.min(240, e.clientY - this.lastMouse.y));
         this.dragMoved += Math.hypot(dx, dy);
-        this.yaw -= dx * 0.0042 * s;
+        this.yaw = _wrapAnglePi(this.yaw - dx * 0.0042 * s);
         this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - dy * 0.0036 * s));
         this.lastMouse = { x: e.clientX, y: e.clientY };
       }
     });
 
-    window.addEventListener('pointerup', () => { this.isDragging = false; });
+    const stopDrag = () => { this.isDragging = false; };
+    addListener(window, 'pointerup', stopDrag);
+    addListener(window, 'pointercancel', stopDrag);
 
-    document.addEventListener('pointerlockchange', () => {
+    addListener(document, 'pointerlockchange', () => {
       this.isLocked = document.pointerLockElement === dom;
       if (this.callbacks.onLockChange) this.callbacks.onLockChange(this.isLocked);
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    addListener(window, 'keydown', (e) => {
+      const ae = document.activeElement;
+      if (ae && (['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) || ae.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'm') { if (this.callbacks.onToggleMap) this.callbacks.onToggleMap(); return; }
-      if (k === 'p') { if (this.callbacks.onToggleTelemetry) this.callbacks.onToggleTelemetry(); return; }
+      if (k === 'm') { if (!e.repeat && this.callbacks.onToggleMap) this.callbacks.onToggleMap(); return; }
+      if (k === 'p') { if (!e.repeat && this.callbacks.onToggleTelemetry) this.callbacks.onToggleTelemetry(); return; }
       if (this.mapOpen) {
-        if (k === 'escape' && this.callbacks.onToggleMap) this.callbacks.onToggleMap();
+        if (!e.repeat && k === 'escape' && this.callbacks.onToggleMap) this.callbacks.onToggleMap();
         return;
       }
-      if (k === 'v' && this.drivingVehicle) { this.cycleDriveCameraMode(); return; }
+      if (k === 'v' && this.drivingVehicle) { if (!e.repeat) this.cycleDriveCameraMode(); return; }
       if (k === 'g' && (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'k11' || this.activeBuilding === 'camper' || this.activeBuilding === 'armor' || this.activeBuilding === 'k11')) {
-        this.toggleVehicleAutopilot();
+        if (!e.repeat) this.toggleVehicleAutopilot();
         return;
       }
-      if (k === 'h') { this.toggleVehicleHeadlights(); return; }
+      if (k === 'h') { if (!e.repeat) this.toggleVehicleHeadlights(); return; }
       if (k === 'f' && this.drivingVehicle !== 'k11') {
-        if (this.drivingVehicle) this.toggleVehicleHeadlights();
-        else this.toggleFlashlight();
+        if (!e.repeat) {
+          if (this.drivingVehicle) this.toggleVehicleHeadlights();
+          else this.toggleFlashlight();
+        }
         return;
       }
-      if (k === 'c' && !this.drivingVehicle) { this.toggleCrouch(); return; }
+      if (k === 'c' && !this.drivingVehicle) { if (!e.repeat) this.toggleCrouch(); return; }
       if ((k === 'x' || k === ' ') && this.drivingVehicle && this.drivingVehicle !== 'k11') {
-        this.audio.init();
-        if (this.audio.playVehicleHorn) this.audio.playVehicleHorn(this.drivingVehicle);
+        if (!e.repeat) {
+          this.audio.init();
+          if (this.audio.playVehicleHorn) this.audio.playVehicleHorn(this.drivingVehicle);
+        }
         e.preventDefault();
         return;
       }
-      if (k === 'e' || (k === ' ' && this.drivingVehicle !== 'k11')) { if (this.interact()) e.preventDefault(); return; }
+      if (k === 'e' || (k === ' ' && this.drivingVehicle !== 'k11')) {
+        if (!e.repeat && this.interact()) e.preventDefault();
+        return;
+      }
       if (['w', 'a', 's', 'd', 'shift', ' ', 'r', 'q', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         this.audio.init();
         this.keys.add(k);
@@ -3349,11 +3868,12 @@ export class FirstPersonHouseExplorer {
       }
     });
 
-    window.addEventListener('keyup', (e) => { this.keys.delete(e.key.toLowerCase()); });
+    addListener(window, 'keyup', (e) => { this.keys.delete(e.key.toLowerCase()); });
 
-    window.addEventListener('blur', () => {
+    addListener(window, 'blur', () => {
       this.keys.clear();
       this.isDragging = false;
+      this.k11ClimbInput = 0;
       this.setVirtualMove(0, 0, false);
     });
 
@@ -3362,12 +3882,50 @@ export class FirstPersonHouseExplorer {
   }
 
   resize() {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.camera.aspect = w / Math.max(1, h);
+    if (this.disposed || !this.renderer || !this.camera) return;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.postfx) this.postfx.resize();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+    for (const [target, type, fn, opts] of this._boundListeners) {
+      try {
+        target.removeEventListener(type, fn, opts);
+      } catch (_) {}
+    }
+    this._boundListeners.length = 0;
+    this.keys.clear();
+    this.isDragging = false;
+    this.k11ClimbInput = 0;
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer?.domElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+    if (this.postfx?.dispose) this.postfx.dispose();
+    if (this.atmosphere?.dispose) this.atmosphere.dispose();
+    if (this.terreno?.realEngine?.dispose) this.terreno.realEngine.dispose();
+    if (this.audio?.dispose) this.audio.dispose();
+    if (this.renderer) {
+      try {
+        if (this.renderer.domElement && this.renderer.domElement.parentNode) {
+          this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+        }
+        this.renderer.dispose();
+      } catch (_) {}
+    }
   }
 
   _classifyDoorAudioKind(door) {
@@ -3402,15 +3960,23 @@ export class FirstPersonHouseExplorer {
     if (this.house.nullElevator && (this.inNullElevator || this.nearNullElevator)) {
       this.house.nullElevator.cabGroup.updateMatrixWorld(true);
     }
-    if (this.house.airshipK11 && this.activeBuilding === 'k11') {
-      this.house.airshipK11.root.updateMatrixWorld(true);
+    const px = this.playerPos.x;
+    const pz = this.playerPos.z;
+    const k11 = this.house.airshipK11;
+    const nearK11 = Boolean(k11 && k11.pose && Math.hypot(px - k11.pose.cx, pz - k11.pose.cz) < 28.0);
+    if (k11 && (this.activeBuilding === 'k11' || nearK11)) {
+      k11.root.updateMatrixWorld(true);
     }
-    if (this.house.armorCamper && this.activeBuilding === 'armor') {
-      this.house.armorCamper.root.updateMatrixWorld(true);
-    }
-    if (this.house.camper && this.activeBuilding === 'camper') {
-      this.house.camper.root.updateMatrixWorld(true);
-    }
+    const syncNearVeh = (v, key, rad = 20.0) => {
+      if (v && v.root && (this.activeBuilding === key || (v.pose && Math.hypot(px - v.pose.cx, pz - v.pose.cz) < rad))) {
+        v.root.updateMatrixWorld(true);
+      }
+    };
+    syncNearVeh(this.house.armorCamper, 'armor', 22.0);
+    syncNearVeh(this.house.camper, 'camper', 14.0);
+    syncNearVeh(this.house.kei, 'kei', 10.0);
+    syncNearVeh(this.house.towContainer, 'container', 14.0);
+
     const targets = [
       ...this.house.interactiveProps
         .filter((p) => (
@@ -3426,7 +3992,10 @@ export class FirstPersonHouseExplorer {
         ))
         .map((p) => p.mesh),
       ...(includeDoors
-        ? this.house.interactiveDoors.filter((d) => (d.isK11 && this.activeBuilding === 'k11') || Math.abs(d.floor - this.currentFloor) <= 1).map((d) => d.mesh)
+        ? this.house.interactiveDoors.filter((d) => (
+          (d.isK11 && (this.activeBuilding === 'k11' || this.currentFloor === -40 || nearK11))
+          || Math.abs(d.floor - this.currentFloor) <= 1
+        )).map((d) => d.mesh)
         : []),
     ];
     this.raycaster.setFromCamera(ndc, this.camera);
@@ -3439,13 +4008,17 @@ export class FirstPersonHouseExplorer {
       const prop = this.house.interactiveProps.find((p) => p.id === obj.userData.propId);
       if (prop) {
         let shortPrompt = prop.getLabel();
-        if (prop.id === 'camper_drive' || prop.id === 'kei_drive' || prop.id === 'armor_drive') shortPrompt = '運転';
-        else if (prop.id === 'k11_pilot') shortPrompt = 'K-11 操縦';
-        else if (prop.isK11Prop || prop.isNullSiloBtn || prop.isK11RefuelBtn || prop.isNullElevatorBtn || prop.isNullElevatorCall) {
+        const pid = String(prop.id || '');
+        if (pid === 'camper_drive' || pid === 'kei_drive' || pid === 'armor_drive') shortPrompt = '運転';
+        else if (pid === 'k11_pilot') shortPrompt = 'K-11 操縦';
+        else if (
+          prop.isK11Prop || prop.isNullSiloBtn || prop.isK11RefuelBtn
+          || prop.isNullElevatorBtn || prop.isNullElevatorCall
+          || pid === 'armor_shutter' || pid === 'armor_hitch' || pid === 'armor_hitch_cab'
+          || pid.startsWith('b30') || pid.startsWith('b31') || pid.startsWith('lab_')
+        ) {
           shortPrompt = prop.getLabel();
-        } else if (prop.id === 'armor_shutter') shortPrompt = prop.getLabel();
-        else if (prop.id === 'armor_hitch' || prop.id === 'armor_hitch_cab') shortPrompt = prop.getLabel();
-        else if (!prop.isElevatorBtn && !prop.isElevatorCall && !prop.isExtElevatorBtn && !prop.isExtElevatorCall) {
+        } else if (!prop.isElevatorBtn && !prop.isElevatorCall && !prop.isExtElevatorBtn && !prop.isExtElevatorCall) {
           shortPrompt = prop.isOn ? '消灯' : '点灯';
         }
         return { kind: 'prop', item: prop, prompt: shortPrompt };
@@ -3505,9 +4078,19 @@ export class FirstPersonHouseExplorer {
         this.house.extElevator.callToFloor(hit.item.callFloor);
         this.audio.playElevatorButton();
       } else if (hit.item.isElevatorBtn || hit.item.isElevatorCall) {
-        hit.item.toggle();
+        if (typeof hit.item.toggle === 'function') hit.item.toggle();
       } else {
-        hit.item.toggle();
+        if (typeof hit.item.toggle === 'function') hit.item.toggle();
+        const b3 = this.house.b3Thermal;
+        const b4 = this.house.b4Lab;
+        if (pid === 'b308_thermal_cmd' && b3) hit.item.isOn = Boolean(b3.thermalHighMode);
+        else if (pid === 'b310_desk_cooling' && b3) hit.item.isOn = Boolean(b3.mildDeskBoost);
+        else if (pid === 'b307_desk_lamp' && b3) hit.item.isOn = Boolean(b3.workLampDaylight);
+        else if (pid === 'b307_washi_lantern' && b3) hit.item.isOn = Boolean(b3.workLanternOn);
+        else if (pid === 'b311_priv_loyly' && b3) hit.item.isOn = Boolean(b3.privWarmMode);
+        else if (pid === 'lab_uv_mode' && b4) hit.item.isOn = Boolean(b4.uvCovertMode);
+        else if (pid === 'lab_containment' && b4) hit.item.isOn = Boolean(b4.containmentOverdrive);
+
         if (pid === 'b309_main_loyly' || pid === 'b311_priv_loyly') {
           this.audio.playSaunaLoyly(pid === 'b311_priv_loyly');
         } else if (pid === 'b308_thermal_cmd') {
@@ -3554,13 +4137,17 @@ export class FirstPersonHouseExplorer {
     if (this.activeFlight !== null) return this.activeStairBuilding;
 
     const cl = worldToVehicleLocal3D(this.house.camper.pose, CAMPER.width, CAMPER.length, x, py, z);
-    const inCamperFootprint = cl.lx >= 0.0 && cl.lx <= CAMPER.width && cl.lz >= 0.0 && cl.lz <= CAMPER.length;
+    const inCamperFootprint = cl.lx >= 0.0 && cl.lx <= CAMPER.width && cl.lz >= 0.0 && cl.lz <= CAMPER.length
+      && (this.activeBuilding === 'camper' || Math.abs(cl.ly) < 4.5);
     const kl = worldToVehicleLocal3D(this.house.kei.pose, KEI.width, KEI.length, x, py, z);
-    const inKeiFootprint = kl.lx >= 0.0 && kl.lx <= KEI.width && kl.lz >= 0.0 && kl.lz <= KEI.length;
+    const inKeiFootprint = kl.lx >= 0.0 && kl.lx <= KEI.width && kl.lz >= 0.0 && kl.lz <= KEI.length
+      && (this.activeBuilding === 'kei' || Math.abs(kl.ly) < 3.5);
     const al = worldToVehicleLocal3D(this.house.armorCamper.pose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, x, py, z);
-    const inArmorFootprint = al.lx >= 0.0 && al.lx <= ARMOR_CAMPER.width && al.lz >= 0.0 && al.lz <= ARMOR_CAMPER.length;
+    const inArmorFootprint = al.lx >= 0.0 && al.lx <= ARMOR_CAMPER.width && al.lz >= 0.0 && al.lz <= ARMOR_CAMPER.length
+      && (this.activeBuilding === 'armor' || Math.abs(al.ly) < 4.8);
     const tl = worldToVehicleLocal3D(this.house.towContainer.pose, TOW_CONTAINER.width, TOW_CONTAINER.length, x, py, z);
-    const inContainerFootprint = tl.lx >= 0.0 && tl.lx <= TOW_CONTAINER.width && tl.lz >= 0.0 && tl.lz <= TOW_CONTAINER.length;
+    const inContainerFootprint = tl.lx >= 0.0 && tl.lx <= TOW_CONTAINER.width && tl.lz >= 0.0 && tl.lz <= TOW_CONTAINER.length
+      && (this.activeBuilding === 'container' || Math.abs(tl.ly) < 4.5);
 
     if (this.currentFloor === 1) {
       if (inArmorFootprint) return 'armor';
@@ -3643,6 +4230,18 @@ export class FirstPersonHouseExplorer {
       return Math.min(desiredEye, Math.max(0.95, ceilClearance));
     }
     return desiredEye;
+  }
+
+  _isInSubterraneanCavern(x = this.playerPos.x, z = this.playerPos.z, y = this.floorY) {
+    const sub = this.terreno?.subterranean;
+    if (!sub || this.currentFloor !== 1) return false;
+    const py = Number.isFinite(y) ? y : 0;
+    if (sub.isDeepUnderground && sub.isDeepUnderground({ x, y: py, z })) return true;
+    if (sub.evalSubterraneanElevation) {
+      const hit = sub.evalSubterraneanElevation(x, z, py);
+      if (hit && hit.inShaft && py < hit.surfaceY - 8.0) return true;
+    }
+    return false;
   }
 
   _computeFloorY(x, z) {
@@ -3746,37 +4345,41 @@ export class FirstPersonHouseExplorer {
     const contPose = this.house.towContainer.pose;
 
     const cl = worldToVehicleLocal3D(camperPose, CAMPER.width, CAMPER.length, x, pyRef, z);
-    const inCamper = cl.lx >= 0.0 && cl.lx <= CAMPER.width && cl.lz >= 0.0 && cl.lz <= CAMPER.length;
+    const nearCamperY = this.activeBuilding === 'camper' || Math.abs(cl.ly) < 4.5;
+    const inCamper = nearCamperY && cl.lx >= 0.0 && cl.lx <= CAMPER.width && cl.lz >= 0.0 && cl.lz <= CAMPER.length;
     const kl = worldToVehicleLocal3D(keiPose, KEI.width, KEI.length, x, pyRef, z);
-    const inKei = kl.lx >= 0.0 && kl.lx <= KEI.width && kl.lz >= 0.0 && kl.lz <= KEI.length;
+    const nearKeiY = this.activeBuilding === 'kei' || Math.abs(kl.ly) < 3.5;
+    const inKei = nearKeiY && kl.lx >= 0.0 && kl.lx <= KEI.width && kl.lz >= 0.0 && kl.lz <= KEI.length;
     const al = worldToVehicleLocal3D(armorPose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, x, pyRef, z);
-    const inArmor = al.lx >= 0.0 && al.lx <= ARMOR_CAMPER.width && al.lz >= 0.0 && al.lz <= ARMOR_CAMPER.length;
+    const nearArmorY = this.activeBuilding === 'armor' || Math.abs(al.ly) < 4.8;
+    const inArmor = nearArmorY && al.lx >= 0.0 && al.lx <= ARMOR_CAMPER.width && al.lz >= 0.0 && al.lz <= ARMOR_CAMPER.length;
     const tl = worldToVehicleLocal3D(contPose, TOW_CONTAINER.width, TOW_CONTAINER.length, x, pyRef, z);
-    const inCont = tl.lx >= 0.0 && tl.lx <= TOW_CONTAINER.width && tl.lz >= 0.0 && tl.lz <= TOW_CONTAINER.length;
+    const nearContY = this.activeBuilding === 'container' || Math.abs(tl.ly) < 4.5;
+    const inCont = nearContY && tl.lx >= 0.0 && tl.lx <= TOW_CONTAINER.width && tl.lz >= 0.0 && tl.lz <= TOW_CONTAINER.length;
 
     const baseY = getFloorByPhysicalIndex(this.currentFloor).baseY;
     if (this.currentFloor === 1) {
       if (inArmor) return evalTiltedCabinFloorY(armorPose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, al.lx, ARMOR_CAMPER.floorWorldY, al.lz);
       // Smooth steel boarding steps up into ARMOR-155 side airlock DAM-1 & rear hatch DAM-R!
-      if (al.lx >= -0.62 && al.lx < 0.0 && al.lz >= 13.75 && al.lz <= 15.05) {
+      if (nearArmorY && al.lx >= -0.62 && al.lx < 0.0 && al.lz >= 13.75 && al.lz <= 15.05) {
         const t = Math.max(0, Math.min(1, (al.lx + 0.62) / 0.62));
         return evalTiltedCabinFloorY(armorPose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, al.lx, -0.32 + (ARMOR_CAMPER.floorWorldY + 0.32) * t, al.lz);
       }
-      if (al.lz > ARMOR_CAMPER.length && al.lz <= ARMOR_CAMPER.length + 0.60 && al.lx >= 0.90 && al.lx <= 2.20) {
+      if (nearArmorY && al.lz > ARMOR_CAMPER.length && al.lz <= ARMOR_CAMPER.length + 0.60 && al.lx >= 0.90 && al.lx <= 2.20) {
         const t = Math.max(0, Math.min(1, (ARMOR_CAMPER.length + 0.60 - al.lz) / 0.60));
         return evalTiltedCabinFloorY(armorPose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, al.lx, -0.32 + (ARMOR_CAMPER.floorWorldY + 0.32) * t, al.lz);
       }
       if (inCont) return evalTiltedCabinFloorY(contPose, TOW_CONTAINER.width, TOW_CONTAINER.length, tl.lx, TOW_CONTAINER.floorWorldY, tl.lz);
-      if (tl.lz > TOW_CONTAINER.length && tl.lz <= TOW_CONTAINER.length + 0.55 && tl.lx >= 0.25 && tl.lx <= 1.75) {
+      if (nearContY && tl.lz > TOW_CONTAINER.length && tl.lz <= TOW_CONTAINER.length + 0.55 && tl.lx >= 0.25 && tl.lx <= 1.75) {
         const t = Math.max(0, Math.min(1, (TOW_CONTAINER.length + 0.55 - tl.lz) / 0.55));
         return evalTiltedCabinFloorY(contPose, TOW_CONTAINER.width, TOW_CONTAINER.length, tl.lx, -0.32 + (TOW_CONTAINER.floorWorldY + 0.32) * t, tl.lz);
       }
       if (inKei) return evalTiltedCabinFloorY(keiPose, KEI.width, KEI.length, kl.lx, KEI.floorWorldY, kl.lz);
-      if (kl.lx >= -0.32 && kl.lx < 0.0 && kl.lz >= 1.20 && kl.lz <= 2.10) {
+      if (nearKeiY && kl.lx >= -0.32 && kl.lx < 0.0 && kl.lz >= 1.20 && kl.lz <= 2.10) {
         const t = Math.max(0, Math.min(1, (kl.lx + 0.32) / 0.32));
         return evalTiltedCabinFloorY(keiPose, KEI.width, KEI.length, kl.lx, -0.18 + (KEI.floorWorldY + 0.18) * t, kl.lz);
       }
-      if (kl.lz > KEI.length && kl.lz <= KEI.length + 0.36 && kl.lx >= 0.12 && kl.lx <= 1.36) {
+      if (nearKeiY && kl.lz > KEI.length && kl.lz <= KEI.length + 0.36 && kl.lx >= 0.12 && kl.lx <= 1.36) {
         const t = Math.max(0, Math.min(1, (KEI.length + 0.36 - kl.lz) / 0.36));
         return evalTiltedCabinFloorY(keiPose, KEI.width, KEI.length, kl.lx, -0.18 + (KEI.floorWorldY + 0.18) * t, kl.lz);
       }
@@ -3784,7 +4387,7 @@ export class FirstPersonHouseExplorer {
         const localY = (cl.lx < 1.03 && cl.lz > 3.69 && cl.lz < 5.25) ? CAMPER.floor1WorldY - 0.02 : CAMPER.floor1WorldY;
         return evalTiltedCabinFloorY(camperPose, CAMPER.width, CAMPER.length, cl.lx, localY, cl.lz);
       }
-      if (cl.lx >= -0.36 && cl.lx < 0.0 && cl.lz >= 2.15 && cl.lz <= 2.82) {
+      if (nearCamperY && cl.lx >= -0.36 && cl.lx < 0.0 && cl.lz >= 2.15 && cl.lz <= 2.82) {
         const stepT = Math.max(0, Math.min(1, (cl.lx + 0.36) / 0.36));
         return evalTiltedCabinFloorY(camperPose, CAMPER.width, CAMPER.length, cl.lx, -0.18 + (CAMPER.floor1WorldY + 0.18) * stepT, cl.lz);
       }
@@ -3823,10 +4426,10 @@ export class FirstPersonHouseExplorer {
       const vh = queryVillageHouseAt(x, z);
       if (vh) return vh.floorY;
       if (this.terreno) {
-        // Seamless Natural Subterranean Cavern Descent down to -1,500m ASL!
-        if (this.terreno.subterranean && this.terreno.subterranean.queryPortalAt) {
-          const subHit = this.terreno.subterranean.queryPortalAt(x, z, this.floorY);
-          if (subHit && subHit.floorY !== null && subHit.floorY !== undefined) {
+        // Seamless Natural Subterranean Cavern Descent down to -1,900m ASL!
+        if (this.terreno.subterranean && this.terreno.subterranean.evalSubterraneanElevation) {
+          const subHit = this.terreno.subterranean.evalSubterraneanElevation(x, z, this.floorY);
+          if (subHit && Number.isFinite(subHit.floorY) && subHit.floorY < subHit.surfaceY - 0.01) {
             return subHit.floorY;
           }
         }
@@ -4126,7 +4729,7 @@ export class FirstPersonHouseExplorer {
     return false;
   }
 
-  _collidesAt(x, z) {
+  _collidesAt(x, z, stepMeta = null) {
     const r = this.playerRadius;
     const r2 = r * r;
 
@@ -4140,6 +4743,17 @@ export class FirstPersonHouseExplorer {
           return true;
         }
         return this._collidesInK11Local(kl11.lx, kl11.lz);
+      }
+    }
+
+    // Active Mega-Lift Mid-Shaft Safety Containment (enforced across BOTH -40 and 1 floor transitions!)
+    if (this.onNullLift && this.house.nullErea?.silo && this.activeBuilding !== 'k11') {
+      const silo = this.house.nullErea.silo;
+      if (silo.liftProgress > 0.06 && silo.liftProgress < 0.94) {
+        const sa = NULL_EREA.siloAperture;
+        if (x < sa.minX + 0.65 || x > sa.maxX - 0.65 || z < sa.minZ + 0.85 || z > sa.maxZ - 0.85) {
+          return true;
+        }
       }
     }
 
@@ -4234,6 +4848,8 @@ export class FirstPersonHouseExplorer {
       }
     }
 
+    const inSubCavern = this.currentFloor === 1 && this._isInSubterraneanCavern(x, z, this.floorY);
+
     if (this.currentFloor === -40) {
       if (x < -26.2 || x > 23.5 - r || z < 29883.0 + r || z > 29937.0 - r) return true;
       const silo = this.house.nullErea ? this.house.nullErea.silo : null;
@@ -4243,10 +4859,6 @@ export class FirstPersonHouseExplorer {
         if (x > sa.minX - 0.45 && x < sa.maxX + 0.45 && z > sa.minZ - 0.35 && z < sa.maxZ + 0.35) {
           return true;
         }
-      }
-      // If riding ON the Mega-Lift while ascending/descending, keep safely on lift platform!
-      if (this.onNullLift && silo && silo.liftProgress > 0.06 && silo.liftProgress < 0.94 && this.activeBuilding !== 'k11') {
-        if (x < sa.minX + 0.65 || x > sa.maxX - 0.65 || z < sa.minZ + 0.85 || z > sa.maxZ - 0.85) return true;
       }
       // Airship K-11 local cabin collision when docked at -40m!
       if (this.house.airshipK11 && this.house.airshipK11.dockedInSilo) {
@@ -4268,45 +4880,47 @@ export class FirstPersonHouseExplorer {
         x < TERRENO_WORLD.playMinX || x > TERRENO_WORLD.playMaxX ||
         z < TERRENO_WORLD.playMinZ || z > TERRENO_WORLD.playMaxZ
       ) return true;
-      // NULL EREA Surface Open 40m Silo Pit Safety Guard (passable when 44-plate roof sealed OR Mega-Lift flush at 0m!)
-      if (this.house.nullErea) {
-        const silo = this.house.nullErea.silo;
-        const sa = NULL_EREA.siloAperture;
-        if (!silo.isRoofSealed() && !silo.isSurfaceReady() && !this.onNullLift && this.activeBuilding !== 'k11') {
-          if (x > sa.minX - 0.35 && x < sa.maxX + 0.35 && z > sa.minZ - 0.35 && z < sa.maxZ + 0.35) {
-            return true;
+      if (!inSubCavern) {
+        // NULL EREA Surface Open 40m Silo Pit Safety Guard (passable when 44-plate roof sealed OR Mega-Lift flush at 0m!)
+        if (this.house.nullErea) {
+          const silo = this.house.nullErea.silo;
+          const sa = NULL_EREA.siloAperture;
+          if (!silo.isRoofSealed() && !silo.isSurfaceReady() && !this.onNullLift && this.activeBuilding !== 'k11') {
+            if (x > sa.minX - 0.35 && x < sa.maxX + 0.35 && z > sa.minZ - 0.35 && z < sa.maxZ + 0.35) {
+              return true;
+            }
           }
         }
-      }
-      // Airship K-11 local cabin collision when landed on surface / raised lift!
-      if (this.house.airshipK11 && this.house.airshipK11.altitudeAGL < 2.2) {
-        const k11 = this.house.airshipK11;
-        if (!k11.dockedInSilo || (this.house.nullErea && this.house.nullErea.silo.isSurfaceReady())) {
-          const kl11 = this.worldToK11Local(x, z);
-          if (kl11.lx >= -r - 0.15 && kl11.lx <= AIRSHIP_K11.cabin.outerWidth + r + 0.15 && kl11.lz >= -r - 0.15 && kl11.lz <= AIRSHIP_K11.cabin.outerLength + r + 0.15) {
-            if (this._collidesInK11Local(kl11.lx, kl11.lz)) return true;
+        // Airship K-11 local cabin collision when landed on surface / raised lift!
+        if (this.house.airshipK11 && this.house.airshipK11.altitudeAGL < 2.2) {
+          const k11 = this.house.airshipK11;
+          if (!k11.dockedInSilo || (this.house.nullErea && this.house.nullErea.silo.isSurfaceReady())) {
+            const kl11 = this.worldToK11Local(x, z);
+            if (kl11.lx >= -r - 0.15 && kl11.lx <= AIRSHIP_K11.cabin.outerWidth + r + 0.15 && kl11.lz >= -r - 0.15 && kl11.lz <= AIRSHIP_K11.cabin.outerLength + r + 0.15) {
+              if (this._collidesInK11Local(kl11.lx, kl11.lz)) return true;
+            }
           }
         }
-      }
-      // Strict Movable Giant Camper 1F collision
-      const cl = this.worldToCamperLocal(x, z);
-      if (cl.lx >= -r - 0.16 && cl.lx <= CAMPER.width + r + 0.16 && cl.lz >= -r - 0.18 && cl.lz <= CAMPER.length + r + 0.18) {
-        if (this._collidesInCamperLocal(cl.lx, cl.lz, 1)) return true;
-      }
-      // Strict Movable Daily-Driver Kei-Van collision
-      const kl = this.worldToKeiLocal(x, z);
-      if (kl.lx >= -r - 0.12 && kl.lx <= KEI.width + r + 0.12 && kl.lz >= -r - 0.12 && kl.lz <= KEI.length + r + 0.12) {
-        if (this._collidesInKeiLocal(kl.lx, kl.lz)) return true;
-      }
-      // Strict Movable Armored Camper (ARMOR-155) collision
-      const al = this.worldToArmorLocal(x, z);
-      if (al.lx >= -r - 0.16 && al.lx <= ARMOR_CAMPER.width + r + 0.16 && al.lz >= -r - 0.18 && al.lz <= ARMOR_CAMPER.length + r + 0.18) {
-        if (this._collidesInArmorLocal(al.lx, al.lz)) return true;
-      }
-      // Strict Movable Towable Container (CON-24) collision
-      const tl = this.worldToContainerLocal(x, z);
-      if (tl.lx >= -r - 0.14 && tl.lx <= TOW_CONTAINER.width + r + 0.14 && tl.lz >= -r - 0.14 && tl.lz <= TOW_CONTAINER.length + r + 0.14) {
-        if (this._collidesInContainerLocal(tl.lx, tl.lz)) return true;
+        // Strict Movable Giant Camper 1F collision
+        const cl = this.worldToCamperLocal(x, z);
+        if (cl.lx >= -r - 0.16 && cl.lx <= CAMPER.width + r + 0.16 && cl.lz >= -r - 0.18 && cl.lz <= CAMPER.length + r + 0.18) {
+          if (this._collidesInCamperLocal(cl.lx, cl.lz, 1)) return true;
+        }
+        // Strict Movable Daily-Driver Kei-Van collision
+        const kl = this.worldToKeiLocal(x, z);
+        if (kl.lx >= -r - 0.12 && kl.lx <= KEI.width + r + 0.12 && kl.lz >= -r - 0.12 && kl.lz <= KEI.length + r + 0.12) {
+          if (this._collidesInKeiLocal(kl.lx, kl.lz)) return true;
+        }
+        // Strict Movable Armored Camper (ARMOR-155) collision
+        const al = this.worldToArmorLocal(x, z);
+        if (al.lx >= -r - 0.16 && al.lx <= ARMOR_CAMPER.width + r + 0.16 && al.lz >= -r - 0.18 && al.lz <= ARMOR_CAMPER.length + r + 0.18) {
+          if (this._collidesInArmorLocal(al.lx, al.lz)) return true;
+        }
+        // Strict Movable Towable Container (CON-24) collision
+        const tl = this.worldToContainerLocal(x, z);
+        if (tl.lx >= -r - 0.14 && tl.lx <= TOW_CONTAINER.width + r + 0.14 && tl.lz >= -r - 0.14 && tl.lz <= TOW_CONTAINER.length + r + 0.14) {
+          if (this._collidesInContainerLocal(tl.lx, tl.lz)) return true;
+        }
       }
     } else if (this.currentFloor === 2) {
       const cl = this.worldToCamperLocal(x, z);
@@ -4404,14 +5018,14 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    if (this.currentFloor === 1) {
+    if (this.currentFloor === 1 && !inSubCavern) {
       const boulders = this.house.boulderColliders || [];
       for (let i = 0; i < boulders.length; i++) {
         const b = boulders[i];
         const md = r + b.r;
         if ((x - b.x) * (x - b.x) + (z - b.z) * (z - b.z) < md * md) {
           if (b.height !== undefined && b.height <= 0.74) {
-            this._lastStepOverH = Math.max(this._lastStepOverH || 0, b.height);
+            if (stepMeta) stepMeta.stepOverH = Math.max(stepMeta.stepOverH || 0, b.height);
             continue;
           }
           return true;
@@ -4449,11 +5063,11 @@ export class FirstPersonHouseExplorer {
             const md = r + (t.r || 0.24);
             hit = (x - px) * (x - px) + (z - pz) * (z - pz) < md * md;
           } else if (t.rx && t.rz && t.yaw !== undefined) {
-            // Exact oriented ellipse collision for natural faceted granite boulders!
+            // Exact oriented ellipse inverse Y-rotation for natural faceted granite boulders!
             const bc = Math.cos(t.yaw);
             const bs = Math.sin(t.yaw);
-            const ex = dx * bc + dz * bs;
-            const ez = -dx * bs + dz * bc;
+            const ex = dx * bc - dz * bs;
+            const ez = dx * bs + dz * bc;
             const erx = t.rx + r;
             const erz = t.rz + r;
             hit = (ex * ex) / (erx * erx) + (ez * ez) / (erz * erz) < 1.0;
@@ -4464,7 +5078,7 @@ export class FirstPersonHouseExplorer {
 
           if (hit) {
             if ((t.kind === 'boulder' || t.kind === 'log') && t.height !== undefined && t.height <= 0.72) {
-              this._lastStepOverH = Math.max(this._lastStepOverH || 0, t.height);
+              if (stepMeta) stepMeta.stepOverH = Math.max(stepMeta.stepOverH || 0, t.height);
               continue;
             }
             return true;
@@ -4477,11 +5091,11 @@ export class FirstPersonHouseExplorer {
           if (!(bHit && bHit.onBridge)) {
             const flood = this.terreno.storm ? this.terreno.storm.getFloodInfoAt(x, z) : null;
             const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(x, z) : this.terreno.getHeightAt(x, z);
-            const nextDepth = flood ? flood.depth : Math.max(0, evalMainRiver(z).waterY - terrY);
+            const nextDepth = flood ? flood.depth : _evalRiverChannelDepth(x, z, terrY);
             if (nextDepth > 1.15) {
               const curFlood = this.terreno.storm ? this.terreno.storm.getFloodInfoAt(this.playerPos.x, this.playerPos.z) : null;
               const curTerrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(this.playerPos.x, this.playerPos.z) : this.terreno.getHeightAt(this.playerPos.x, this.playerPos.z);
-              const curDepth = curFlood ? curFlood.depth : Math.max(0, evalMainRiver(this.playerPos.z).waterY - curTerrY);
+              const curDepth = curFlood ? curFlood.depth : _evalRiverChannelDepth(this.playerPos.x, this.playerPos.z, curTerrY);
               if (nextDepth >= curDepth - 0.02) return true;
             }
           }
@@ -4491,7 +5105,65 @@ export class FirstPersonHouseExplorer {
     return false;
   }
 
+  _tryUnstickOverlappingDoor(x, z) {
+    const r = this.playerRadius + 0.06;
+    const r2 = r * r;
+    const doors = this.house.interactiveDoors || [];
+    let opened = false;
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      if (d.progress >= 0.55 || !d.collider) continue;
+      if (d.isK11 && d.isExteriorAirlock && this.house.airshipK11 && !this.house.airshipK11.dockedInSilo && this.house.airshipK11.altitudeAGL > 2.2) {
+        continue;
+      }
+      let tx = x;
+      let tz = z;
+      if (d.isCamper) {
+        if (this.activeBuilding !== 'camper' || d.floor !== this.currentFloor) continue;
+        const cl = this.worldToCamperLocal(x, z);
+        tx = cl.lx; tz = cl.lz;
+      } else if (d.isKei) {
+        if (this.currentFloor !== 1) continue;
+        const kl = this.worldToKeiLocal(x, z);
+        tx = kl.lx; tz = kl.lz;
+      } else if (d.isArmor) {
+        if (this.currentFloor !== 1) continue;
+        const al = this.worldToArmorLocal(x, z);
+        tx = al.lx; tz = al.lz;
+      } else if (d.isContainer) {
+        if (this.currentFloor !== 1) continue;
+        const tl = this.worldToContainerLocal(x, z);
+        tx = tl.lx; tz = tl.lz;
+      } else if (d.isK11) {
+        if (this.activeBuilding !== 'k11' && this.currentFloor !== -40 && this.currentFloor !== 1) continue;
+        const kl11 = this.worldToK11Local(x, z);
+        tx = kl11.lx; tz = kl11.lz;
+      } else if (d.floor !== this.currentFloor) {
+        continue;
+      }
+      const b = d.collider;
+      const cx = tx < b.minX ? b.minX : (tx > b.maxX ? b.maxX : tx);
+      const cz = tz < b.minZ ? b.minZ : (tz > b.maxZ ? b.maxZ : tz);
+      if ((tx - cx) * (tx - cx) + (tz - cz) * (tz - cz) < r2) {
+        d.isOpen = true;
+        d.progress = 1;
+        d.autoHoldTimer = 1.2;
+        this._snapDoorVisualProgress(d);
+        opened = true;
+      }
+    }
+    if (opened && this.adaptive) this.adaptive.markShadowsDirty();
+    return opened;
+  }
+
   _updateStairTransitions(prevX, prevZ) {
+    if (
+      this.inElevator || this.inExtElevator || this.inNullElevator || this.onNullLift
+      || this.activeBuilding === 'k11' || this.activeBuilding === 'armor'
+      || this.activeBuilding === 'container' || this.activeBuilding === 'kei'
+    ) {
+      return;
+    }
     const sb = HOUSE.stairBox;
     const asb = ANNEX.stairWorld;
     const ssb = STORAGE.stairWorld;
@@ -4502,47 +5174,39 @@ export class FirstPersonHouseExplorer {
 
     const prevCl = this.worldToCamperLocal(prevX, prevZ);
     const curCl = this.worldToCamperLocal(x, z);
+    const prevFlight = this.activeFlight;
 
     if (this.activeFlight === null) {
       // Deep Basement Stair ST_B2: B1F (0) <-> B2F (-1) (descends South +Z)
-      if (x >= STAIR_B1_B2.minX && x <= STAIR_B1_B2.maxX) {
+      if (this.activeBuilding === 'main' && x >= STAIR_B1_B2.minX && x <= STAIR_B1_B2.maxX) {
         if (this.currentFloor === 0 && prevZ <= STAIR_B1_B2.topZ + 0.04 && z > STAIR_B1_B2.topZ) {
           this.activeFlight = 'st_b2';
           this.activeStairBuilding = 'main';
-          return;
-        }
-        if (this.currentFloor === -1 && prevZ >= STAIR_B1_B2.bottomZ - 0.04 && z < STAIR_B1_B2.bottomZ) {
+        } else if (this.currentFloor === -1 && prevZ >= STAIR_B1_B2.bottomZ - 0.04 && z < STAIR_B1_B2.bottomZ) {
           this.activeFlight = 'st_b2';
           this.activeStairBuilding = 'main';
-          return;
         }
       }
       // Deep Basement Stair ST_B3: B2F (-1) <-> B3F (-2) (descends South +Z)
-      if (x >= STAIR_B2_B3.minX && x <= STAIR_B2_B3.maxX) {
+      if (this.activeFlight === null && this.activeBuilding === 'main' && x >= STAIR_B2_B3.minX && x <= STAIR_B2_B3.maxX) {
         if (this.currentFloor === -1 && prevZ <= STAIR_B2_B3.topZ + 0.04 && z > STAIR_B2_B3.topZ) {
           this.activeFlight = 'st_b3';
           this.activeStairBuilding = 'main';
-          return;
-        }
-        if (this.currentFloor === -2 && prevZ >= STAIR_B2_B3.bottomZ - 0.04 && z < STAIR_B2_B3.bottomZ) {
+        } else if (this.currentFloor === -2 && prevZ >= STAIR_B2_B3.bottomZ - 0.04 && z < STAIR_B2_B3.bottomZ) {
           this.activeFlight = 'st_b3';
           this.activeStairBuilding = 'main';
-          return;
         }
       }
-      if (this.activeBuilding === 'camper' && curCl.lx >= cst.minX && curCl.lx <= cst.maxX) {
+      if (this.activeFlight === null && this.activeBuilding === 'camper' && curCl.lx >= cst.minX && curCl.lx <= cst.maxX) {
         if (this.currentFloor === 1 && prevCl.lz <= cst.bottomZ + 0.04 && curCl.lz > cst.bottomZ) {
           this.activeFlight = 1;
           this.activeStairBuilding = 'camper';
-          return;
-        }
-        if (this.currentFloor === 2 && prevCl.lz >= cst.topZ - 0.04 && curCl.lz < cst.topZ) {
+        } else if (this.currentFloor === 2 && prevCl.lz >= cst.topZ - 0.04 && curCl.lz < cst.topZ) {
           this.activeFlight = 1;
           this.activeStairBuilding = 'camper';
-          return;
         }
       }
-      if (this.currentFloor >= 0 && x >= sb.minX && x <= sb.maxX) {
+      if (this.activeFlight === null && this.activeBuilding === 'main' && this.currentFloor >= 0 && x >= sb.minX && x <= sb.maxX) {
         if (prevZ >= sb.bottomZ - 0.04 && z < sb.bottomZ && this.currentFloor < maxFloor) {
           this.activeFlight = this.currentFloor;
           this.activeStairBuilding = 'main';
@@ -4550,7 +5214,7 @@ export class FirstPersonHouseExplorer {
           this.activeFlight = this.currentFloor - 1;
           this.activeStairBuilding = 'main';
         }
-      } else if (this.currentFloor >= 1 && x >= asb.minX && x <= asb.maxX) {
+      } else if (this.activeFlight === null && this.activeBuilding === 'annex' && this.currentFloor >= 1 && x >= asb.minX && x <= asb.maxX) {
         if (this.currentFloor >= 1 && this.currentFloor < 4 && prevZ >= asb.bottomZ - 0.04 && z < asb.bottomZ) {
           this.activeFlight = this.currentFloor;
           this.activeStairBuilding = 'annex';
@@ -4558,7 +5222,7 @@ export class FirstPersonHouseExplorer {
           this.activeFlight = this.currentFloor - 1;
           this.activeStairBuilding = 'annex';
         }
-      } else if (this.currentFloor >= 1 && x >= ssb.minX && x <= ssb.maxX) {
+      } else if (this.activeFlight === null && (this.activeBuilding === 'storage' || this.activeBuilding === 'courtyard') && this.currentFloor >= 1 && x >= ssb.minX && x <= ssb.maxX) {
         if (this.currentFloor === 1 && prevZ >= ssb.bottomZ - 0.04 && z < ssb.bottomZ) {
           this.activeFlight = 1;
           this.activeStairBuilding = 'storage';
@@ -4566,6 +5230,10 @@ export class FirstPersonHouseExplorer {
           this.activeFlight = 1;
           this.activeStairBuilding = 'storage';
         }
+      }
+      if (prevFlight === null && this.activeFlight !== null) {
+        this.jumpOffset = 0;
+        this.jumpVelY = 0;
       }
     } else if (this.activeFlight === 'st_b2') {
       if (z <= STAIR_B1_B2.topZ) {
@@ -4606,6 +5274,7 @@ export class FirstPersonHouseExplorer {
   }
 
   _updateMovement(dt, elapsed = 0) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
     this._updateAllVehicles(dt, elapsed);
     if (this.mapOpen) return;
     if (this.drivingVehicle) return;
@@ -4630,7 +5299,8 @@ export class FirstPersonHouseExplorer {
     const stairSlow = this.activeFlight !== null ? 0.80 : 1.0;
     const tightSlow = ((this.activeBuilding === 'camper' && this.currentFloor === 2) || this.activeBuilding === 'kei') ? 0.72 : 1.0;
     const distFromCompound = Math.hypot(this.playerPos.x - TERRENO_WORLD.compoundCenterX, this.playerPos.z - TERRENO_WORLD.compoundCenterZ);
-    const outdoorHike = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && distFromCompound > 22.0;
+    const inSubCavern = this._isInSubterraneanCavern();
+    const outdoorHike = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && distFromCompound > 22.0 && !inSubCavern;
 
     // REAL ENGINE 1.0: Strict steep-slope biomechanics & Coulomb friction gravity slide!
     let cliffNrm = null;
@@ -4690,6 +5360,11 @@ export class FirstPersonHouseExplorer {
     const prevGroundY = this._computeFloorY(prevX, prevZ);
     this._lastStepOverH = 0;
 
+    // Anti-soft-lock: if a closing door overlapped the player's current position while moving, reopen it immediately!
+    if ((Math.abs(this.playerVel.x) > 0.04 || Math.abs(this.playerVel.z) > 0.04) && this._collidesAt(prevX, prevZ)) {
+      this._tryUnstickOverlappingDoor(prevX, prevZ);
+    }
+
     if (
       this.activeBuilding === 'camper' || this.activeBuilding === 'kei' ||
       this.activeBuilding === 'armor' || this.activeBuilding === 'container' ||
@@ -4711,19 +5386,27 @@ export class FirstPersonHouseExplorer {
       const curL = worldToVehicleLocal3D(pose, spec.w, spec.l, this.playerPos.x, this.floorY, this.playerPos.z);
       const vxL = this.playerVel.x * c - this.playerVel.z * s;
       const vzL = this.playerVel.x * s + this.playerVel.z * c;
+      let movedVehX = false;
+      let movedVehZ = false;
 
       const cand1 = vehicleLocalToWorld3D(pose, spec.w, spec.l, curL.lx + vxL * dt, spec.ly, curL.lz);
       if (!this._collidesAt(cand1.x, cand1.z)) {
         this.playerPos.x = cand1.x;
         this.playerPos.z = cand1.z;
-        this.floorY = cand1.y;
+        if (this.activeFlight === null) this.floorY = cand1.y;
+        movedVehX = true;
       }
       const midL = worldToVehicleLocal3D(pose, spec.w, spec.l, this.playerPos.x, this.floorY, this.playerPos.z);
       const cand2 = vehicleLocalToWorld3D(pose, spec.w, spec.l, midL.lx, spec.ly, midL.lz + vzL * dt);
       if (!this._collidesAt(cand2.x, cand2.z)) {
         this.playerPos.x = cand2.x;
         this.playerPos.z = cand2.z;
-        this.floorY = cand2.y;
+        if (this.activeFlight === null) this.floorY = cand2.y;
+        movedVehZ = true;
+      }
+      if (!movedVehX && !movedVehZ) {
+        this.playerVel.x *= 0.2;
+        this.playerVel.z *= 0.2;
       }
     } else {
       // Smooth isotropic 2D vector step (eliminates X/Z axis-split diagonal judder & snagging!)
@@ -4731,6 +5414,18 @@ export class FirstPersonHouseExplorer {
       let stepX = this.playerVel.x * dt;
       let stepZ = this.playerVel.z * dt;
       const stepMag = Math.hypot(stepX, stepZ);
+
+      const isClimbBlocked = (sx, sz) => {
+        if (!outdoorHike || !this.terreno) return false;
+        const m = Math.hypot(sx, sz);
+        if (m <= 1e-5) return false;
+        const dx = sx / m;
+        const dz = sz / m;
+        const probeD = Math.max(0.72, m);
+        const hNow = this.terreno.getHeightAt(this.playerPos.x, this.playerPos.z);
+        const hAhead = this.terreno.getHeightAt(this.playerPos.x + dx * probeD, this.playerPos.z + dz * probeD);
+        return (hAhead - hNow) / probeD > MAX_CLIMB_TAN;
+      };
 
       if (outdoorHike && this.terreno && stepMag > 1e-5) {
         const dirX = stepX / stepMag;
@@ -4767,17 +5462,29 @@ export class FirstPersonHouseExplorer {
       // First try full combined 2D diagonal vector step (smooth, zero diagonal stair-stepping!)
       const fullX = this.playerPos.x + stepX;
       const fullZ = this.playerPos.z + stepZ;
-      if (!this._collidesAt(fullX, fullZ)) {
+      const fullMeta = { stepOverH: 0 };
+      if (!this._collidesAt(fullX, fullZ, fullMeta)) {
         this.playerPos.x = fullX;
         this.playerPos.z = fullZ;
+        this._lastStepOverH = fullMeta.stepOverH;
       } else {
-        // Obstacle hit (building wall or 0.1 mm tree trunk): slide smoothly along whichever axis is clear!
-        if (!this._collidesAt(fullX, this.playerPos.z)) {
+        // Obstacle hit (building wall or 0.1 mm tree trunk): slide smoothly along whichever axis is clear & climb-legal!
+        let movedX = false;
+        let movedZ = false;
+        const xMeta = { stepOverH: 0 };
+        if (Math.abs(stepX) > 1e-6 && !isClimbBlocked(stepX, 0) && !this._collidesAt(fullX, this.playerPos.z, xMeta)) {
           this.playerPos.x = fullX;
+          this._lastStepOverH = Math.max(this._lastStepOverH, xMeta.stepOverH);
+          movedX = true;
         }
-        if (!this._collidesAt(this.playerPos.x, fullZ)) {
+        const zMeta = { stepOverH: 0 };
+        if (Math.abs(stepZ) > 1e-6 && !isClimbBlocked(0, stepZ) && !this._collidesAt(this.playerPos.x, fullZ, zMeta)) {
           this.playerPos.z = fullZ;
+          this._lastStepOverH = Math.max(this._lastStepOverH, zMeta.stepOverH);
+          movedZ = true;
         }
+        if (!movedX) this.playerVel.x *= 0.15;
+        if (!movedZ) this.playerVel.z *= 0.15;
       }
     }
 
@@ -4885,7 +5592,7 @@ export class FirstPersonHouseExplorer {
       }
 
       const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-      if (inNature && this.jumpOffset <= 0.02 && this.autoJumpCooldown <= 0 && horizSpeed > 1.35) {
+      if (inNature && !inSubCavern && this.jumpOffset <= 0.02 && this.autoJumpCooldown <= 0 && horizSpeed > 1.35) {
         // Trigger step-over auto-jump ONLY for discrete low boulders/fallen logs, NEVER on continuous slopes!
         const stepObstacleH = this._lastStepOverH || 0;
         const canStepJump = !slopePhys || slopePhys.allowUphillJump;
@@ -4917,7 +5624,7 @@ export class FirstPersonHouseExplorer {
 
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if (horizSpeed > 0.16 && this.jumpOffset < 0.05) {
-      this.bobPhase += dt * (horizSpeed * 4.5);
+      this.bobPhase = (this.bobPhase + dt * (horizSpeed * 4.5)) % (Math.PI * 4);
       this.bobAmount += (1 - this.bobAmount) * Math.min(1, dt * 8);
       const curSin = Math.sin(this.bobPhase);
       if (this.prevBobSin > -0.82 && curSin <= -0.82) {
@@ -4953,19 +5660,17 @@ export class FirstPersonHouseExplorer {
       const key = this.drivingVehicle;
       const veh = this._getVehicleObj(key);
       const vp = veh.pose;
-      const fwdX = -Math.sin(vp.yaw);
-      const fwdZ = -Math.cos(vp.yaw);
       if (this.driveCamMode === 'hood') {
-        // Panoramic forward view mounted right ahead of top windshield / K-11 composite nosecone!
-        const halfL = key === 'k11'
-          ? 17.2
-          : (key === 'armor' ? ARMOR_CAMPER.length * 0.5 : (key === 'kei' ? KEI.length * 0.5 : CAMPER.length * 0.5));
-        const camY = (vp.y || 0) + (key === 'k11' ? 3.2 : (key === 'armor' ? 3.25 : (key === 'kei' ? 1.56 : 2.38)));
-        this.camera.position.set(
-          vp.cx + fwdX * (halfL + 0.18),
-          camY,
-          vp.cz + fwdZ * (halfL + 0.18),
-        );
+        // Panoramic forward view mounted right ahead of top windshield / K-11 composite nosecone via exact 6-DOF 3D transform!
+        const spec = key === 'k11'
+          ? { w: AIRSHIP_K11.cabin.outerWidth, l: AIRSHIP_K11.cabin.outerLength, ly: 3.2, lz: AIRSHIP_K11.cabin.outerLength * 0.5 - 17.38 }
+          : (key === 'armor'
+            ? { w: ARMOR_CAMPER.width, l: ARMOR_CAMPER.length, ly: 3.25, lz: -0.18 }
+            : (key === 'kei'
+              ? { w: KEI.width, l: KEI.length, ly: 1.56, lz: -0.18 }
+              : { w: CAMPER.width, l: CAMPER.length, ly: 2.38, lz: -0.18 }));
+        const w3 = vehicleLocalToWorld3D(vp, spec.w, spec.l, spec.w * 0.5, spec.ly, spec.lz);
+        this.camera.position.set(w3.x, w3.y, w3.z);
         _euler.set(this.pitch - 0.04, this.yaw, 0, 'YXZ');
         this.camera.quaternion.setFromEuler(_euler);
       } else {
@@ -4978,7 +5683,12 @@ export class FirstPersonHouseExplorer {
         let cx = vp.cx + lookBackX * chaseDist;
         let cz = vp.cz + lookBackZ * chaseDist;
         let cy = (vp.y || 0) + chaseH - Math.sin(this.pitch) * chaseDist * 0.45;
-        if (this.terreno && !k11InSilo) {
+        if (k11InSilo && this.house.nullErea) {
+          const ne = this.house.nullErea;
+          cx = Math.max(NULL_EREA.originX - 22.0, Math.min(NULL_EREA.originX + 22.0, cx));
+          cz = Math.max(NULL_EREA.originZ - 25.0, Math.min(NULL_EREA.originZ + 25.0, cz));
+          cy = Math.max(ne.b40Y + 1.5, Math.min(ne.b40Y + 14.5, cy));
+        } else if (this.terreno) {
           const groundAtCam = this.terreno.getHeightAt(cx, cz);
           if (cy < groundAtCam + 1.15) cy = groundAtCam + 1.15;
         }
@@ -4989,6 +5699,7 @@ export class FirstPersonHouseExplorer {
       if (this.flashlightTarget) {
         this.flashlightTarget.position.set(0, -0.08, -6.0);
       }
+      this.camera.updateMatrixWorld(true);
       return;
     }
 
@@ -5017,6 +5728,7 @@ export class FirstPersonHouseExplorer {
         -6.0,
       );
     }
+    this.camera.updateMatrixWorld(true);
   }
 
   _updateAutomaticDoors(dt) {
@@ -5024,6 +5736,7 @@ export class FirstPersonHouseExplorer {
 
     const px = this.playerPos.x;
     const pz = this.playerPos.z;
+    const py = this.floorY || 0;
     const cl = this.worldToCamperLocal(px, pz);
     const kl = this.worldToKeiLocal(px, pz);
     const al = this.worldToArmorLocal(px, pz);
@@ -5035,11 +5748,8 @@ export class FirstPersonHouseExplorer {
     const camLookX = lookX * Math.cos(cp.yaw) - lookZ * Math.sin(cp.yaw);
     const camLookZ = lookX * Math.sin(cp.yaw) + lookZ * Math.cos(cp.yaw);
 
-    // Collect active/moving ground vehicles (player-driven OR autonomous) so Garage Gates (DG-N/DG-S) open when approaching!
-    const activeVehicles = [];
-    if (this.drivingVehicle && this.drivingVehicle !== 'k11') activeVehicles.push(this.drivingVehicle);
-    if (this.autopilotRoutes.camper && !activeVehicles.includes('camper')) activeVehicles.push('camper');
-    if (this.autopilotRoutes.armor && !activeVehicles.includes('armor')) activeVehicles.push('armor');
+    // Check ALL ground vehicles near the garage compound (moving, coasting, OR parked across gate thresholds!)
+    const activeVehicles = ['camper', 'armor', 'kei'];
 
     for (const d of this.house.interactiveDoors) {
       if (d.forceOpen) continue;
@@ -5048,18 +5758,20 @@ export class FirstPersonHouseExplorer {
       const b = d.collider;
       if (!b) continue;
 
-      // Narrowed Auto Roll-Up Garage Gates (DG-N / DG-S) — reacts closely for foot traffic & approaching vehicles
+      // Narrowed Auto Roll-Up Garage Gates (DG-N / DG-S) — reacts closely for foot traffic & approaching/threshold vehicles
       if (d.isGarageGate) {
         let minFootDist = Infinity;
         let minVehDist = Infinity;
-        if (this.currentFloor === 1 && !this.drivingVehicle) {
+        if (this.currentFloor === 1 && !this.drivingVehicle && !this._isInSubterraneanCavern()) {
           const cxP = px < b.minX ? b.minX : (px > b.maxX ? b.maxX : px);
           const czP = pz < b.minZ ? b.minZ : (pz > b.maxZ ? b.maxZ : pz);
           minFootDist = Math.hypot(px - cxP, pz - czP);
         }
         for (const vKey of activeVehicles) {
           const vObj = this._getVehicleObj(vKey);
+          if (!vObj || !vObj.pose) continue;
           const vp = vObj.pose;
+          if (Math.hypot(vp.cx - (GARAGE.originX + GARAGE.width * 0.5), vp.cz - (GARAGE.originZ + GARAGE.depth * 0.5)) > 36.0) continue;
           const halfLen = vKey === 'armor' ? ARMOR_CAMPER.length * 0.5 : (vKey === 'kei' ? KEI.length * 0.5 : CAMPER.length * 0.5);
           const fx = -Math.sin(vp.yaw);
           const fz = -Math.cos(vp.yaw);
@@ -5121,13 +5833,13 @@ export class FirstPersonHouseExplorer {
         const k11AtSurf = Boolean(k11 && (!k11.dockedInSilo || (silo && silo.liftProgress > 0.72)));
         sameFloor = this.activeBuilding === 'k11'
           || (this.currentFloor === -40 && k11AtB40)
-          || (this.currentFloor === 1 && k11AtSurf && k11.altitudeAGL < 2.2);
+          || (this.currentFloor === 1 && k11AtSurf && k11.altitudeAGL < 2.2 && Math.abs(py - (k11.pose.y || 0)) < 4.5);
         tx = k11l.lx;
         tz = k11l.lz;
         openDist = d.isExteriorAirlock ? 1.50 : 0.72;
         closeDist = d.isExteriorAirlock ? 2.35 : 1.24;
       } else if (d.isCamper) {
-        sameFloor = this.currentFloor === d.floor;
+        sameFloor = this.currentFloor === d.floor && (this.activeBuilding === 'camper' || Math.abs(py - (this.house.camper.pose.y || 0)) < 4.5);
         tx = cl.lx;
         tz = cl.lz;
         if (d.id === 'DC-1') {
@@ -5138,19 +5850,19 @@ export class FirstPersonHouseExplorer {
           closeDist = 0.84;
         }
       } else if (d.isKei) {
-        sameFloor = this.currentFloor === 1;
+        sameFloor = this.currentFloor === 1 && (this.activeBuilding === 'kei' || Math.abs(py - (this.house.kei.pose.y || 0)) < 3.5);
         tx = kl.lx;
         tz = kl.lz;
         openDist = 0.60;
         closeDist = 1.04;
       } else if (d.isArmor) {
-        sameFloor = this.currentFloor === 1;
+        sameFloor = this.currentFloor === 1 && (this.activeBuilding === 'armor' || Math.abs(py - (this.house.armorCamper.pose.y || 0)) < 4.8);
         tx = al.lx;
         tz = al.lz;
         openDist = (d.id === 'DAM-1' || d.id === 'DAM-R') ? 0.68 : 0.56;
         closeDist = (d.id === 'DAM-1' || d.id === 'DAM-R') ? 1.18 : 0.96;
       } else if (d.isContainer) {
-        sameFloor = this.currentFloor === 1;
+        sameFloor = this.currentFloor === 1 && (this.activeBuilding === 'container' || Math.abs(py - (this.house.towContainer.pose.y || 0)) < 4.5);
         tx = tl.lx;
         tz = tl.lz;
         openDist = 0.65;
@@ -5202,6 +5914,22 @@ export class FirstPersonHouseExplorer {
     if (!this.house) return;
     const dynamicSet = new Set();
     if (this.house.fireflies) dynamicSet.add(this.house.fireflies);
+    // Discover deepDynamic group inside deepBasement.root so B4F lab & B3F thermal animations keep live matrices!
+    const deepRoot = this.house.deepBasement?.root;
+    this._deepDynamicGroup = null;
+    if (deepRoot) {
+      for (const p of this.house.interactiveProps || []) {
+        if (p.id === 'lab_uv_mode' || p.id === 'b309_main_loyly' || p.id === 'b308_thermal_cmd') {
+          let cur = p.mesh;
+          while (cur && cur.parent && cur.parent !== deepRoot) cur = cur.parent;
+          if (cur && cur.parent === deepRoot) {
+            this._deepDynamicGroup = cur;
+            dynamicSet.add(cur);
+            break;
+          }
+        }
+      }
+    }
     for (const d of this.house.interactiveDoors || []) {
       if (d.pivot) dynamicSet.add(d.pivot);
       if (d.mesh) dynamicSet.add(d.mesh);
@@ -5269,12 +5997,13 @@ export class FirstPersonHouseExplorer {
       obj.visible = vis;
     };
 
-    const showCompound = (distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || this.currentFloor <= 0 || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage';
+    const inHouseBasement = this.currentFloor <= 0 && this.currentFloor > -40;
+    const showCompound = (distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || inHouseBasement || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage';
     setZoneVis(this.house.root, showCompound);
     setZoneVis(this.house.garage?.root, (distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage');
     setZoneVis(this.house.extElevator?.root, (distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator);
-    setZoneVis(this.house.elevator?.root, distComp < 26.0 && (this.currentFloor <= 1 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator));
-    setZoneVis(this.house.deepBasement?.root, this.currentFloor <= 0 || this.inElevator);
+    setZoneVis(this.house.elevator?.root, distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator));
+    setZoneVis(this.house.deepBasement?.root, inHouseBasement || this.inElevator);
     setZoneVis(this.house.village?.root, distVillage < 550.0 || this.activeBuilding === 'village');
     setZoneVis(this.house.nullErea?.root, distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift);
     setZoneVis(this.house.airshipK11?.root, distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11');
@@ -5299,10 +6028,10 @@ export class FirstPersonHouseExplorer {
       setZoneVis(this.house.towContainer.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container');
     }
     if (this.house.fireflies) {
-      this.house.fireflies.visible = distComp < 60.0 && this.currentFloor === 1;
+      this.house.fireflies.visible = distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
     }
     if (this.atmosphere?.group) {
-      const inIndoorComp = this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.currentTodId === 'night';
+      const inIndoorComp = this.currentFloor >= 1 && (this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.currentTodId === 'night');
       setZoneVis(this.atmosphere.group, inIndoorComp && distComp < 48.0);
     }
   }
@@ -5318,10 +6047,10 @@ export class FirstPersonHouseExplorer {
       doorOpenMap[d.id] = d.progress > 0.12;
       const target = d.isOpen ? 1 : 0;
       if (Math.abs(d.progress - target) > 0.002) {
-        // Strict 6m × 6m × 6m player-bubble dynamic animation gate (garage gates exempted during active autopilot!)
-        const pPos = d.pivot.position;
+        // Strict 6m × 6m × 6m player-bubble dynamic animation gate in WORLD space (garage gates exempted during active autopilot!)
+        d.pivot.getWorldPosition(_tmpWorldPos);
         const isAutoGate = anyAutopilotActive && d.kind === 'rollup';
-        if (!isAutoGate && !this._in6mBubble(pPos.x, pPos.y, pPos.z)) {
+        if (!isAutoGate && !this._in6mBubble(_tmpWorldPos.x, _tmpWorldPos.y, _tmpWorldPos.z)) {
           continue;
         }
         anyDoorAnimating = true;
@@ -5340,7 +6069,8 @@ export class FirstPersonHouseExplorer {
     // Update ARMOR-155 Motorized Iron Storm Shutters (strictly inside 6m × 6m × 6m bubble unless armor autopilot active!)
     if (this.house.armorCamper && this.house.armorCamper.shutters) {
       const ap = this.house.armorCamper.pose;
-      if (this.autopilotRoutes.armor || this._in6mBubble(ap.cx, ap.groundY + 1.5, ap.cz)) {
+      const armorY = Number.isFinite(ap.y) ? ap.y : 0;
+      if (this.autopilotRoutes.armor || this._in6mBubble(ap.cx, armorY + 1.5, ap.cz)) {
         const sh = this.house.armorCamper.shutters;
         const prevP = sh.shutterProgress;
         sh.updateShutters(dt);
@@ -5351,6 +6081,7 @@ export class FirstPersonHouseExplorer {
       }
     }
 
+    let liftCamDirty = false;
     // Real-Time Mark II MRL Traction Elevator (ELV-1: B4F..1F)
     const elv = this.house.elevator;
     if (elv) {
@@ -5383,6 +6114,7 @@ export class FirstPersonHouseExplorer {
       this.audio.updateElevatorMotor(hearMotor, Math.abs(elv.velocity) / ELEVATOR.maxSpeed);
 
       if (this.inElevator) {
+        if (Math.abs(this.floorY - elv.cabY) > 1e-5) liftCamDirty = true;
         this.floorY = elv.cabY;
         if (elv.phase === 'DOOR_OPENING' || elv.phase === 'IDLE_OPEN') {
           this.currentFloor = elv.currentStopFloor;
@@ -5403,7 +6135,7 @@ export class FirstPersonHouseExplorer {
     if (extElv) {
       const prevPhase = extElv.phase;
       extElv.update(dt);
-      if (extElv.phase !== 'IDLE_OPEN') anyDoorAnimating = true;
+      if (extElv.phase !== 'IDLE_OPEN' && extElv.phase !== 'IDLE_CLOSED') anyDoorAnimating = true;
       if (prevPhase === 'RUNNING' && extElv.phase === 'DOOR_OPENING') {
         this.audio.playElevatorChime(extElv.currentStopFloor === 7 ? 1 : -1);
         this.audio.playElevatorDoor(true);
@@ -5411,6 +6143,7 @@ export class FirstPersonHouseExplorer {
         this.audio.playElevatorDoor(false);
       }
       if (this.inExtElevator) {
+        if (Math.abs(this.floorY - extElv.cabY) > 1e-5) liftCamDirty = true;
         this.floorY = extElv.cabY;
         if (extElv.phase === 'DOOR_OPENING' || extElv.phase === 'IDLE_OPEN') {
           this.currentFloor = extElv.currentStopFloor;
@@ -5425,7 +6158,7 @@ export class FirstPersonHouseExplorer {
     if (nullElv) {
       const prevPhase = nullElv.phase;
       nullElv.update(dt);
-      if (nullElv.phase !== 'IDLE_OPEN') anyDoorAnimating = true;
+      if (nullElv.phase !== 'IDLE_OPEN' && nullElv.phase !== 'IDLE_CLOSED') anyDoorAnimating = true;
       if (prevPhase === 'RUNNING' && nullElv.phase === 'DOOR_OPENING') {
         this.audio.playElevatorChime(nullElv.currentStopFloor === 1 ? 1 : -1);
         this.audio.playElevatorDoor(true);
@@ -5433,6 +6166,7 @@ export class FirstPersonHouseExplorer {
         this.audio.playElevatorDoor(false);
       }
       if (this.inNullElevator) {
+        if (Math.abs(this.floorY - nullElv.cabY) > 1e-5) liftCamDirty = true;
         this.floorY = nullElv.cabY;
         if (nullElv.phase === 'DOOR_OPENING' || nullElv.phase === 'IDLE_OPEN') {
           this.currentFloor = nullElv.currentStopFloor;
@@ -5463,21 +6197,38 @@ export class FirstPersonHouseExplorer {
         this.house.airshipK11.pose.y = nullSilo.liftY;
         this.house.airshipK11.syncTransform();
       }
+      if (this.onNullLift) {
+        if (Math.abs(this.floorY - nullSilo.liftY) > 1e-5) liftCamDirty = true;
+        this.floorY = nullSilo.liftY;
+        this.currentFloor = nullSilo.liftProgress >= 0.5 ? 1 : -40;
+      }
+    }
+
+    if (liftCamDirty) {
+      this._updateCameraTransform(elapsed);
     }
 
     if (this.drivingVehicle !== 'k11' && this.activeBuilding !== 'k11') {
       this.audio.updateAirshipEngine(false, 0);
     }
 
+    let deepAnimUpdated = false;
     if (this.house.b4Lab && this.currentFloor === -3) {
       this.house.b4Lab.update(dt, elapsed);
+      deepAnimUpdated = true;
     }
     if (this.house.b3Thermal && this.currentFloor === -2) {
       this.house.b3Thermal.update(dt, elapsed);
+      deepAnimUpdated = true;
+    }
+    if (deepAnimUpdated && this._deepDynamicGroup) {
+      this._deepDynamicGroup.updateMatrixWorld(true);
     }
 
     this.house.windTimeUniform.value = elapsed;
     this._syncCameraFrustum();
+    const deepSub = this._isInSubterraneanCavern(this.camera.position.x, this.camera.position.z, this.camera.position.y);
+
     if (this.terreno) {
       let flashState = null;
       if (this.flashlightOn) {
@@ -5517,7 +6268,7 @@ export class FirstPersonHouseExplorer {
       );
       rps.vehicles[0].speed = this.house.camper?.speed || 0;
       rps.vehicles[1].speed = this.house.armorCamper?.speed || 0;
-      rps.vehicles[2].speed = this.house.towContainer?.speed || 0;
+      rps.vehicles[2].speed = this.house.towContainer?.hitched ? (this.house.armorCamper?.speed || 0) : 0;
       rps.vehicles[3].speed = this.house.kei?.speed || 0;
       const k11Obj = this.house.airshipK11;
       rps.vehicles[4].speed = (k11Obj?.groundSpeedKmh || 0) / 3.6;
@@ -5537,6 +6288,7 @@ export class FirstPersonHouseExplorer {
       const tod = this.terreno.getTimeOfDay();
       const stormInt = this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
       const lightning = this.terreno.storm ? this.terreno.storm.getLightningFlash() : 0;
+      const weatherLightning = this.terreno.atmoUniforms?.uWeatherLightning?.value || 0;
 
       if (tod && this.moonLight) {
         const sd = this.terreno.atmoUniforms.uSunDir.value;
@@ -5553,10 +6305,19 @@ export class FirstPersonHouseExplorer {
         if (this.house.nullErea?.root?.visible) this.house.nullErea.root.updateMatrixWorld(true);
         if (this.house.extElevator?.root?.visible) this.house.extElevator.root.updateMatrixWorld(true);
         if (this.house.elevator?.root?.visible) this.house.elevator.root.updateMatrixWorld(true);
-        // Real-time severe storm darkening + volumetric lightning illumination on Three.js scene lights!
-        this.moonLight.intensity = tod.sunIntensity * (1.0 - stormInt * 0.72) + lightning * 3.8;
-        this.hemiLight.intensity = tod.hemiIntensity * (1.0 - stormInt * 0.45) + lightning * 1.4;
-        const deepSub = Boolean(this.terreno.subterranean?.isDeepUnderground?.(this.camera.position));
+        // Real-time severe storm darkening + subterranean cavern darkening + volumetric lightning illumination!
+        if (deepSub) {
+          this.moonLight.intensity = 0.03;
+          this.hemiLight.intensity = 0.08;
+          if (this.northMoon) this.northMoon.intensity = 0.02;
+        } else {
+          const effFlash = Math.max(lightning, weatherLightning);
+          this.moonLight.intensity = tod.sunIntensity * (1.0 - stormInt * 0.72) + effFlash * 3.8;
+          this.hemiLight.intensity = tod.hemiIntensity * (1.0 - stormInt * 0.45) + effFlash * 1.4;
+          if (this.northMoon) {
+            this.northMoon.intensity = this._baseNorthMoonIntensity * (1.0 - stormInt * 0.65) + effFlash * 0.9;
+          }
+        }
         if (this.scene.background) {
           if (deepSub) {
             this.scene.background.setHex(0x05070c);
@@ -5565,10 +6326,11 @@ export class FirstPersonHouseExplorer {
             const sr = sh.r ?? sh.x ?? 0.5;
             const sg = sh.g ?? sh.y ?? 0.6;
             const sb = sh.b ?? sh.z ?? 0.7;
+            const effFlash = Math.max(lightning, weatherLightning);
             this.scene.background.setRGB(
-              Math.min(1, sr + lightning * 0.42),
-              Math.min(1, sg + lightning * 0.46),
-              Math.min(1, sb + lightning * 0.52),
+              Math.min(1, sr + effFlash * 0.42),
+              Math.min(1, sg + effFlash * 0.46),
+              Math.min(1, sb + effFlash * 0.52),
             );
           }
         }
@@ -5593,7 +6355,10 @@ export class FirstPersonHouseExplorer {
       // Spatial Storm Rain, Roof-Material Resonance, Thunder & Wind Howl Audio!
       let stormMuffle = 1.0;
       let roofKind = 'outdoor';
-      if (this.currentFloor === -40) {
+      if (deepSub) {
+        stormMuffle = 0.02;
+        roofKind = 'underground';
+      } else if (this.currentFloor === -40) {
         const roofOpen = nullSilo ? nullSilo.roofProgress : 0;
         stormMuffle = 0.02 + roofOpen * 0.62;
         roofKind = 'underground';
@@ -5623,15 +6388,14 @@ export class FirstPersonHouseExplorer {
       );
       this.audio.updateStorm(effectivePrecipAudio, stormMuffle, roofKind);
 
-      // Real-time Thunder Crack & Valley Rolling Echo synchronized with storm / weather lightning bolts!
-      const combinedLightning = Math.max(lightning, this.terreno.atmoUniforms?.uWeatherLightning?.value || 0);
-      if (combinedLightning > 0.72 && this._prevLightning <= 0.72 && effectivePrecipAudio > 0.12) {
+      // Fire weather-system thunder ONLY when storm's own thunder callback didn't already trigger for a storm bolt!
+      if (weatherLightning > 0.72 && this._prevWeatherLightning <= 0.72 && lightning <= 0.25 && effectivePrecipAudio > 0.12) {
         this.audio.playThunder(140 + Math.random() * 540);
       }
-      this._prevLightning = combinedLightning;
+      this._prevWeatherLightning = weatherLightning;
+      this._prevLightning = Math.max(lightning, weatherLightning);
     }
-    // Strict 6m × 6m × 6m player-bubble dynamic animation gate on mist, lamp flicker & courtyard fireflies!
-    if (this.atmosphere?.group?.visible && Math.abs(this.playerPos.x - 1.5) <= 14.0 && Math.abs(this.playerPos.z - 4.5) <= 14.0) {
+    if (this.atmosphere?.group?.visible) {
       this.atmosphere.update(elapsed, this.house.camper.pose, this.house.kei.pose);
     }
 
@@ -5649,9 +6413,11 @@ export class FirstPersonHouseExplorer {
     for (const [lname, isOn, a1, a2] of flickerCfg) {
       const entry = this.house.interiorLights.find((l) => l.name === lname);
       if (entry && isOn && entry.light.visible) {
-        const lp = entry.light.position;
-        if (this._in6mBubble(lp.x, lp.y, lp.z)) {
-          entry.light.intensity += (Math.sin(elapsed * 3.1) * a1 + Math.sin(elapsed * 7.3) * a2) * dt * 9;
+        entry.light.getWorldPosition(_tmpWorldPos);
+        if (this._in6mBubble(_tmpWorldPos.x, _tmpWorldPos.y, _tmpWorldPos.z)) {
+          const delta = (Math.sin(elapsed * 3.1) * a1 + Math.sin(elapsed * 7.3) * a2) * dt * 9;
+          const maxInt = Math.max(0.5, (entry.baseInt || 1.0) * 1.45);
+          entry.light.intensity = Math.max(0.05, Math.min(maxInt, entry.light.intensity + delta));
         }
       }
     }
@@ -5677,7 +6443,10 @@ export class FirstPersonHouseExplorer {
     // Acoustic occlusion & Full 4-Space 3D Spatial Soundscape Environment State!
     let isFullyOutdoors = false;
     let acousticZone = 'wood_room';
-    if (this.currentFloor === -40) {
+    if (deepSub) {
+      this.audio.updateOcclusion(0.015);
+      acousticZone = 'silo_cavern';
+    } else if (this.currentFloor === -40) {
       const roofOpen = nullSilo ? nullSilo.roofProgress : 0;
       this.audio.updateOcclusion(0.015 + roofOpen * 0.58);
       acousticZone = 'silo_cavern';
@@ -5766,10 +6535,10 @@ export class FirstPersonHouseExplorer {
     const springDist = Math.hypot(pxW - VILLAGE.well.x, pzW - VILLAGE.well.z);
     const shrineDist = Math.hypot(pxW - VILLAGE.shrine.x, pzW - VILLAGE.shrine.z);
     const compoundDist = Math.hypot(pxW - 2.5, pzW - 4.0);
-    const onBridgeNow = Boolean(this.terreno?.queryBridgeAt && this.terreno.queryBridgeAt(pxW, pzW, 0.5));
+    const onBridgeNow = !deepSub && Boolean(this.terreno?.queryBridgeAt && this.terreno.queryBridgeAt(pxW, pzW, 0.5));
     const lfAtPlayer = this.terreno?.queryLandformAt ? this.terreno.queryLandformAt(pxW, pzW, 0) : null;
     let inNaturalSpa = false;
-    if (lfAtPlayer && isFullyOutdoors) {
+    if (lfAtPlayer && isFullyOutdoors && !deepSub) {
       const k = lfAtPlayer.landform.kind;
       if ((k === 'cave_grotto' || k === 'spring_sapping_alcove') && lfAtPlayer.dist < 42) {
         acousticZone = 'silo_cavern';
@@ -5789,7 +6558,7 @@ export class FirstPersonHouseExplorer {
 
     let landslideNear = 0;
     const stormIntNow = this.terreno?.storm ? this.terreno.storm.getIntensity() : 0;
-    if (this.terreno?.storm && stormIntNow > 0.25 && this.terreno.storm.landslides) {
+    if (!deepSub && this.terreno?.storm && stormIntNow > 0.25 && this.terreno.storm.landslides) {
       let minLsD = 9999;
       for (let i = 0; i < this.terreno.storm.landslides.length; i++) {
         const ls = this.terreno.storm.landslides[i];
@@ -5809,24 +6578,24 @@ export class FirstPersonHouseExplorer {
     const todNow = this.terreno?.getTimeOfDay ? this.terreno.getTimeOfDay() : null;
     this.audio.updateEnvironment(dt, {
       acousticZone,
-      isOutdoors: isFullyOutdoors && this.currentFloor >= 1,
+      isOutdoors: isFullyOutdoors && this.currentFloor >= 1 && !deepSub,
       isNight: todNow ? (todNow.id === 'night' || todNow.id === 'dusk') : false,
       altitudeASL,
       onBridge: onBridgeNow,
-      riverDist,
-      riverFlowBoost: stormIntNow + (wfDist < 120 ? (1.0 - wfDist / 120) * 0.95 : 0),
-      springDist,
-      shrineDist,
+      riverDist: deepSub ? 9999 : riverDist,
+      riverFlowBoost: deepSub ? 0 : (stormIntNow + (wfDist < 120 ? (1.0 - wfDist / 120) * 0.95 : 0)),
+      springDist: deepSub ? 9999 : springDist,
+      shrineDist: deepSub ? 9999 : shrineDist,
       compoundDist,
       fireDist,
       inSpa: this.currentFloor === -2 || inNaturalSpa,
-      inUnderground: this.currentFloor <= -1,
-      inSiloCavern: this.currentFloor === -40,
+      inUnderground: this.currentFloor <= -1 || deepSub,
+      inSiloCavern: this.currentFloor === -40 || deepSub,
       roofKind: this._activeRoofKind || 'outdoor',
       landslideNear,
     });
 
-    return { anyDoorAnimating, doorOpenMap, propStates };
+    return { anyDoorAnimating, doorOpenMap, propStates, deepSub };
   }
 
   _detectCurrentRoom() {
@@ -5857,16 +6626,17 @@ export class FirstPersonHouseExplorer {
       const k11 = this.house.airshipK11;
       const kmh = Math.round(k11.groundSpeedKmh || 0);
       const alt = Math.round(k11.altitudeAGL || 0);
+      const fuel = Number.isFinite(k11.fuelL) ? k11.fuelL : 0;
       return {
         id: 'k11_piloting',
         code: 'K-11',
         floor: this.currentFloor,
         building: 'k11',
-        nameJp: `飛行船 K-11 操縦中 (${kmh}km/h・高度${alt}m・残${k11.fuelL.toFixed(1)}L)`,
+        nameJp: `飛行船 K-11 操縦中 (${kmh}km/h・高度${alt}m・残${fuel.toFixed(1)}L)`,
       };
     }
     if (this.drivingVehicle === 'kei') {
-      const kmh = Math.round(Math.abs(this.house.kei.speed) * 3.6);
+      const kmh = Math.round(Math.hypot(this.house.kei.velX || 0, this.house.kei.velZ || 0) * 3.6);
       return { id: 'kei_driving', code: '軽運転', floor: 1, building: 'kei', nameJp: `軽バン走行 (${kmh} km/h)` };
     }
     if (this.drivingVehicle === 'armor') {
@@ -5874,7 +6644,7 @@ export class FirstPersonHouseExplorer {
       return { id: 'armor_driving', code: '装甲RV', floor: 1, building: 'armor', nameJp: `ARMOR-155 (${kmh} km/h)` };
     }
     if (this.drivingVehicle === 'camper') {
-      const kmh = Math.round(Math.abs(this.house.camper.speed) * 3.6);
+      const kmh = Math.round(Math.hypot(this.house.camper.velX || 0, this.house.camper.velZ || 0) * 3.6);
       return { id: 'camper_driving', code: '運転中', floor: 1, building: 'camper', nameJp: `キャンピングカー走行 (${kmh} km/h)` };
     }
     if (this.activeFlight !== null) {
@@ -5984,6 +6754,16 @@ export class FirstPersonHouseExplorer {
     }
 
     if (this.currentFloor === 1 && this.activeBuilding === 'courtyard') {
+      if (this._isInSubterraneanCavern()) {
+        const asl = Math.round(TERRENO_WORLD.baseElevationASL + (this.floorY || 0));
+        return {
+          id: 'subterranean_cavern',
+          code: `EL${asl >= 0 ? `+${asl}` : asl}m`,
+          floor: 1,
+          building: 'courtyard',
+          nameJp: `地下大空洞 (${asl}m ASL)`,
+        };
+      }
       const vhPorch = queryVillageHouseAt(x, z);
       if (vhPorch) {
         return { id: vhPorch.room.id, code: vhPorch.room.code, floor: 1, building: 'courtyard', nameJp: vhPorch.room.nameJp };
@@ -5994,9 +6774,10 @@ export class FirstPersonHouseExplorer {
       const distBase = Math.hypot(x - TERRENO_WORLD.compoundCenterX, z - TERRENO_WORLD.compoundCenterZ);
       if (this.terreno && distBase > 28.0) {
         const b = this.terreno.getBiomeInfoAt(x, z);
+        const asl = Math.round(Number.isFinite(b?.asl) ? b.asl : (TERRENO_WORLD.baseElevationASL + (this.floorY || 0)));
         return {
           id: 'exterior_mountain',
-          code: `EL+${Math.round(b.asl)}m`,
+          code: `EL${asl >= 0 ? `+${asl}` : asl}m`,
           floor: 1,
           building: 'courtyard',
           nameJp: b.zoneJp,
@@ -6024,15 +6805,18 @@ export class FirstPersonHouseExplorer {
     let prev = performance.now();
     const start = prev;
     const tick = (now) => {
+      if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
+      if (!Number.isFinite(now)) return;
       const rawDtMs = Math.max(0, now - prev);
-      const dt = Math.max(0, Math.min(0.05, rawDtMs / 1000));
+      const dt = Number.isFinite(rawDtMs) ? Math.max(0, Math.min(0.05, rawDtMs / 1000)) : 0;
       const elapsed = Math.max(0, (now - start) / 1000);
       prev = now;
+      if (this._contextLost) return;
 
       this._updateMovement(dt, elapsed);
       this._updateCameraTransform(elapsed);
-      const { anyDoorAnimating, doorOpenMap, propStates } = this._updateWorldSystems(dt, elapsed);
+      const { anyDoorAnimating, doorOpenMap, propStates, deepSub } = this._updateWorldSystems(dt, elapsed);
 
       const room = this._detectCurrentRoom();
       const cameraMoved = Math.abs(this.playerPos.x - this.prevCamX) > 0.003 ||
@@ -6057,6 +6841,7 @@ export class FirstPersonHouseExplorer {
         activeBuilding: this.activeBuilding,
         inElevator: this.inElevator,
         inExtElevator: this.inExtElevator,
+        inNullElevator: this.inNullElevator,
         doorOpenMap,
         propStates,
         playerX: this.playerPos.x,
@@ -6067,7 +6852,9 @@ export class FirstPersonHouseExplorer {
         const stormInt = this.terreno && this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
         const outdoorFog = 0.00018 + stormInt * 0.0018;
         let targetFog = outdoorFog;
-        if (this.currentFloor === -40) {
+        if (deepSub) {
+          targetFog = 0.0028;
+        } else if (this.currentFloor === -40) {
           const roofOpen = this.house.nullErea ? this.house.nullErea.silo.roofProgress : 0;
           targetFog = 0.0016 * (1.0 - roofOpen) + outdoorFog * roofOpen;
         } else if (this.currentFloor < 0 || this.inElevator) {
@@ -6080,6 +6867,7 @@ export class FirstPersonHouseExplorer {
       const outdoorExp = todPreset ? todPreset.exposure : 1.12;
       let targetExposure = 1.15;
       if (this.flashlightOn) targetExposure = 1.06;
+      else if (deepSub) targetExposure = 1.22;
       else if (this.inElevator || this.inExtElevator || this.inNullElevator) targetExposure = 1.18;
       else if (this.currentFloor === -40) targetExposure = 1.18;
       else if (this.currentFloor === -3) targetExposure = 1.18;

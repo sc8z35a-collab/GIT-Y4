@@ -59,7 +59,7 @@ vec3 evalRealEngineFoliageDisplacement(vec3 worldPos, vec3 rootPos, float bendFl
   vec2 trUv = (worldPos.xz - uRealTrailBounds.xy) * uRealTrailBounds.w + 0.5;
   if (trUv.x > 0.02 && trUv.x < 0.98 && trUv.y > 0.02 && trUv.y < 0.98) {
     vec4 tr = texture2D(uRealTrailTex, trUv);
-    vec2 trailBend = (tr.rg * 2.0 - 1.0) * 1.45;
+    vec2 trailBend = clamp((tr.rg * 255.0 - 128.0) / 127.0, -1.0, 1.0) * 1.45;
     float bendMag = length(trailBend);
     disp.xz += trailBend * cantilever;
     // Arc-length preservation: bending sideways lowers leaf tip slightly (y -= 0.42 * bend^2)
@@ -78,7 +78,9 @@ vec3 evalRealEngineFoliageDisplacement(vec3 worldPos, vec3 rootPos, float bendFl
       float d = sqrt(max(d2, 0.0001));
       float push = (1.0 - smoothstep(pRad * 0.5, outerR, d)) * (outerR - d + 0.25);
       vec2 dir = dp / d;
-      vec2 wakeBias = normalize(dir + uRealPlayerVel.xz * 0.28 + vec2(0.0001));
+      vec2 wakeVec = dir + uRealPlayerVel.xz * 0.28;
+      float wakeLen = length(wakeVec);
+      vec2 wakeBias = wakeLen > 0.001 ? (wakeVec / wakeLen) : dir;
       disp.xz += wakeBias * (push * 1.18 * cantilever);
       disp.y -= min(0.45, push * 0.32) * cantilever;
     }
@@ -178,29 +180,48 @@ const _tmpInvQuat = new THREE.Quaternion();
  */
 export function vehicleLocalToWorld3D(pose, width, length, lx, ly, lz, outVec = null) {
   const target = outVec || { x: 0, y: 0, z: 0 };
-  const ox = lx - width * 0.5;
-  const oz = lz - length * 0.5;
-  _tmpEuler.set(pose.pitch || 0, pose.yaw || 0, pose.roll || 0, 'YXZ');
+  const p = pose || _zeroPose;
+  const ox = (Number.isFinite(lx) ? lx : 0) - (Number.isFinite(width) ? width : 0) * 0.5;
+  const oy = Number.isFinite(ly) ? ly : 0;
+  const oz = (Number.isFinite(lz) ? lz : 0) - (Number.isFinite(length) ? length : 0) * 0.5;
+  _tmpEuler.set(
+    Number.isFinite(p.pitch) ? p.pitch : 0,
+    Number.isFinite(p.yaw) ? p.yaw : 0,
+    Number.isFinite(p.roll) ? p.roll : 0,
+    'YXZ',
+  );
   _tmpQuat.setFromEuler(_tmpEuler);
-  _tmpVec.set(ox, ly, oz).applyQuaternion(_tmpQuat);
-  target.x = (pose.cx || 0) + _tmpVec.x;
-  target.y = (pose.y || 0) + _tmpVec.y;
-  target.z = (pose.cz || 0) + _tmpVec.z;
+  _tmpVec.set(ox, oy, oz).applyQuaternion(_tmpQuat);
+  target.x = (Number.isFinite(p.cx) ? p.cx : 0) + _tmpVec.x;
+  target.y = (Number.isFinite(p.y) ? p.y : 0) + _tmpVec.y;
+  target.z = (Number.isFinite(p.cz) ? p.cz : 0) + _tmpVec.z;
   return target;
 }
+
+const _zeroPose = { cx: 0, y: 0, cz: 0, yaw: 0, pitch: 0, roll: 0 };
 
 /**
  * Inverse 3D transform: world `(wx, wy, wz)` -> exact vehicle-local `(lx, ly, lz)`.
  */
 export function worldToVehicleLocal3D(pose, width, length, wx, wy, wz, outObj = null) {
   const target = outObj || { lx: 0, ly: 0, lz: 0 };
-  _tmpEuler.set(pose.pitch || 0, pose.yaw || 0, pose.roll || 0, 'YXZ');
+  const p = pose || _zeroPose;
+  _tmpEuler.set(
+    Number.isFinite(p.pitch) ? p.pitch : 0,
+    Number.isFinite(p.yaw) ? p.yaw : 0,
+    Number.isFinite(p.roll) ? p.roll : 0,
+    'YXZ',
+  );
   _tmpQuat.setFromEuler(_tmpEuler);
   _tmpInvQuat.copy(_tmpQuat).invert();
-  _tmpVec.set(wx - (pose.cx || 0), wy - (pose.y || 0), wz - (pose.cz || 0)).applyQuaternion(_tmpInvQuat);
-  target.lx = _tmpVec.x + width * 0.5;
+  _tmpVec.set(
+    (Number.isFinite(wx) ? wx : 0) - (Number.isFinite(p.cx) ? p.cx : 0),
+    (Number.isFinite(wy) ? wy : 0) - (Number.isFinite(p.y) ? p.y : 0),
+    (Number.isFinite(wz) ? wz : 0) - (Number.isFinite(p.cz) ? p.cz : 0),
+  ).applyQuaternion(_tmpInvQuat);
+  target.lx = _tmpVec.x + (Number.isFinite(width) ? width : 0) * 0.5;
   target.ly = _tmpVec.y;
-  target.lz = _tmpVec.z + length * 0.5;
+  target.lz = _tmpVec.z + (Number.isFinite(length) ? length : 0) * 0.5;
   return target;
 }
 
@@ -215,25 +236,38 @@ export function evalTiltedCabinFloorY(pose, width, length, lx, localFloorY, lz) 
 // REAL-WORLD CHARACTER STEEP-SLOPE COULOMB FRICTION & GRAVITY SLIDE PHYSICS
 // ============================================================================
 export function evalCharacterSlopePhysics(normal, inputDirX, inputDirZ, litho, isSprinting) {
-  const slope = normal ? normal.slope : 0.0; // tan(θ)
+  const nx = (normal && Number.isFinite(normal.x)) ? normal.x : 0.0;
+  const ny = (normal && Number.isFinite(normal.y)) ? normal.y : 1.0;
+  const nz = (normal && Number.isFinite(normal.z)) ? normal.z : 0.0;
+  const horizLen = Math.hypot(nx, nz);
+  const rawSlope = (normal && Number.isFinite(normal.slope))
+    ? normal.slope
+    : (horizLen / Math.max(1e-4, Math.abs(ny)));
+  const slope = Math.max(0.0, rawSlope); // tan(θ)
   const sinTheta = slope / Math.sqrt(1.0 + slope * slope);
   const cosTheta = 1.0 / Math.sqrt(1.0 + slope * slope);
   const slopeDeg = Math.atan(slope) * 57.2957795;
 
-  const horizLen = Math.hypot(normal.x, normal.z);
-  const downX = horizLen > 1e-4 ? normal.x / horizLen : 0.0;
-  const downZ = horizLen > 1e-4 ? normal.z / horizLen : 0.0;
+  const downX = horizLen > 1e-4 ? nx / horizLen : 0.0;
+  const downZ = horizLen > 1e-4 ? nz / horizLen : 0.0;
+
+  // Normalize non-unit input direction so uphillDot stays strictly in [-1, 1]
+  const rawInX = Number.isFinite(inputDirX) ? inputDirX : 0.0;
+  const rawInZ = Number.isFinite(inputDirZ) ? inputDirZ : 0.0;
+  const inLen = Math.hypot(rawInX, rawInZ);
+  const inX = inLen > 1e-4 ? rawInX / inLen : 0.0;
+  const inZ = inLen > 1e-4 ? rawInZ / inLen : 0.0;
 
   // uphillDot > 0 means trying to walk uphill against the slope!
-  const uphillDot = -(inputDirX * downX + inputDirZ * downZ);
+  const uphillDot = -(inX * downX + inZ * downZ);
 
   // Surface-dependent shoe friction coefficient μ (loose ochre scree & wet peat are much slicker!)
-  const screeFactor = litho ? Math.max(litho.ochre || 0, (litho.peat || 0) * 0.85) : 0.0;
+  const screeFactor = litho ? Math.max(0, Math.min(1, Math.max(litho.ochre || 0, (litho.peat || 0) * 0.85))) : 0.0;
   const muShoe = 0.78 - screeFactor * 0.16; // ~0.78 rock/soil -> ~0.62 loose scree/mud
 
   // 1. Speed scaling by real human uphill biomechanics
   let speedMul = 1.0;
-  let allowSprint = isSprinting;
+  let allowSprint = Boolean(isSprinting);
   let allowClimbUphill = true;
   let slideAccel = 0.0;
 
@@ -277,6 +311,7 @@ export function evalCharacterSlopePhysics(normal, inputDirX, inputDirZ, litho, i
 // ============================================================================
 export function evalSurfaceFriction(biomeInfo, stormWet = 0.0) {
   if (!biomeInfo) return 0.82;
+  const wet = Number.isFinite(stormWet) ? Math.max(0, Math.min(1, stormWet)) : 0.0;
   let mu = 0.84; // Forest humus / dry soil
   if (biomeInfo.inRiver) mu = 0.56;
   else if (biomeInfo.asl > 1650) mu = 0.32; // Alpine snow / ice!
@@ -285,14 +320,16 @@ export function evalSurfaceFriction(biomeInfo, stormWet = 0.0) {
     else if (biomeInfo.litho.ochre > 0.50) mu = 0.62;
     else if (biomeInfo.litho.volcanic > 0.45 || biomeInfo.slope > 0.45) mu = 0.90; // High-grip rough granite/basalt
   }
-  return Math.max(0.22, mu * (1.0 - stormWet * 0.24));
+  return Math.max(0.22, mu * (1.0 - wet * 0.24));
 }
 
 /**
- * International Standard Atmosphere air density ratio ρ(h)/ρ₀ across [-500m .. +3,200m] ASL.
+ * International Standard Atmosphere air density ratio ρ(h)/ρ₀ across [-2,000m .. +12,000m] ASL.
  */
 export function evalAirDensityRatio(aslMeters) {
-  return Math.exp(-aslMeters / 8500.0);
+  if (!Number.isFinite(aslMeters)) return 1.0;
+  const clamped = Math.max(-2000.0, Math.min(12000.0, aslMeters));
+  return Math.exp(-clamped / 8500.0);
 }
 
 // ============================================================================
@@ -303,7 +340,8 @@ export function evalAirDensityRatio(aslMeters) {
  * to 0.0001 m (0.1 mm) precision! Captures buttress root flare, natural taper & gnarls 1:1.
  */
 export function measureExactTrunkProfileLUT(trunkGeo, slices = 16) {
-  const lut = new Float32Array(slices);
+  const nSlices = Math.max(2, Math.floor(Number.isFinite(slices) ? slices : 16));
+  const lut = new Float32Array(nSlices);
   if (!trunkGeo || !trunkGeo.attributes?.position) {
     lut.fill(0.036);
     return lut;
@@ -312,12 +350,11 @@ export function measureExactTrunkProfileLUT(trunkGeo, slices = 16) {
   // Measure main trunk radii across normalized height bands y ∈ [0.0 .. 0.45] (human & vehicle contact zone!)
   // Ignore high wide canopy limbs (y > 0.45) so trunk collision matches exact standing bole!
   const yMaxMeasure = 0.48;
-  for (let s = 0; s < slices; s++) {
-    const yLo = (s / slices) * yMaxMeasure - 0.04;
-    const yHi = ((s + 1) / slices) * yMaxMeasure + 0.04;
+  for (let s = 0; s < nSlices; s++) {
+    const yLo = (s / nSlices) * yMaxMeasure - 0.04;
+    const yHi = ((s + 1) / nSlices) * yMaxMeasure + 0.04;
     let maxR = 0.0;
     let count = 0;
-    let sumR = 0.0;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
       if (y < yLo || y > yHi) continue;
@@ -325,9 +362,8 @@ export function measureExactTrunkProfileLUT(trunkGeo, slices = 16) {
       const z = pos.getZ(i);
       const r = Math.sqrt(x * x + z * z);
       // Exclude flared outlying branch limbs far from bole axis
-      if (r < 0.16) {
+      if (Number.isFinite(r) && r < 0.16) {
         if (r > maxR) maxR = r;
-        sumR += r;
         count++;
       }
     }
@@ -341,21 +377,32 @@ export function measureExactTrunkProfileLUT(trunkGeo, slices = 16) {
  * at world contact height `contactY`!
  */
 export function evalExactTrunkAtHeight(col, contactY) {
-  const hTree = col.height || 18.0;
-  const relY = Math.max(0.0, contactY - (col.baseY ?? 0.0));
+  if (!col) return { cx: 0, cz: 0, r: 0.25 };
+  const hTree = (Number.isFinite(col.height) && col.height > 0) ? col.height : 18.0;
+  const baseY = Number.isFinite(col.baseY) ? col.baseY : 0.0;
+  const safeContactY = Number.isFinite(contactY) ? contactY : baseY;
+  const relY = Math.max(0.0, safeContactY - baseY);
   const yNorm = Math.min(0.479, relY / Math.max(1.0, hTree));
   const lut = col.trunkLut;
-  let unitR = col.r;
-  if (lut) {
-    const f = (yNorm / 0.48) * (lut.length - 1);
-    const i0 = Math.max(0, Math.min(lut.length - 2, f | 0));
-    const t = f - i0;
-    const rNorm = lut[i0] * (1.0 - t) + lut[i0 + 1] * t;
-    unitR = rNorm * (col.radScale || hTree);
+  let unitR = Number.isFinite(col.r) ? col.r : 0.25;
+  if (lut && lut.length > 0) {
+    let rNorm;
+    if (lut.length === 1) {
+      rNorm = lut[0];
+    } else {
+      const f = (yNorm / 0.48) * (lut.length - 1);
+      const i0 = Math.max(0, Math.min(lut.length - 2, f | 0));
+      const t = Math.max(0, Math.min(1, f - i0));
+      rNorm = lut[i0] * (1.0 - t) + lut[i0 + 1] * t;
+    }
+    const scale = (Number.isFinite(col.radScale) && col.radScale > 0) ? col.radScale : hTree;
+    if (Number.isFinite(rNorm)) {
+      unitR = Math.max(0.01, rNorm * scale);
+    }
   }
   // Exact leaning trunk centerline offset at height `relY`!
-  const cx = col.x + (col.leanDirX || 0.0) * relY;
-  const cz = col.z + (col.leanDirZ || 0.0) * relY;
+  const cx = (Number.isFinite(col.x) ? col.x : 0) + (Number.isFinite(col.leanDirX) ? col.leanDirX : 0.0) * relY;
+  const cz = (Number.isFinite(col.z) ? col.z : 0) + (Number.isFinite(col.leanDirZ) ? col.leanDirZ : 0.0) * relY;
   return { cx, cz, r: unitR };
 }
 
@@ -367,14 +414,20 @@ export function createRealEngine() {
   const TRAIL_SPAN = 32.0; // 32m × 32m window around player -> 0.25m/texel crisp bend trail!
   const TRAIL_N = TRAIL_RES * TRAIL_RES;
 
-  // Float32 harmonic oscillator state per texel: bendX, bendZ, velX, velZ
-  const bendX = new Float32Array(TRAIL_N);
-  const bendZ = new Float32Array(TRAIL_N);
-  const velX = new Float32Array(TRAIL_N);
-  const velZ = new Float32Array(TRAIL_N);
+  // Float32 harmonic oscillator state per texel: bendX, bendZ, velX, velZ (with preallocated ping-pong buffers)
+  let bendX = new Float32Array(TRAIL_N);
+  let bendZ = new Float32Array(TRAIL_N);
+  let velX = new Float32Array(TRAIL_N);
+  let velZ = new Float32Array(TRAIL_N);
+  let scratchBendX = new Float32Array(TRAIL_N);
+  let scratchBendZ = new Float32Array(TRAIL_N);
+  let scratchVelX = new Float32Array(TRAIL_N);
+  let scratchVelZ = new Float32Array(TRAIL_N);
   // Sparse active cell list so idle texels cost ZERO CPU cycles (< 0.04ms/frame!)
-  const activeFlags = new Uint8Array(TRAIL_N);
-  const activeList = new Int32Array(TRAIL_N);
+  let activeFlags = new Uint8Array(TRAIL_N);
+  let scratchActiveFlags = new Uint8Array(TRAIL_N);
+  let activeList = new Int32Array(TRAIL_N);
+  let scratchActiveList = new Int32Array(TRAIL_N);
   let activeCount = 0;
 
   const trailRGBA = new Uint8Array(TRAIL_N * 4);
@@ -413,6 +466,11 @@ export function createRealEngine() {
 
   let lastFoliageContactEnergy = 0.0;
 
+  function encodeBendByte(val) {
+    const clamped = val < -1.0 ? -1.0 : (val > 1.0 ? 1.0 : val);
+    return Math.max(1, Math.min(255, Math.round(clamped * 127.0) + 128));
+  }
+
   function markActive(idx) {
     if (!activeFlags[idx]) {
       activeFlags[idx] = 1;
@@ -421,6 +479,10 @@ export function createRealEngine() {
   }
 
   function stampImpulse(wx, wz, radius, vx, vz, strength) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz) || !Number.isFinite(radius) || radius <= 0.01) return;
+    if (!Number.isFinite(strength) || strength <= 0) return;
+    const safeVx = Number.isFinite(vx) ? vx : 0;
+    const safeVz = Number.isFinite(vz) ? vz : 0;
     const gxC = ((wx - centerWorldX) / TRAIL_SPAN + 0.5) * TRAIL_RES;
     const gzC = ((wz - centerWorldZ) / TRAIL_SPAN + 0.5) * TRAIL_RES;
     const radCells = Math.ceil(radius / cellSize);
@@ -431,9 +493,9 @@ export function createRealEngine() {
     if (x0 > x1 || z0 > z1) return;
 
     const r2Max = radius * radius;
-    const spd = Math.hypot(vx, vz);
-    const fwdX = spd > 0.1 ? vx / spd : 0.0;
-    const fwdZ = spd > 0.1 ? vz / spd : 0.0;
+    const spd = Math.hypot(safeVx, safeVz);
+    const fwdX = spd > 0.1 ? safeVx / spd : 0.0;
+    const fwdZ = spd > 0.1 ? safeVz / spd : 0.0;
 
     for (let gz = z0; gz <= z1; gz++) {
       const cellZ = centerWorldZ + ((gz + 0.5) / TRAIL_RES - 0.5) * TRAIL_SPAN;
@@ -444,8 +506,10 @@ export function createRealEngine() {
         const dx = cellX - wx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2Max) continue;
-        const d = Math.sqrt(d2) + 0.001;
-        const fall = 1.0 - d / radius;
+        const rawD = Math.sqrt(d2);
+        const fall = Math.max(0.0, 1.0 - rawD / radius);
+        if (fall <= 0.0) continue;
+        const d = rawD + 0.001;
         const idx = row + gx;
         // Part sideways radially + sweep forward in travel wake!
         const pushX = (dx / d) * 0.72 + fwdX * 0.52;
@@ -461,6 +525,7 @@ export function createRealEngine() {
   }
 
   function shiftTrailWindow(newCx, newCz) {
+    if (!Number.isFinite(newCx) || !Number.isFinite(newCz)) return;
     const stepX = Math.round((newCx - centerWorldX) / cellSize);
     const stepZ = Math.round((newCz - centerWorldZ) / cellSize);
     if (stepX === 0 && stepZ === 0) return;
@@ -469,49 +534,77 @@ export function createRealEngine() {
     centerWorldZ += stepZ * cellSize;
     uniforms.uRealTrailBounds.value.set(centerWorldX, centerWorldZ, TRAIL_SPAN, 1.0 / TRAIL_SPAN);
 
-    // Fast clean shift only if active cells exist
+    // Fast zero-allocation shift only if active cells exist
     if (activeCount === 0) return;
-    const nx = new Float32Array(TRAIL_N);
-    const nz = new Float32Array(TRAIL_N);
-    const nvx = new Float32Array(TRAIL_N);
-    const nvz = new Float32Array(TRAIL_N);
+
     const oldCount = activeCount;
-    activeCount = 0;
+    let nextCount = 0;
+
+    // Pass 1: Clear old RGBA texels & copy surviving active cells into separate scratch buffers (zero aliasing!)
     for (let k = 0; k < oldCount; k++) {
       const idx = activeList[k];
+      const bx = bendX[idx];
+      const bz = bendZ[idx];
+      const vx = velX[idx];
+      const vz = velZ[idx];
+      bendX[idx] = 0; bendZ[idx] = 0; velX[idx] = 0; velZ[idx] = 0;
       activeFlags[idx] = 0;
+      const o4 = idx << 2;
+      trailRGBA[o4] = 128;
+      trailRGBA[o4 + 1] = 128;
+
       const ox = idx & 127;
       const oz = idx >> 7;
       const tx = ox - stepX;
       const tz = oz - stepZ;
-      const o4 = idx << 2;
-      trailRGBA[o4] = 128; trailRGBA[o4 + 1] = 128;
       if (tx >= 1 && tx < TRAIL_RES - 1 && tz >= 1 && tz < TRAIL_RES - 1) {
         const nIdx = (tz << 7) | tx;
-        nx[nIdx] = bendX[idx];
-        nz[nIdx] = bendZ[idx];
-        nvx[nIdx] = velX[idx];
-        nvz[nIdx] = velZ[idx];
-        markActive(nIdx);
+        scratchBendX[nIdx] = bx;
+        scratchBendZ[nIdx] = bz;
+        scratchVelX[nIdx] = vx;
+        scratchVelZ[nIdx] = vz;
+        if (!scratchActiveFlags[nIdx]) {
+          scratchActiveFlags[nIdx] = 1;
+          scratchActiveList[nextCount++] = nIdx;
+        }
       }
     }
-    bendX.set(nx); bendZ.set(nz); velX.set(nvx); velZ.set(nvz);
+
+    // Pass 2: Swap ping-pong buffers & write shifted texels back to trailRGBA immediately
+    const tmpBX = bendX; bendX = scratchBendX; scratchBendX = tmpBX;
+    const tmpBZ = bendZ; bendZ = scratchBendZ; scratchBendZ = tmpBZ;
+    const tmpVX = velX; velX = scratchVelX; scratchVelX = tmpVX;
+    const tmpVZ = velZ; velZ = scratchVelZ; scratchVelZ = tmpVZ;
+    const tmpFlags = activeFlags; activeFlags = scratchActiveFlags; scratchActiveFlags = tmpFlags;
+    const tmpList = activeList; activeList = scratchActiveList; scratchActiveList = tmpList;
+    activeCount = nextCount;
+
+    for (let k = 0; k < activeCount; k++) {
+      const nIdx = activeList[k];
+      const n4 = nIdx << 2;
+      trailRGBA[n4] = encodeBendByte(bendX[nIdx]);
+      trailRGBA[n4 + 1] = encodeBendByte(bendZ[nIdx]);
+    }
+    trailTexture.needsUpdate = true;
   }
 
   /**
    * Step REAL ENGINE physics state once per frame (< 0.08 ms!).
    */
   function update(dt, state) {
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    const px = state.playerX ?? 0;
-    const py = state.playerY ?? 0;
-    const pz = state.playerZ ?? 0;
-    const pvx = state.playerVx ?? 0;
-    const pvz = state.playerVz ?? 0;
+    if (!state) return;
+    const safeDt = Number.isFinite(dt) ? Math.min(0.05, Math.max(0.001, dt)) : 0.016;
+    const px = Number.isFinite(state.playerX) ? state.playerX : 0;
+    const py = Number.isFinite(state.playerY) ? state.playerY : 0;
+    const pz = Number.isFinite(state.playerZ) ? state.playerZ : 0;
+    const pvx = Number.isFinite(state.playerVx) ? state.playerVx : 0;
+    const pvz = Number.isFinite(state.playerVz) ? state.playerVz : 0;
+    const pRad = Number.isFinite(state.playerRadius) ? state.playerRadius : 0.44;
+    const pHeight = Number.isFinite(state.playerHeight) ? state.playerHeight : 1.72;
 
     // 1. Update player capsule uniform & trail center
-    uniforms.uRealPlayerPosRad.value.set(px, py, pz, state.playerRadius ?? 0.44);
-    uniforms.uRealPlayerVel.value.set(pvx, 0, pvz, state.playerHeight ?? 1.72);
+    uniforms.uRealPlayerPosRad.value.set(px, py, pz, pRad);
+    uniforms.uRealPlayerVel.value.set(pvx, 0, pvz, pHeight);
 
     if (Math.abs(px - centerWorldX) > 2.0 || Math.abs(pz - centerWorldZ) > 2.0) {
       shiftTrailWindow(px, pz);
@@ -532,39 +625,61 @@ export function createRealEngine() {
     let contactEnergy = (!state.inVehicle && pSpd > 0.4) ? pSpd * 0.25 : 0.0;
     for (let i = 0; i < 5; i++) {
       const v = vehicles[i];
-      if (!v || !v.pose) {
+      if (!v || !v.pose || !Number.isFinite(v.pose.cx) || !Number.isFinite(v.pose.cz)) {
         obbPosArr[i].w = 0.0;
         continue;
       }
       const p = v.pose;
-      _tmpEuler.set(p.pitch || 0, p.yaw || 0, p.roll || 0, 'YXZ');
+      const halfW = Number.isFinite(v.halfW) ? v.halfW : 1.2;
+      const halfH = Number.isFinite(v.halfH) ? v.halfH : 1.5;
+      const halfL = Number.isFinite(v.halfL) ? v.halfL : 2.5;
+      _tmpEuler.set(
+        Number.isFinite(p.pitch) ? p.pitch : 0,
+        Number.isFinite(p.yaw) ? p.yaw : 0,
+        Number.isFinite(p.roll) ? p.roll : 0,
+        'YXZ',
+      );
       _tmpQuat.setFromEuler(_tmpEuler);
 
       const axR = _tmpVec.set(1, 0, 0).applyQuaternion(_tmpQuat);
-      obbRightArr[i].set(axR.x, axR.y, axR.z, v.halfW);
+      obbRightArr[i].set(axR.x, axR.y, axR.z, halfW);
       const axU = _tmpVec.set(0, 1, 0).applyQuaternion(_tmpQuat);
-      obbUpArr[i].set(axU.x, axU.y, axU.z, v.halfH);
+      const upX = axU.x, upY = axU.y, upZ = axU.z;
+      obbUpArr[i].set(upX, upY, upZ, halfH);
       const axF = _tmpVec.set(0, 0, -1).applyQuaternion(_tmpQuat);
-      obbFwdArr[i].set(axF.x, axF.y, axF.z, v.halfL);
+      const fwdX = axF.x, fwdY = axF.y, fwdZ = axF.z;
+      obbFwdArr[i].set(fwdX, fwdY, fwdZ, halfL);
 
-      // OBB geometric center shifted vertically by halfH above chassis base Y!
-      const cy = (p.y || 0) + (v.centerOffsetY ?? v.halfH);
-      obbPosArr[i].set(p.cx, cy, p.cz, 1.0);
+      // OBB geometric center shifted along the vehicle's rotated local UP axis (exact on steep slopes!)
+      const cOffY = Number.isFinite(v.centerOffsetY) ? v.centerOffsetY : halfH;
+      const baseY = Number.isFinite(p.y) ? p.y : 0;
+      obbPosArr[i].set(
+        p.cx + upX * cOffY,
+        baseY + upY * cOffY,
+        p.cz + upZ * cOffY,
+        1.0,
+      );
 
-      const vSpd = Math.abs(v.speed || 0);
-      const vx = axF.x * (v.speed || 0);
-      const vz = axF.z * (v.speed || 0);
-      obbVelArr[i].set(vx, 0, vz, vSpd);
+      const signedSpd = Number.isFinite(v.speed) ? v.speed : 0;
+      const vSpd = Math.abs(signedSpd);
+      const vx = fwdX * signedSpd;
+      const vy = fwdY * signedSpd;
+      const vz = fwdZ * signedSpd;
+      obbVelArr[i].set(vx, vy, vz, vSpd);
 
       if (vSpd > 0.3 && Math.hypot(p.cx - centerWorldX, p.cz - centerWorldZ) < TRAIL_SPAN * 0.55) {
-        stampImpulse(p.cx, p.cz, Math.max(v.halfW, v.halfL * 0.72) + 0.65, vx, vz, Math.min(7.0, vSpd * 1.4) * safeDt * 22.0);
+        stampImpulse(p.cx, p.cz, Math.max(halfW, halfL * 0.72) + 0.65, vx, vz, Math.min(7.0, vSpd * 1.4) * safeDt * 22.0);
         contactEnergy = Math.max(contactEnergy, Math.min(1.0, vSpd / 12.0));
       }
     }
 
     // 3. K-11 Airship Rotor Downwash
-    if (state.k11 && state.k11.active) {
-      uniforms.uRealK11Downwash.value.set(state.k11.x, state.k11.y, state.k11.z, state.k11.downwash ?? 1.0);
+    if (
+      state.k11 && state.k11.active &&
+      Number.isFinite(state.k11.x) && Number.isFinite(state.k11.y) && Number.isFinite(state.k11.z)
+    ) {
+      const dw = Number.isFinite(state.k11.downwash) ? Math.max(0, state.k11.downwash) : 1.0;
+      uniforms.uRealK11Downwash.value.set(state.k11.x, state.k11.y, state.k11.z, dw);
     } else {
       uniforms.uRealK11Downwash.value.w = 0.0;
     }
@@ -595,7 +710,8 @@ export function createRealEngine() {
       }
 
       const o4 = idx << 2;
-      if (m2 + (vx * vx + vz * vz) * 0.04 < 0.00025) {
+      const energy = m2 + (vx * vx + vz * vz) * 0.04;
+      if (!Number.isFinite(energy) || energy < 0.00025) {
         bendX[idx] = 0; bendZ[idx] = 0; velX[idx] = 0; velZ[idx] = 0;
         activeFlags[idx] = 0;
         trailRGBA[o4] = 128;
@@ -603,8 +719,8 @@ export function createRealEngine() {
         dirtyTex = true;
       } else {
         bendX[idx] = bx; bendZ[idx] = bz; velX[idx] = vx; velZ[idx] = vz;
-        trailRGBA[o4] = ((bx * 0.5 + 0.5) * 255.0 + 0.5) | 0;
-        trailRGBA[o4 + 1] = ((bz * 0.5 + 0.5) * 255.0 + 0.5) | 0;
+        trailRGBA[o4] = encodeBendByte(bx);
+        trailRGBA[o4 + 1] = encodeBendByte(bz);
         activeList[writeIdx++] = idx;
         dirtyTex = true;
       }
@@ -614,11 +730,20 @@ export function createRealEngine() {
     lastFoliageContactEnergy = contactEnergy;
   }
 
+  function dispose() {
+    activeCount = 0;
+    bendX.fill(0); bendZ.fill(0); velX.fill(0); velZ.fill(0);
+    activeFlags.fill(0);
+    scratchActiveFlags.fill(0);
+    trailTexture.dispose();
+  }
+
   return {
     uniforms,
     trailTexture,
     update,
     stampImpulse,
+    dispose,
     getActiveTrailCells: () => activeCount,
     getFoliageContactEnergy: () => lastFoliageContactEnergy,
     vehicleLocalToWorld3D,
