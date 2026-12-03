@@ -87,61 +87,76 @@ function dilateTransparentRgbFast(imageData) {
   const total = w * h;
   const srcA = new Uint8Array(total);
 
-  // Compute exact per-subcell average opaque RGB across the 8×8 sub-grid (covers all 16 flora cells + 4 understory sub-cells!)
-  // Eliminates green mipmap halos on pink Sakura, gold Ginkgo, crimson Maple, lilac Wisteria & scarlet Rowan!
-  const GRID = 8;
-  const cellR = new Float64Array(GRID * GRID);
-  const cellG = new Float64Array(GRID * GRID);
-  const cellB = new Float64Array(GRID * GRID);
-  const cellN = new Uint32Array(GRID * GRID);
-  const invW = GRID / w;
-  const invH = GRID / h;
+  // Exact atlas cell layout: 4×4 main cells (512×512 on 2048px atlas), except cell (col=3, row=1)
+  // which packs 4 understory sub-cells (fern, sasa, shrub, grass) in a 2×2 sub-grid (256×256 each).
+  // Total 19 disjoint regions (0..15 main cells + 16..18 extra understory sub-cells) -> ZERO cross-cell bleed
+  // and ZERO hardcoded-green fallback corners on Sakura / Ginkgo / Maple / Wisteria!
+  const cellW = w >> 2;
+  const cellH = h >> 2;
+  const subW = cellW >> 1;
+  const subH = cellH >> 1;
+  const NUM_REGIONS = 19;
+
+  const regionOf = (x, y) => {
+    const cx = Math.min(3, (x / cellW) | 0);
+    const cy = Math.min(3, (y / cellH) | 0);
+    if (cx === 3 && cy === 1) {
+      const sx = Math.min(1, ((x - cx * cellW) / subW) | 0);
+      const sy = Math.min(1, ((y - cy * cellH) / subH) | 0);
+      const subIdx = sy * 2 + sx;
+      return subIdx === 0 ? 7 : (15 + subIdx); // 7, 16, 17, 18
+    }
+    return cy * 4 + cx;
+  };
+
+  const cellR = new Float64Array(NUM_REGIONS);
+  const cellG = new Float64Array(NUM_REGIONS);
+  const cellB = new Float64Array(NUM_REGIONS);
+  const cellN = new Uint32Array(NUM_REGIONS);
 
   for (let y = 0; y < h; y++) {
-    const cy = Math.min(GRID - 1, (y * invH) | 0);
     const row = y * w;
     for (let x = 0; x < w; x++) {
       const idx = row + x;
       const o4 = idx << 2;
       if (data[o4 + 3] > 20) {
         srcA[idx] = 1;
-        const ci = cy * GRID + Math.min(GRID - 1, (x * invW) | 0);
-        cellR[ci] += data[o4];
-        cellG[ci] += data[o4 + 1];
-        cellB[ci] += data[o4 + 2];
-        cellN[ci]++;
+        const ri = regionOf(x, y);
+        cellR[ri] += data[o4];
+        cellG[ri] += data[o4 + 1];
+        cellB[ri] += data[o4 + 2];
+        cellN[ri]++;
       }
     }
   }
 
-  const avgR = new Uint8Array(GRID * GRID);
-  const avgG = new Uint8Array(GRID * GRID);
-  const avgB = new Uint8Array(GRID * GRID);
-  for (let ci = 0; ci < GRID * GRID; ci++) {
-    if (cellN[ci] > 0) {
-      avgR[ci] = Math.round(cellR[ci] / cellN[ci]);
-      avgG[ci] = Math.round(cellG[ci] / cellN[ci]);
-      avgB[ci] = Math.round(cellB[ci] / cellN[ci]);
+  const avgR = new Uint8Array(NUM_REGIONS);
+  const avgG = new Uint8Array(NUM_REGIONS);
+  const avgB = new Uint8Array(NUM_REGIONS);
+  for (let ri = 0; ri < NUM_REGIONS; ri++) {
+    if (cellN[ri] > 0) {
+      avgR[ri] = Math.round(cellR[ri] / cellN[ri]);
+      avgG[ri] = Math.round(cellG[ri] / cellN[ri]);
+      avgB[ri] = Math.round(cellB[ri] / cellN[ri]);
     } else {
-      avgR[ci] = 92; avgG[ci] = 128; avgB[ci] = 68;
+      avgR[ri] = 92; avgG[ri] = 128; avgB[ri] = 68;
     }
   }
 
   for (let y = 0; y < h; y++) {
-    const cy = Math.min(GRID - 1, (y * invH) | 0);
     const row = y * w;
     for (let x = 0; x < w; x++) {
       const idx = row + x;
       if (srcA[idx]) continue;
-      const ci = cy * GRID + Math.min(GRID - 1, (x * invW) | 0);
+      const ri = regionOf(x, y);
       const o4 = idx << 2;
-      data[o4] = avgR[ci];
-      data[o4 + 1] = avgG[ci];
-      data[o4 + 2] = avgB[ci];
+      data[o4] = avgR[ri];
+      data[o4 + 1] = avgG[ri];
+      data[o4 + 2] = avgB[ri];
     }
   }
 
-  // 2-pass 4-neighbor RGB frontier bleed right around opaque silhouettes (staying inside cell bounds!)
+  // 2-pass 4-neighbor RGB frontier bleed strictly confined within each cell/sub-cell boundary!
   const filled = new Uint8Array(srcA);
   for (let pass = 0; pass < 2; pass++) {
     const nextFilled = new Uint8Array(filled);
@@ -150,13 +165,14 @@ function dilateTransparentRgbFast(imageData) {
       for (let x = 1; x < w - 1; x++) {
         const idx = row + x;
         if (filled[idx]) continue;
+        const ri = regionOf(x, y);
         const n0 = idx - 1, n1 = idx + 1, n2 = idx - w, n3 = idx + w;
-        if ((filled[n0] | filled[n1] | filled[n2] | filled[n3]) === 0) continue;
         let rS = 0, gS = 0, bS = 0, cnt = 0;
-        if (filled[n0]) { const p = n0 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-        if (filled[n1]) { const p = n1 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-        if (filled[n2]) { const p = n2 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-        if (filled[n3]) { const p = n3 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n0] && regionOf(x - 1, y) === ri) { const p = n0 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n1] && regionOf(x + 1, y) === ri) { const p = n1 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n2] && regionOf(x, y - 1) === ri) { const p = n2 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n3] && regionOf(x, y + 1) === ri) { const p = n3 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (cnt === 0) continue;
         const o4 = idx << 2;
         data[o4] = (rS / cnt) | 0;
         data[o4 + 1] = (gS / cnt) | 0;
@@ -886,9 +902,11 @@ export function getMasterBotanicalAtlas() {
 
   const img = ctx.getImageData(0, 0, W, H);
   dilateTransparentRgbFast(img);
-  ctx.putImageData(img, 0, 0);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  // Upload directly as unpremultiplied DataTexture (Canvas2D putImageData + CanvasTexture premultiplies alpha=0 RGB back to black!)
+  const rawBytes = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+  const tex = new THREE.DataTexture(rawBytes, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.flipY = true;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.generateMipmaps = true;
@@ -970,14 +988,18 @@ export function getBirchBarkTexture() {
   ctx.fillRect(0, 0, size, size);
   for (let i = 0; i < 60; i++) {
     const shade = 214 + ((rng() * 28) | 0);
+    const y = rng() * size, h = 1.5 + rng() * 4;
     ctx.fillStyle = `rgba(${shade},${shade - 3},${shade - 9},0.42)`;
-    ctx.fillRect(0, rng() * size, size, 1.5 + rng() * 4);
+    ctx.fillRect(0, y, size, h);
+    if (y + h > size) ctx.fillRect(0, y - size, size, h);
   }
   for (let i = 0; i < 160; i++) {
     const x = rng() * size, y = rng() * size, w = 4 + rng() * 16, h = 1.0 + rng() * 1.6;
     ctx.fillStyle = rng() < 0.72 ? 'rgba(46, 42, 38, 0.84)' : 'rgba(98, 72, 50, 0.65)';
     ctx.fillRect(x, y, w, h);
     if (x + w > size) ctx.fillRect(x - size, y, w, h);
+    if (y + h > size) ctx.fillRect(x, y - size, w, h);
+    if (x + w > size && y + h > size) ctx.fillRect(x - size, y - size, w, h);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
@@ -1059,6 +1081,8 @@ export function getSakuraBarkTexture() {
     ctx.fillStyle = rng() < 0.65 ? 'rgba(166, 124, 102, 0.74)' : 'rgba(34, 22, 18, 0.72)';
     ctx.fillRect(x, y, w, h);
     if (x + w > size) ctx.fillRect(x - size, y, w, h);
+    if (y + h > size) ctx.fillRect(x, y - size, w, h);
+    if (x + w > size && y + h > size) ctx.fillRect(x - size, y - size, w, h);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;

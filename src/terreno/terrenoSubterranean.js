@@ -234,6 +234,18 @@ function buildNaturalSubterraneanPortalMesh(portal, surfaceY, geomorph) {
   const positions = [];
   const indices = [];
 
+  // Pre-sample real terrain elevation around the surface mouth rim so each column descends monotonically (ZERO upward rim folds!)
+  const rimGroundY = new Float32Array(segR + 1);
+  const hasTerrainH = Boolean(geomorph && typeof geomorph.getTerrainHeightAt === 'function');
+  const rimSec0 = evalPortalSection(portal, surfaceY, 0.0);
+  const rimR0 = Math.max(12.0, portal.radius * 0.99);
+  for (let ir = 0; ir <= segR; ir++) {
+    const a = (ir === segR ? 0.0 : (ir / segR) * Math.PI * 2.0);
+    const rx = rimSec0.cx + Math.cos(a) * rimR0;
+    const rz = rimSec0.cz + Math.sin(a) * rimR0;
+    rimGroundY[ir] = hasTerrainH ? geomorph.getTerrainHeightAt(rx, rz) : surfaceY;
+  }
+
   for (let iy = 0; iy <= segH; iy++) {
     const t = iy / segH; // 0 = surface rim -> 1 = deepest abyssal hall (-1,900m!)
     const sec = evalPortalSection(portal, surfaceY, t);
@@ -246,7 +258,8 @@ function buildNaturalSubterraneanPortalMesh(portal, surfaceY, geomorph) {
       // Organic rock fracture wall displacement damped smoothly to 0 at mouth rim (ZERO terrain cutout gaps!)
       const n1 = fastNoiseLUT(ca * 2.4 + t * 14.0 + portal.x * 0.01, sa * 2.4 + t * 14.0) - 0.5;
       const n2 = fastNoiseLUT(ca * 5.8 - t * 28.0, sa * 5.8 + t * 24.0) - 0.5;
-      const spiralPhase = (a + t * Math.PI * 16.0) % (Math.PI * 2.0);
+      // Match physics spiral handedness: increasing t (descending) advances ledge along +a!
+      const spiralPhase = ((a - t * Math.PI * 16.0) % (Math.PI * 2.0) + Math.PI * 2.0) % (Math.PI * 2.0);
       const ledgeIndent = Math.exp(-Math.pow((spiralPhase - Math.PI) * 1.8, 2.0)) * 6.5 * (1.0 - Math.pow(t, 6.0));
       const wallReliefScale = 1.0 - rimFactor;
       let r = Math.max(12.0, sec.baseRad * (1.0 + (n1 * 0.34 + n2 * 0.14) * wallReliefScale) - ledgeIndent * wallReliefScale);
@@ -258,12 +271,11 @@ function buildNaturalSubterraneanPortalMesh(portal, surfaceY, geomorph) {
 
       const vx = sec.cx + ca * r;
       const vz = sec.cz + sa * r;
-      // Conform top mouth rim smoothly to real sloped surface terrain (ZERO +60m floating cliff cylinder!)
-      let vy = sec.wy;
-      if (rimFactor > 0.001 && geomorph && typeof geomorph.getTerrainHeightAt === 'function') {
-        const groundAtRim = geomorph.getTerrainHeightAt(vx, vz);
-        vy = vy * (1.0 - rimFactor) + (groundAtRim + 0.55) * rimFactor;
-      }
+      // Conform top mouth rim to real sloped terrain while guaranteeing strictly monotonic descent on downhill sides!
+      const rimCapY = rimGroundY[ir] + 0.55;
+      const rimAnchoredY = rimCapY - t * totalDrop;
+      let vy = sec.wy * (1.0 - rimFactor) + rimAnchoredY * rimFactor;
+      if (iy > 0 && vy > rimCapY) vy = rimCapY;
 
       positions.push(vx, vy, vz);
     }
@@ -344,7 +356,7 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
     side: THREE.DoubleSide,
   });
 
-  // Lazily construct each portal cavern mesh ONLY when player approaches within 420m (0ms startup boot cost!)
+  // Lazily construct each portal cavern mesh ONLY when player approaches within visibility radius (0ms startup boot cost!)
   const portalStates = SUBTERRANEAN_PORTALS.map((p) => ({
     portal: p,
     surfaceY: geomorph.getTerrainHeightAt(p.x, p.z),
@@ -384,11 +396,14 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
 
   function evalSubterraneanElevation(wx, wz, currentLocalY) {
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return null;
-    const hit = findPortalNear(wx, wz, 150.0);
+    const hit = findPortalNear(wx, wz, 165.0);
     if (!hit) return null;
     const p = hit.portal;
     const surfY = hit.surfaceY;
-    const curY = Number.isFinite(currentLocalY) ? currentLocalY : surfY;
+    const localSurfaceY = geomorph && typeof geomorph.getTerrainHeightAt === 'function'
+      ? geomorph.getTerrainHeightAt(wx, wz)
+      : surfY;
+    const curY = Number.isFinite(currentLocalY) ? currentLocalY : localSurfaceY;
     const targetFloorLocalY = p.targetDepthM - TERRENO_WORLD.baseElevationASL;
     const totalDrop = Math.max(120.0, surfY - targetFloorLocalY);
     const depthFrac = clamp01((surfY - curY) / totalDrop);
@@ -399,27 +414,30 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
     const angle = Math.atan2(dz, dx);
     const dDrifted = Math.hypot(dx, dz);
     const dMouth = hit.dist;
-    const alreadyUnderground = curY < surfY - 2.0 && dDrifted <= sec.baseRad + 14.0;
+    // Compare against BOTH local overhead terrain and portal-center surfY (never drops outdoor downhill walkers!),
+    // and expand alcove containment beyond 1.24*baseRad wall noise so alcoves never teleport players back to surface!
+    const maxCavernRad = Math.max(sec.baseRad * 1.26, sec.baseRad + 18.0);
+    const alreadyUnderground = curY < localSurfaceY - 2.0 && curY < surfY - 2.0 && dDrifted <= maxCavernRad;
     const insideMouth = dMouth <= p.radius * 0.92;
     const inShaft = alreadyUnderground || insideMouth;
 
     let floorY = null;
     if (inShaft) {
-      if (dDrifted < sec.baseRad * 0.52) {
-        // Open central vertical plunge straight to the cathedral cavern floor!
+      if (dDrifted < sec.baseRad * 0.52 || curY <= targetFloorLocalY + 6.0 || depthFrac >= 0.96) {
+        // Open central vertical plunge & flat bottom cathedral cavern floor
         floorY = targetFloorLocalY;
+      } else if (insideMouth && !alreadyUnderground) {
+        // Smooth rim entry from local terrain height (eliminates 80–277m azimuth-dependent entry cliff!)
+        const entryDrop = Math.max(1.5, (1.0 - dMouth / (p.radius * 0.92)) * 8.0);
+        floorY = Math.max(targetFloorLocalY, Math.min(localSurfaceY, surfY) - entryDrop);
       } else {
-        // Walkable continuous 8-turn spiral rock ramp descending smoothly along the cavern perimeter
+        // Walkable continuous 8-turn spiral rock ramp with unclamped nearest-branch winding (zero wrap cliff!)
         const normAng = (angle < 0 ? angle + Math.PI * 2.0 : angle) / (Math.PI * 2.0);
         const turnPitch = totalDrop / 8.0;
         const rawTurns = Math.max(0.0, (surfY - curY) / turnPitch);
-        const k = Math.max(0, Math.round(rawTurns - normAng));
+        const k = Math.round(rawTurns - normAng);
         const spiralT = clamp01((k + normAng) / 8.0);
-        const spiralY = Math.max(targetFloorLocalY, surfY - spiralT * totalDrop);
-        // Never trap player above surface when stepping inside the mouth rim
-        floorY = insideMouth && !alreadyUnderground
-          ? Math.min(spiralY, surfY - Math.max(1.5, (1.0 - dMouth / (p.radius * 0.92)) * 8.0))
-          : spiralY;
+        floorY = Math.max(targetFloorLocalY, surfY - spiralT * totalDrop);
       }
     }
 
@@ -472,7 +490,7 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
       : 0.0;
     if (cameraPos.y >= localSurfaceY - 25.0) return false;
 
-    const hit = findPortalNear(cameraPos.x, cameraPos.z, 165.0);
+    const hit = findPortalNear(cameraPos.x, cameraPos.z, 175.0);
     if (!hit) return false;
     const p = hit.portal;
     const targetFloorLocalY = p.targetDepthM - TERRENO_WORLD.baseElevationASL;
@@ -480,7 +498,8 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
     const depthFrac = clamp01((hit.surfaceY - cameraPos.y) / totalDrop);
     const sec = evalPortalSection(p, hit.surfaceY, depthFrac);
     const dDrifted = Math.hypot(cameraPos.x - sec.cx, cameraPos.z - sec.cz);
-    return cameraPos.y < hit.surfaceY - 25.0 && dDrifted <= sec.baseRad + 18.0;
+    const maxCavernRad = Math.max(sec.baseRad * 1.26, sec.baseRad + 18.0);
+    return cameraPos.y < hit.surfaceY - 25.0 && dDrifted <= maxCavernRad;
   }
 
   function update(cameraPos) {
@@ -493,7 +512,8 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
       if (d < nearestD) { nearestD = d; nearest = st; }
     }
 
-    const active = nearest && nearestD < 420.0;
+    // Activate cavern mesh BEFORE the Clipmap's 420m fragment cutout reaches the near rim (closes 31–44m sky-void gap!)
+    const active = nearest && nearestD < (420.0 + nearest.portal.radius + 25.0);
     group.visible = Boolean(active);
     if (!active) {
       activePortalState = null;

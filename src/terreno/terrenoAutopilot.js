@@ -346,8 +346,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
           }
         }
       }
-      const natW = !onFlat && geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(wx, wz) : null;
-      if (natW !== null && Number.isFinite(natW) && (natW - y) > 0.72) {
+      const natW = !onFlat && geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(wx, wz) : -1e6;
+      if (Number.isFinite(natW) && natW > -1e5 && (natW - y) > 0.72) {
         riverPenalty += 12000.0;
         riverCross = true;
       }
@@ -390,25 +390,28 @@ export function createTerrenoAutopilot(geomorph, storm) {
     const rg = ensureRoadGraph();
     if (rg.count < 2) return null;
 
-    const entries = findNearestRoadNodes(startX, startZ, 4);
-    const exits = findNearestRoadNodes(goalX, goalZ, 4);
+    // Inspect k=12 nearest road nodes so river-adjacent starts/goals can find a same-bank node!
+    const entries = findNearestRoadNodes(startX, startZ, 12);
+    const exits = findNearestRoadNodes(goalX, goalZ, 12);
     if (entries.length === 0 || exits.length === 0) return null;
 
-    // Pick best entry & exit considering river barriers
+    // Pick best entry & exit considering river/cliff/portal barriers
     let bestEntry = entries[0];
-    let bestEntryCost = Infinity;
-    for (let i = 0; i < entries.length; i++) {
+    let bestEntryEval = evaluateOffroadConnectorCost(startX, startZ, rg.x[bestEntry.id], rg.z[bestEntry.id]);
+    for (let i = 1; i < entries.length; i++) {
       const n = entries[i];
       const ev = evaluateOffroadConnectorCost(startX, startZ, rg.x[n.id], rg.z[n.id]);
-      if (ev.cost < bestEntryCost) { bestEntryCost = ev.cost; bestEntry = n; }
+      if (ev.cost < bestEntryEval.cost) { bestEntryEval = ev; bestEntry = n; }
     }
     let bestExit = exits[0];
-    let bestExitCost = Infinity;
-    for (let i = 0; i < exits.length; i++) {
+    let bestExitEval = evaluateOffroadConnectorCost(rg.x[bestExit.id], rg.z[bestExit.id], goalX, goalZ);
+    for (let i = 1; i < exits.length; i++) {
       const n = exits[i];
       const ev = evaluateOffroadConnectorCost(rg.x[n.id], rg.z[n.id], goalX, goalZ);
-      if (ev.cost < bestExitCost) { bestExitCost = ev.cost; bestExit = n; }
+      if (ev.cost < bestExitEval.cost) { bestExitEval = ev; bestExit = n; }
     }
+    const bestEntryCost = bestEntryEval.cost;
+    const bestExitCost = bestExitEval.cost;
 
     const startId = bestEntry.id;
     const goalId = bestExit.id;
@@ -490,11 +493,14 @@ export function createTerrenoAutopilot(geomorph, storm) {
     }
 
     // Build access connector (start -> roadPts[0]) and egress connector (roadPts[end] -> goal)
+    // Always use off-road A* when straight connector crosses river/lake/cliff/portal even if <= 260m!
     const entryDist = Math.hypot(roadPts[0][0] - startX, roadPts[0][1] - startZ);
     const exitDist = Math.hypot(goalX - roadPts[roadPts.length - 1][0], goalZ - roadPts[roadPts.length - 1][1]);
+    const entryBlocked = bestEntryEval.riverCross || bestEntryEval.portalCross || bestEntryEval.slopePenalty > 0;
+    const exitBlocked = bestExitEval.riverCross || bestExitEval.portalCross || bestExitEval.slopePenalty > 0;
     const fullPts = [];
 
-    if (entryDist > 260.0) {
+    if (entryDist > 260.0 || (entryDist > 20.0 && entryBlocked)) {
       const acc = computeOffroadGridRoute(startX, startZ, roadPts[0][0], roadPts[0][1]);
       for (let i = 0; i < acc.length - 1; i++) fullPts.push(acc[i]);
     } else {
@@ -508,7 +514,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
       }
     }
 
-    if (exitDist > 260.0) {
+    if (exitDist > 260.0 || (exitDist > 20.0 && exitBlocked)) {
       const egr = computeOffroadGridRoute(roadPts[roadPts.length - 1][0], roadPts[roadPts.length - 1][1], goalX, goalZ);
       for (let i = 1; i < egr.length; i++) fullPts.push(egr[i]);
     } else if (exitDist >= 2.0) {
@@ -562,8 +568,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
         const bHit = geomorph.queryBridgeAt ? geomorph.queryBridgeAt(wx, wz, 65.0) : null;
         const onFord = Boolean(bHit) || isOnNaturalFord(wx, wz, fordSnapMargin);
         const inRiver = !onFord && distRiv < rv.halfWidth * 1.25 && g.hMacro < rv.waterY + 1.0;
-        const natW = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(wx, wz) : null;
-        const inLake = natW !== null && Number.isFinite(natW) && (natW - g.hMacro) > 0.65;
+        const natW = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(wx, wz) : -1e6;
+        const inLake = Number.isFinite(natW) && natW > -1e5 && (natW - g.hMacro) > 0.65;
         const inPortal = isNearSubterraneanPortal(wx, wz, 24.0);
         const rq = hasRoads && geomorph.roadIndex ? geomorph.roadIndex.queryDist(wx, wz) : { dist: 9999 };
         const onRoadCorridor = hasRoads && (g.roadPad > 0.16 || rq.dist < roadSnapBand);
@@ -693,29 +699,79 @@ export function createTerrenoAutopilot(geomorph, storm) {
     return resamplePolylineExact(rawPts, 20.0);
   }
 
+  function wrapAngleSafe(a) {
+    if (!Number.isFinite(a)) return 0.0;
+    const TWO_PI = Math.PI * 2;
+    let x = (a + Math.PI) % TWO_PI;
+    if (x < 0.0) x += TWO_PI;
+    return x - Math.PI;
+  }
+
+  function isSafeGroundTarget(wx, wz, maxFordDepth = 0.72, maxSlope = 0.42) {
+    if (
+      !Number.isFinite(wx) || !Number.isFinite(wz) ||
+      wx < TERRENO_WORLD.playMinX + 16 || wx > TERRENO_WORLD.playMaxX - 16 ||
+      wz < TERRENO_WORLD.playMinZ + 16 || wz > TERRENO_WORLD.playMaxZ - 16
+    ) {
+      return false;
+    }
+    if (isNearSubterraneanPortal(wx, wz, 14.0)) return false;
+    const onFlat = isInsideFlatSettlement(wx, wz);
+    if (!onFlat) {
+      const y = geomorph.getHeightAt(wx, wz);
+      const rv = evalMainRiver(wz);
+      const distRiv = Math.abs(wx - rv.x);
+      if (distRiv < rv.halfWidth * 1.20 && (y < rv.waterY + 0.55 || (rv.waterY - y) > 0.25)) return false;
+      const flood = storm ? storm.getFloodInfoAt(wx, wz) : null;
+      if (flood && (flood.depth || 0) > maxFordDepth * 0.75) return false;
+      const nw = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(wx, wz) : -1e6;
+      if (Number.isFinite(nw) && nw > -1e5 && (nw - y) > maxFordDepth * 0.75) return false;
+      const nrm = geomorph.getMacroNormalAt(wx, wz, 4.0);
+      if (nrm.slope > maxSlope) return false;
+    }
+    const inSolidBuilding =
+      (wx >= -1.8 && wx <= 5.5 && wz >= -0.6 && wz <= 10.6) ||
+      (wx >= -8.0 && wx <= -2.1 && wz >= -0.6 && wz <= 8.6) ||
+      (wx >= 6.1 && wx <= 9.1 && wz >= -0.6 && wz <= 2.6) ||
+      (wx >= 10.6 && wx <= 23.2 && wz >= -6.6 && wz <= 15.2) ||
+      (wx >= -28.5 && wx <= -21.8 && wz >= 29906.2 && wz <= 29913.8);
+    if (inSolidBuilding) return false;
+    for (let i = 0; i < VILLAGE_HOUSES.length; i++) {
+      const vh = VILLAGE_HOUSES[i];
+      if (wx >= vh.ox - 1.0 && wx <= vh.ox + vh.w + 1.0 && wz >= vh.oz - 1.0 && wz <= vh.oz + vh.d + 1.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Master Global Route Planner (LAYER 1):
    * Automatically combines Exact 21-Road Topology Graph A* (zero corner cutting!) with
    * direct off-road A* when closer, plus compound/garage exit portals!
    */
   function computeSafeRoute(startX, startZ, goalX, goalZ) {
-    const clampedGoalX = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, goalX));
-    const clampedGoalZ = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, goalZ));
-    const directDist = Math.hypot(clampedGoalX - startX, clampedGoalZ - startZ);
+    const sx = Number.isFinite(startX) ? startX : TERRENO_WORLD.compoundCenterX;
+    const sz = Number.isFinite(startZ) ? startZ : TERRENO_WORLD.compoundCenterZ;
+    const gx = Number.isFinite(goalX) ? goalX : sx;
+    const gz = Number.isFinite(goalZ) ? goalZ : sz;
+    const clampedGoalX = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, gx));
+    const clampedGoalZ = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, gz));
+    const directDist = Math.hypot(clampedGoalX - sx, clampedGoalZ - sz);
 
     // Compute clean compound exit portal first so RoadGraph routes NEVER cut through Main Tower!
-    let routeStartX = startX;
-    let routeStartZ = startZ;
+    let routeStartX = sx;
+    let routeStartZ = sz;
     const prefixPts = [];
     if (directDist > 20.0) {
-      if (startX >= 11.5 && startX <= 22.5 && startZ >= -6.5 && startZ <= 14.5) {
+      if (sx >= 11.5 && sx <= 22.5 && sz >= -6.5 && sz <= 14.5) {
         // ARMOR-155 inside GARAGE-200 -> straight North out through DG-N onto driveway!
-        prefixPts.push([startX, startZ], [15.6, -15.5], [4.0, -23.5]);
+        prefixPts.push([sx, sz], [15.6, -15.5], [4.0, -23.5]);
         routeStartX = 4.0;
         routeStartZ = -23.5;
-      } else if (startX >= 5.0 && startX <= 11.5 && startZ >= 0.0 && startZ <= 14.5) {
+      } else if (sx >= 5.0 && sx <= 11.5 && sz >= 0.0 && sz <= 14.5) {
         // CAMPER-75 inside East bay -> reverse South clear of Storage-4 then join south loop!
-        prefixPts.push([startX, startZ], [7.75, 19.0], [-14.0, 26.0]);
+        prefixPts.push([sx, sz], [7.75, 19.0], [-14.0, 26.0]);
         routeStartX = -14.0;
         routeStartZ = 26.0;
       }
@@ -748,14 +804,61 @@ export function createTerrenoAutopilot(geomorph, storm) {
   }
 
   /**
-   * Generate a smooth forward cruise route along the nearest road ahead when autopilot is toggled ON.
+   * Generate a smooth forward cruise route along the nearest safe road or clear ground ahead when autopilot is toggled ON.
    */
   function buildCruiseAheadRoute(startX, startZ, yaw, cruiseDist = 2400) {
-    const fwdX = -Math.sin(yaw);
-    const fwdZ = -Math.cos(yaw);
-    const goalX = Math.max(TERRENO_WORLD.playMinX + 40, Math.min(TERRENO_WORLD.playMaxX - 40, startX + fwdX * cruiseDist));
-    const goalZ = Math.max(TERRENO_WORLD.playMinZ + 40, Math.min(TERRENO_WORLD.playMaxZ - 40, startZ + fwdZ * cruiseDist));
-    return computeSafeRoute(startX, startZ, goalX, goalZ);
+    const sx = Number.isFinite(startX) ? startX : TERRENO_WORLD.compoundCenterX;
+    const sz = Number.isFinite(startZ) ? startZ : TERRENO_WORLD.compoundCenterZ;
+    const safeYaw = wrapAngleSafe(yaw);
+    const dist = Number.isFinite(cruiseDist) ? Math.max(120, Math.min(12000, cruiseDist)) : 2400;
+    const fwdX = -Math.sin(safeYaw);
+    const fwdZ = -Math.cos(safeYaw);
+    let goalX = Math.max(TERRENO_WORLD.playMinX + 40, Math.min(TERRENO_WORLD.playMaxX - 40, sx + fwdX * dist));
+    let goalZ = Math.max(TERRENO_WORLD.playMinZ + 40, Math.min(TERRENO_WORLD.playMaxZ - 40, sz + fwdZ * dist));
+
+    if (!isSafeGroundTarget(goalX, goalZ, 0.72, 0.42)) {
+      // 1. Prefer a valid forward road node from the 21-road network
+      const rg = ensureRoadGraph();
+      let bestScore = Infinity;
+      let bestX = null;
+      let bestZ = null;
+      for (let i = 0; i < rg.count; i++) {
+        const rx = rg.x[i];
+        const rz = rg.z[i];
+        const dx = rx - sx;
+        const dz = rz - sz;
+        const d = Math.hypot(dx, dz);
+        if (d < 400.0 || d > dist + 1400.0) continue;
+        const align = (dx * fwdX + dz * fwdZ) / d;
+        if (align < 0.35) continue;
+        const sc = Math.abs(d - dist) + (1.0 - align) * 1200.0;
+        if (sc < bestScore && isSafeGroundTarget(rx, rz, 0.72, 0.42)) {
+          bestScore = sc;
+          bestX = rx;
+          bestZ = rz;
+        }
+      }
+      // 2. Spiral-search safe dry terrain near the projected forward target if no forward road node matched
+      if (bestX === null) {
+        outer: for (let r = 80; r <= 1200; r += 120) {
+          for (let a = 0; a < 12; a++) {
+            const ang = (a / 12) * Math.PI * 2;
+            const cx = goalX + Math.cos(ang) * r;
+            const cz = goalZ + Math.sin(ang) * r;
+            if (isSafeGroundTarget(cx, cz, 0.72, 0.42)) {
+              bestX = cx;
+              bestZ = cz;
+              break outer;
+            }
+          }
+        }
+      }
+      if (bestX !== null) {
+        goalX = bestX;
+        goalZ = bestZ;
+      }
+    }
+    return computeSafeRoute(sx, sz, goalX, goalZ);
   }
 
   /**
@@ -766,6 +869,11 @@ export function createTerrenoAutopilot(geomorph, storm) {
     if (!routeState || !routeState.points || routeState.points.length < 2) {
       return { throttle: 0, steer: 0, arrived: true };
     }
+    if (!pose || !Number.isFinite(pose.cx) || !Number.isFinite(pose.cz) || !Number.isFinite(pose.yaw)) {
+      return { throttle: 0, steer: 0, arrived: false };
+    }
+    const safeSpeed = Number.isFinite(speed) ? speed : 0.0;
+    const safeGrip = Number.isFinite(grip) ? Math.max(0.15, Math.min(1.0, grip)) : 0.95;
     const prof = DEFAULT_VEHICLE_PROFILES[vehicleKey] || DEFAULT_VEHICLE_PROFILES.armor;
     const pts = routeState.points;
     const goal = pts[pts.length - 1];
@@ -775,7 +883,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
       return { throttle: 0, steer: 0, arrived: true };
     }
 
-    let cursor = routeState.cursor || 0;
+    let cursor = Math.max(0, Math.min(pts.length - 1, routeState.cursor || 0));
     let bestD = Infinity;
     const searchEnd = Math.min(pts.length - 1, cursor + 24);
     for (let i = cursor; i <= searchEnd; i++) {
@@ -784,7 +892,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
     }
     routeState.cursor = cursor;
 
-    const lookaheadDist = Math.max(prof.lookaheadMin, Math.min(prof.lookaheadMax, prof.lookaheadMin + Math.abs(speed) * 1.05));
+    const lookaheadDist = Math.max(prof.lookaheadMin, Math.min(prof.lookaheadMax, prof.lookaheadMin + Math.abs(safeSpeed) * 1.05));
     let targetPt = goal;
     let accum = 0;
     for (let i = cursor; i < pts.length - 1; i++) {
@@ -808,11 +916,11 @@ export function createTerrenoAutopilot(geomorph, storm) {
       throttleCmd = 0.42;
     } else {
       const curveSlow = 1.0 - Math.min(0.62, Math.abs(headingErr) * 0.65);
-      const gripSlow = 0.55 + 0.45 * Math.max(0.25, Math.min(1.0, grip));
+      const gripSlow = 0.55 + 0.45 * Math.max(0.25, Math.min(1.0, safeGrip));
       const approachSlow = Math.min(1.0, distToGoal / 28.0);
       const desiredSpeed = Math.max(prof.minSpeed, prof.maxSpeed * curveSlow * gripSlow * approachSlow);
-      if (speed < desiredSpeed - 0.6) throttleCmd = Math.min(1.0, (desiredSpeed - speed) * 0.28 + 0.35);
-      else if (speed > desiredSpeed + 1.2) throttleCmd = -0.35;
+      if (safeSpeed < desiredSpeed - 0.6) throttleCmd = Math.min(1.0, (desiredSpeed - safeSpeed) * 0.28 + 0.35);
+      else if (safeSpeed > desiredSpeed + 1.2) throttleCmd = -0.35;
       else throttleCmd = 0.18;
     }
 
@@ -848,8 +956,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
     const onRoadBridge = rqGoal.dist < (rqGoal.width || 10) * 0.55;
     const riverDepth = distRiv < rvGoal.halfWidth * 1.25 ? Math.max(0, rvGoal.waterY - yGoal) : 0.0;
     const floodInfo = storm ? storm.getFloodInfoAt(goalX, goalZ) : { depth: 0 };
-    const natWaterY = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(goalX, goalZ) : null;
-    const lakeDepth = (natWaterY !== null && Number.isFinite(natWaterY)) ? Math.max(0, natWaterY - yGoal) : 0.0;
+    const natWaterY = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(goalX, goalZ) : -1e6;
+    const lakeDepth = (Number.isFinite(natWaterY) && natWaterY > -1e5) ? Math.max(0, natWaterY - yGoal) : 0.0;
     const effectiveDepth = Math.max(riverDepth, floodInfo.depth || 0, lakeDepth);
 
     if (!onFlatSettlement && distRiv < rvGoal.halfWidth * 1.12 && (yGoal < rvGoal.waterY + 0.55 || riverDepth > 0.25)) {
@@ -897,12 +1005,22 @@ export function createTerrenoAutopilot(geomorph, storm) {
 
     // 4. Strict Mathematical Hard-Barrier A* Connectivity Verification
     const directDist = Math.hypot(goalX - startX, goalZ - startZ);
+    const floodRise = storm ? storm.getFloodRise() : 0;
+    let needDirectLineCheck = directDist < 45.0 && directDist > 4.0;
     if (directDist >= 45.0) {
       const grid = ensureNavGrid();
       const [sx, sz] = worldToGrid(startX, startZ);
       const [ex, ez] = worldToGrid(goalX, goalZ);
       const startIdx = sz * GRID_W + sx;
       const goalIdx = ez * GRID_W + ex;
+      // When start & goal fall inside the same 251m cell (or immediate bank-to-bank separation across river),
+      // grid A* cannot see sub-cell river/portal/cliff barriers unless we explicitly verify direct crossing OR route around!
+      const sameCellRiverCross =
+        startIdx === goalIdx && edgeCrossesUnfordableRiver(startX, startZ, goalX, goalZ, floodRise, maxFordDepth);
+      if (startIdx === goalIdx && !sameCellRiverCross) {
+        needDirectLineCheck = true;
+      }
+
       const N = GRID_W * GRID_H;
       const gScore = new Float32Array(N);
       gScore.fill(1e12);
@@ -918,7 +1036,6 @@ export function createTerrenoAutopilot(geomorph, storm) {
         [-1, -1, Math.hypot(CELL_W, CELL_H)], [1, -1, Math.hypot(CELL_W, CELL_H)],
         [-1, 1, Math.hypot(CELL_W, CELL_H)], [1, 1, Math.hypot(CELL_W, CELL_H)],
       ];
-      const floodRise = storm ? storm.getFloodRise() : 0;
       let reached = false;
       let settled = 0;
       while (heap.size > 0 && settled < N) {
@@ -926,7 +1043,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
         if (closed[cur]) continue;
         closed[cur] = 1;
         settled++;
-        if (cur === goalIdx) { reached = true; break; }
+        if (cur === goalIdx && !(settled === 1 && sameCellRiverCross)) { reached = true; break; }
         const cx = cur % GRID_W;
         const cz = (cur - cx) / GRID_W;
         const [cwx, cwz] = gridToWorld(cx, cz);
@@ -943,7 +1060,12 @@ export function createTerrenoAutopilot(geomorph, storm) {
             const rqn = geomorph.roadIndex ? geomorph.roadIndex.queryDist(nwx, nwz) : { dist: 9999 };
             if (rqn.dist > 155.0) continue;
           }
-          if (nIdx !== goalIdx && edgeCrossesUnfordableRiver(cwx, cwz, nwx, nwz, floodRise, maxFordDepth)) {
+          // NEVER skip unfordable river edge check when stepping into goalIdx!
+          const edgeToX = nIdx === goalIdx ? goalX : nwx;
+          const edgeToZ = nIdx === goalIdx ? goalZ : nwz;
+          const edgeFromX = cur === startIdx ? startX : cwx;
+          const edgeFromZ = cur === startIdx ? startZ : cwz;
+          if (edgeCrossesUnfordableRiver(edgeFromX, edgeFromZ, edgeToX, edgeToZ, floodRise, maxFordDepth)) {
             continue;
           }
           let stepC = baseC;
@@ -967,8 +1089,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
     }
 
     const points = computeSafeRoute(startX, startZ, goalX, goalZ);
-    if (directDist < 45.0 && directDist > 4.0) {
-      const steps = Math.ceil(directDist / 5.0);
+    if (needDirectLineCheck && directDist > 4.0) {
+      const steps = Math.min(48, Math.ceil(directDist / 5.0));
       for (let s = 1; s < steps; s++) {
         const u = s / steps;
         const sx = startX + (goalX - startX) * u;
@@ -978,8 +1100,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
         const ys = geomorph.getHeightAt(sx, sz);
         const floodS = storm ? storm.getFloodInfoAt(sx, sz) : null;
         const rivDepthS = Math.abs(sx - rvs.x) < rvs.halfWidth * 1.05 ? Math.max(0, rvs.waterY - ys) : 0.0;
-        const natWs = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(sx, sz) : null;
-        const lakeDepthS = (natWs !== null && Number.isFinite(natWs)) ? Math.max(0, natWs - ys) : 0.0;
+        const natWs = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(sx, sz) : -1e6;
+        const lakeDepthS = (Number.isFinite(natWs) && natWs > -1e5) ? Math.max(0, natWs - ys) : 0.0;
         const effDepthS = Math.max(rivDepthS, floodS ? (floodS.depth || 0) : 0, lakeDepthS);
         if (!onFlat && effDepthS > maxFordDepth) {
           return { valid: false, reason: 'river_between', reasonJp: '呼出不可：間に渡れない水域・浸水地帯があります' };
@@ -1000,14 +1122,16 @@ export function createTerrenoAutopilot(geomorph, storm) {
    * Breakthrough #3 — Direct High-Altitude Aerial Route Corridor Planner for Airship K-11!
    */
   function computeAirshipRoute(startX, startZ, goalX, goalZ) {
-    const gx = Math.max(TERRENO_WORLD.playMinX, Math.min(TERRENO_WORLD.playMaxX, goalX));
-    const gz = Math.max(TERRENO_WORLD.playMinZ, Math.min(TERRENO_WORLD.playMaxZ, goalZ));
-    const dist = Math.hypot(gx - startX, gz - startZ);
+    const sx = Math.max(TERRENO_WORLD.playMinX, Math.min(TERRENO_WORLD.playMaxX, Number.isFinite(startX) ? startX : 0));
+    const sz = Math.max(TERRENO_WORLD.playMinZ, Math.min(TERRENO_WORLD.playMaxZ, Number.isFinite(startZ) ? startZ : 0));
+    const gx = Math.max(TERRENO_WORLD.playMinX, Math.min(TERRENO_WORLD.playMaxX, Number.isFinite(goalX) ? goalX : sx));
+    const gz = Math.max(TERRENO_WORLD.playMinZ, Math.min(TERRENO_WORLD.playMaxZ, Number.isFinite(goalZ) ? goalZ : sz));
+    const dist = Math.hypot(gx - sx, gz - sz);
     const segs = Math.max(2, Math.min(64, Math.ceil(dist / 800.0)));
     const pts = [];
     for (let i = 0; i <= segs; i++) {
       const u = i / segs;
-      pts.push([startX + (gx - startX) * u, startZ + (gz - startZ) * u]);
+      pts.push([sx + (gx - sx) * u, sz + (gz - sz) * u]);
     }
     return pts;
   }
@@ -1025,6 +1149,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
   function predictLiveTrajectory(vehicleKey, pose, speed, steerAngle, route) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     if (!pose || !route || !route.points || route.points.length < 2) return null;
+    if (!Number.isFinite(pose.cx) || !Number.isFinite(pose.cz) || !Number.isFinite(pose.yaw)) return null;
 
     const pts = route.points;
     const isK11 = vehicleKey === 'k11';
@@ -1050,26 +1175,29 @@ export function createTerrenoAutopilot(geomorph, storm) {
     let stitchAnchor = [pose.cx, pose.cz];
 
     if (isK11) {
-      // High-altitude smooth inertial heading arc for Airship K-11
-      let x = pose.cx, z = pose.cz, yaw = pose.yaw;
+      // High-altitude smooth inertial heading arc for Airship K-11 following actual intermediate waypoints
+      let x = pose.cx, z = pose.cz, yaw = wrapAngleSafe(pose.yaw);
+      let wpIdx = Math.min(pts.length - 1, bestIdx + 1);
       const goal = pts[pts.length - 1];
       const remDirect = Math.hypot(goal[0] - x, goal[1] - z);
       const stepLen = Math.min(45.0, Math.max(12.0, remDirect / 14.0));
       for (let s = 0; s < 14; s++) {
-        const dx = goal[0] - x;
-        const dz = goal[1] - z;
+        while (wpIdx < pts.length - 1 && Math.hypot(pts[wpIdx][0] - x, pts[wpIdx][1] - z) < stepLen * 1.2) {
+          wpIdx++;
+        }
+        const tgt = pts[wpIdx];
+        const dx = tgt[0] - x;
+        const dz = tgt[1] - z;
         const d = Math.hypot(dx, dz);
-        if (d < stepLen) { nearPts.push([goal[0], goal[1]]); break; }
+        if (wpIdx === pts.length - 1 && d < stepLen) { nearPts.push([goal[0], goal[1]]); break; }
         const targetYaw = Math.atan2(-dx, -dz);
-        let dyaw = targetYaw - yaw;
-        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-        yaw += Math.max(-0.22, Math.min(0.22, dyaw * 0.42));
+        const dyaw = wrapAngleSafe(targetYaw - yaw);
+        yaw = wrapAngleSafe(yaw + Math.max(-0.22, Math.min(0.22, dyaw * 0.42)));
         x -= Math.sin(yaw) * stepLen;
         z -= Math.cos(yaw) * stepLen;
         nearPts.push([x, z]);
       }
-      stitchIdx = pts.length - 1;
+      stitchIdx = wpIdx;
       stitchAnchor = nearPts[nearPts.length - 1];
     } else if (route.se2Plan && route.se2Plan.samples && route.se2Plan.samples.length > 2) {
       // Directly stream the ACTUAL live obstacle-avoiding SE(2) Hybrid A* path from the local planner!
@@ -1128,7 +1256,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
       // Ultra-fast 20-step kinematic bicycle-model steering rollout coupled directly to vehicle steering & terrain!
       let x = pose.cx;
       let z = pose.cz;
-      let yaw = pose.yaw;
+      let yaw = wrapAngleSafe(pose.yaw);
       let str = Number.isFinite(steerAngle) ? steerAngle : 0.0;
       const ds = 3.8; // 20 × 3.8m = 76m high-res curved lookahead!
       let trackIdx = bestIdx;
@@ -1150,12 +1278,10 @@ export function createTerrenoAutopilot(geomorph, storm) {
           break;
         }
         const desYaw = Math.atan2(-(tx - x), -(tz - z));
-        let err = desYaw - yaw;
-        while (err > Math.PI) err -= Math.PI * 2;
-        while (err < -Math.PI) err += Math.PI * 2;
+        const err = wrapAngleSafe(desYaw - yaw);
         const cmdSteer = Math.max(-maxSteer, Math.min(maxSteer, err * 0.85));
         str += (cmdSteer - str) * 0.48;
-        yaw += (ds / wheelbase) * Math.tan(str);
+        yaw = wrapAngleSafe(yaw + (ds / wheelbase) * Math.tan(str));
         x -= Math.sin(yaw) * ds;
         z -= Math.cos(yaw) * ds;
         nearPts.push([x, z]);

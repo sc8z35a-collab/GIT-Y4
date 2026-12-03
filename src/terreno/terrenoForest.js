@@ -13,6 +13,8 @@ import {
   getBirchBarkTexture,
   getPineBarkTexture,
   getBambooCulmTexture,
+  getSakuraBarkTexture,
+  disposeBotanicalAtlases,
 } from './terrenoBotanicalAtlas.js';
 import {
   ARCHETYPE_COUNT,
@@ -382,16 +384,23 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
 
       float camDist = length(wp.xyz - cameraPosition);
       if (uIsMidImpostor > 0.5) {
-        float fadeIn = smoothstep(130.0, 195.0, camDist);
-        float fadeOut = 1.0 - smoothstep(1420.0, 1820.0, camDist);
+        // Compute fade from instOrigin so 60m clouds scale uniformly & fade cleanly inside diagonal 802m loaded boundary!
+        float midDist = length(instOrigin - cameraPosition);
+        float fadeIn = smoothstep(125.0, 185.0, midDist);
+        float fadeOut = 1.0 - smoothstep(640.0, 790.0, midDist);
         wp.xyz = mix(instOrigin, wp.xyz, fadeIn * fadeOut);
+        camDist = midDist;
       } else if (uFadeEnd > 1.0) {
         float fadeOut = 1.0 - smoothstep(uFadeStart, uFadeEnd, camDist);
         wp.xyz = mix(instOrigin, wp.xyz, fadeOut);
       }
 
       vWorldPos = wp.xyz;
-      vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+      // Exact inverse-transpose normal transform for non-uniform instance scale (sx, sy, sz)!
+      mat3 im3 = mat3(instanceMatrix);
+      vec3 invScale2 = 1.0 / max(vec3(dot(im3[0], im3[0]), dot(im3[1], im3[1]), dot(im3[2], im3[2])), vec3(1e-8));
+      vec3 worldN = mat3(modelMatrix) * (im3 * (normal * invScale2));
+      vWorldNormal = worldN / max(length(worldN), 1e-4);
       // Per-instance species UV remapping inside Unified Master Botanical Atlas!
       vUv = aUvRect.xy + uv * aUvRect.zw;
       vAo = aMeta.x;
@@ -436,7 +445,7 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
     ${TERRENO_ATMO_FUNCTIONS_GLSL}
 
     void main() {
-      if (uIsMidImpostor > 0.5 && (vCamDist < 130.0 || vCamDist > 1820.0)) discard;
+      if (uIsMidImpostor > 0.5 && (vCamDist < 125.0 || vCamDist > 795.0)) discard;
       if (uFadeEnd > 1.0 && vCamDist > uFadeEnd) discard;
 
       vec4 tex = texture2D(uFoliageAtlas, vUv);
@@ -570,7 +579,11 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
 
       vec4 wp = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
       vWorldPos = wp.xyz;
-      vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+      // Exact inverse-transpose normal transform for non-uniform trunk/boulder scale!
+      mat3 im3 = mat3(instanceMatrix);
+      vec3 invScale2 = 1.0 / max(vec3(dot(im3[0], im3[0]), dot(im3[1], im3[1]), dot(im3[2], im3[2])), vec3(1e-8));
+      vec3 worldN = mat3(modelMatrix) * (im3 * (normal * invScale2));
+      vWorldNormal = worldN / max(length(worldN), 1e-4);
       vUv = uv;
       vLocalY = localPos.y;
       vCamDist = length(wp.xyz - cameraPosition);
@@ -596,6 +609,7 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     uniform sampler2D uBarkBirch;
     uniform sampler2D uBarkPine;
     uniform sampler2D uBarkBamboo;
+    uniform sampler2D uBarkSakura;
     uniform sampler2D uHorizonMap;
     uniform vec2 uWorldMin;
     uniform vec2 uWorldSize;
@@ -636,18 +650,21 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
         vec2 bUv = vec2(vUv.x * 2.2, vLocalY * 6.5);
         vec4 bTex;
         float mossAmt = 0.68;
-        if (vBarkMode > 2.5 && vBarkMode < 3.5) {
+        if (vBarkMode > 3.5) {
+          bTex = texture2D(uBarkSakura, vec2(vUv.x * 2.2, vLocalY * 6.0));
+          mossAmt = 0.28;
+        } else if (vBarkMode > 2.5) {
           bTex = texture2D(uBarkBamboo, vec2(vUv.x * 1.5, vLocalY * 9.0));
           mossAmt = 0.12;
-        } else if (vBarkMode > 1.5 && vBarkMode < 2.5) {
+        } else if (vBarkMode > 1.5) {
           bTex = texture2D(uBarkPine, vec2(vUv.x * 2.0, vLocalY * 5.2));
           mossAmt = 0.36;
-        } else if (vBarkMode > 0.5 && vBarkMode < 1.5) {
+        } else if (vBarkMode > 0.5) {
           bTex = texture2D(uBarkBirch, vec2(vUv.x * 2.4, vLocalY * 6.0));
           mossAmt = 0.22;
         } else {
           bTex = texture2D(uBarkFluted, bUv);
-          mossAmt = vBarkMode > 3.5 ? 0.28 : 0.70;
+          mossAmt = 0.70;
         }
         vec3 bLin = bTex.rgb * bTex.rgb;
         float barkAO = mix(0.48, 1.06, clamp((vLocalY + 0.10) * 1.6, 0.0, 1.0));
@@ -679,6 +696,7 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
       uBarkBirch: { value: barks.birch },
       uBarkPine: { value: barks.pine },
       uBarkBamboo: { value: barks.bamboo },
+      uBarkSakura: { value: barks.sakura },
       uHorizonMap: { value: geomorph.horizonTexture },
       uWorldMin: { value: new THREE.Vector2(TERRENO_WORLD.minX, TERRENO_WORLD.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
@@ -742,6 +760,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     birch: getBirchBarkTexture(),
     pine: getPineBarkTexture(),
     bamboo: getBambooCulmTexture(),
+    sakura: getSakuraBarkTexture(),
   };
   let fallbackTrailTex = null;
   const realUniforms = realEngine?.uniforms || (() => {
@@ -759,11 +778,12 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const matTreeFoliage = createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realUniforms, {
     swayAmp: 0.016, flutterAmp: 0.012, sssStrength: 0.36, enableRealPhysics: true,
   });
+  // Align understory (3×3 × 64m -> min edge dist 64m) & groundcover (3×3 × 32m -> min edge dist 32m) fade inside loaded rings!
   const matUnderstory = createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realUniforms, {
-    swayAmp: 0.052, flutterAmp: 0.026, fadeStart: 54.0, fadeEnd: 88.0, sssStrength: 0.44, useKomorebi: true, enableRealPhysics: true,
+    swayAmp: 0.052, flutterAmp: 0.026, fadeStart: 44.0, fadeEnd: 62.0, sssStrength: 0.44, useKomorebi: true, enableRealPhysics: true,
   });
   const matGroundCover = createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realUniforms, {
-    swayAmp: 0.088, flutterAmp: 0.034, fadeStart: 30.0, fadeEnd: 46.0, sssStrength: 0.44, useKomorebi: true, enableRealPhysics: true,
+    swayAmp: 0.088, flutterAmp: 0.034, fadeStart: 20.0, fadeEnd: 31.0, sssStrength: 0.44, useKomorebi: true, enableRealPhysics: true,
   });
   const matPlushMid = createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realUniforms, {
     swayAmp: 0.0, flutterAmp: 0.0, isMidImpostor: true, sssStrength: 0.24, enableRealPhysics: false,
@@ -819,7 +839,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
   // 1 Combined Understory (Shrubs + Wood-Ferns), 1 Combined Ground (Grass + Kumazasa), 1 Boulder, 1 Log, 1 Plush Mid Canopy
   const CAP_UNDERSTORY = 640;
-  const CAP_GROUND = 1850;
+  const CAP_GROUND = 2200;
   const CAP_BOULDER = 260;
   const CAP_LOG = 80;
   const CAP_MID_CLOUD = 3000;
@@ -830,16 +850,36 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const imLog = makeSolidInstanced(buildNurseLogGeo(), matUnifiedRock, CAP_LOG, 'ECO_v6_Nurse_Logs', true);
   const imMidCloud = makeFoliageInstanced(buildPlushCanopyCloudGeo(), matPlushMid, CAP_MID_CLOUD, 'ECO_v6_Plush_Mountain_Canopy', true);
 
-  // Pre-sorted center-outward near-tile offsets so closest trees ALWAYS get priority if any cap is ever approached!
+  // Pre-sorted center-outward tile offsets across ALL 3 distance rings so nearest instances ALWAYS get priority!
   const NEAR_TILE_OFFSETS = [];
   for (let dtz = -NEAR_TILE_RADIUS; dtz <= NEAR_TILE_RADIUS; dtz++) {
     for (let dtx = -NEAR_TILE_RADIUS; dtx <= NEAR_TILE_RADIUS; dtx++) {
       const r2 = dtx * dtx + dtz * dtz;
-      if (r2 > NEAR_TILE_RADIUS * NEAR_TILE_RADIUS + 2) continue;
+      // Include full 5×5 (r2 <= 8, min diagonal border 128m) so near trees hand off cleanly into 125..185m mid clouds!
+      if (r2 > NEAR_TILE_RADIUS * NEAR_TILE_RADIUS * 2) continue;
       NEAR_TILE_OFFSETS.push({ dtx, dtz, r2 });
     }
   }
   NEAR_TILE_OFFSETS.sort((a, b) => a.r2 - b.r2);
+
+  const GROUND_TILE_OFFSETS = [];
+  for (let dgz = -GROUND_TILE_RADIUS; dgz <= GROUND_TILE_RADIUS; dgz++) {
+    for (let dgx = -GROUND_TILE_RADIUS; dgx <= GROUND_TILE_RADIUS; dgx++) {
+      GROUND_TILE_OFFSETS.push({ dgx, dgz, r2: dgx * dgx + dgz * dgz });
+    }
+  }
+  GROUND_TILE_OFFSETS.sort((a, b) => a.r2 - b.r2);
+
+  const MID_TILE_OFFSETS = [];
+  for (let dmz = -MID_TILE_RADIUS; dmz <= MID_TILE_RADIUS; dmz++) {
+    for (let dmx = -MID_TILE_RADIUS; dmx <= MID_TILE_RADIUS; dmx++) {
+      const r2 = dmx * dmx + dmz * dmz;
+      // Include center tile (r2 === 0, corner up to 226m) so shader fadeIn (125..185m) handles inner handoff with zero pop-in hole!
+      if (r2 > MID_TILE_RADIUS * MID_TILE_RADIUS + 4) continue;
+      MID_TILE_OFFSETS.push({ dmx, dmz, r2 });
+    }
+  }
+  MID_TILE_OFFSETS.sort((a, b) => a.r2 - b.r2);
 
   // Scratch Matrix4 builder (zero-alloc during tile generation)
   const dummyObj = new THREE.Object3D();
@@ -851,6 +891,13 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const MAX_NEAR_CACHE = 140;
   const MAX_GROUND_CACHE = 72;
   const MAX_MID_CACHE = 560;
+
+  function putLru(map, key, val, maxCap) {
+    if (map.size >= maxCap && !map.has(key)) {
+      map.delete(map.keys().next().value);
+    }
+    map.set(key, val);
+  }
 
   let lastNearTx = 999999, lastNearTz = 999999;
   let lastColTx = 999999, lastColTz = 999999;
@@ -885,7 +932,12 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   function getOrBuildNearTile(tx, tz) {
     const key = `${tx},${tz}`;
     let cached = nearTileCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      // Refresh LRU recency so active camera tiles are never FIFO-evicted!
+      nearTileCache.delete(key);
+      nearTileCache.set(key, cached);
+      return cached;
+    }
 
     const tileX0 = tx * NEAR_TILE_SIZE;
     const tileZ0 = tz * NEAR_TILE_SIZE;
@@ -900,7 +952,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       tileX0 + NEAR_TILE_SIZE < TERRENO_WORLD.minX || tileX0 > TERRENO_WORLD.maxX ||
       tileZ0 + NEAR_TILE_SIZE < TERRENO_WORLD.minZ || tileZ0 > TERRENO_WORLD.maxZ
     ) {
-      nearTileCache.set(key, empty);
+      putLru(nearTileCache, key, empty, MAX_NEAR_CACHE);
       return empty;
     }
 
@@ -1044,9 +1096,11 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const scY = sc * (0.78 + rng() * 0.44);
       const rotY = rng() * Math.PI * 2;
       dummyObj.position.set(wx, y - 0.08, wz);
-      dummyObj.rotation.set(nrm.z * 0.24, rotY, -nrm.x * 0.24);
+      // Apply yaw around vertical FIRST, then world X/Z slope tilt ('XZY') so plants tilt with slope normal!
+      dummyObj.rotation.set(nrm.z * 0.24, rotY, -nrm.x * 0.24, 'XZY');
       dummyObj.scale.set(sc, scY, sc);
       dummyObj.updateMatrix();
+      dummyObj.rotation.order = 'XYZ';
       const me = dummyObj.matrix.elements;
       for (let m = 0; m < 16; m++) empty.under.mat.push(me[m]);
 
@@ -1186,7 +1240,11 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   function getOrBuildGroundTile(gx, gz) {
     const key = `${gx},${gz}`;
     let cached = groundTileCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      groundTileCache.delete(key);
+      groundTileCache.set(key, cached);
+      return cached;
+    }
 
     const tileX0 = gx * GROUND_TILE_SIZE;
     const tileZ0 = gz * GROUND_TILE_SIZE;
@@ -1195,7 +1253,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       tileX0 + GROUND_TILE_SIZE < TERRENO_WORLD.minX || tileX0 > TERRENO_WORLD.maxX ||
       tileZ0 + GROUND_TILE_SIZE < TERRENO_WORLD.minZ || tileZ0 > TERRENO_WORLD.maxZ
     ) {
-      groundTileCache.set(key, pack);
+      putLru(groundTileCache, key, pack, MAX_GROUND_CACHE);
       return pack;
     }
 
@@ -1227,9 +1285,10 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const scXZ = isSasa ? (0.80 + rng() * 0.85) : (inYard ? (0.45 + rng() * 0.40) : (0.76 + rng() * 0.96));
       const scY = isSasa ? scXZ * (0.85 + rng() * 0.45) : (inYard ? (0.34 + rng() * 0.32) : (0.68 + rng() * 0.88));
       dummyObj.position.set(wx, y - 0.05, wz);
-      dummyObj.rotation.set(nrm.z * 0.34, rng() * Math.PI * 2.0, -nrm.x * 0.34);
+      dummyObj.rotation.set(nrm.z * 0.34, rng() * Math.PI * 2.0, -nrm.x * 0.34, 'XZY');
       dummyObj.scale.set(scXZ, scY, scXZ);
       dummyObj.updateMatrix();
+      dummyObj.rotation.order = 'XYZ';
       const me = dummyObj.matrix.elements;
       for (let m = 0; m < 16; m++) pack.mat.push(me[m]);
 
@@ -1253,10 +1312,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     pack.uv = new Float32Array(pack.uv);
     pack.meta = new Float32Array(pack.meta);
 
-    if (groundTileCache.size >= MAX_GROUND_CACHE) {
-      groundTileCache.delete(groundTileCache.keys().next().value);
-    }
-    groundTileCache.set(key, pack);
+    putLru(groundTileCache, key, pack, MAX_GROUND_CACHE);
     return pack;
   }
 
@@ -1266,7 +1322,11 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   function getOrBuildMidTile(mx, mz) {
     const key = `${mx},${mz}`;
     let cached = midTileCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      midTileCache.delete(key);
+      midTileCache.set(key, cached);
+      return cached;
+    }
 
     const tileX0 = mx * MID_TILE_SIZE;
     const tileZ0 = mz * MID_TILE_SIZE;
@@ -1275,7 +1335,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       tileX0 + MID_TILE_SIZE < TERRENO_WORLD.minX || tileX0 > TERRENO_WORLD.maxX ||
       tileZ0 + MID_TILE_SIZE < TERRENO_WORLD.minZ || tileZ0 > TERRENO_WORLD.maxZ
     ) {
-      midTileCache.set(key, pack);
+      putLru(midTileCache, key, pack, MAX_MID_CACHE);
       return pack;
     }
 
@@ -1384,8 +1444,10 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
           imUnderstory.uvAttr.array.set(take === tile.under.count ? tile.under.uv : tile.under.uv.subarray(0, take * 4), nUnder * 4);
           imUnderstory.metaAttr.array.set(take === tile.under.count ? tile.under.meta : tile.under.meta.subarray(0, take * 4), nUnder * 4);
           nUnder += take;
-          nShrub += tile.under.nShrub;
-          nFern += tile.under.nFern;
+          // Shrubs are emitted first (u < 24) and ferns second -> exact truncated count!
+          const takeShrub = Math.min(take, tile.under.nShrub);
+          nShrub += takeShrub;
+          nFern += take - takeShrub;
         }
       }
       // 3. Bulk-copy boulders & nurse logs
@@ -1457,11 +1519,11 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     lastColTx = centerTx;
     lastColTz = centerTz;
 
-    // Update telemetry stats
+    // Update telemetry stats (abies = species #15 Momi Fir, NOT #1 Hinoki Cypress!)
     stats.totalTreesVisible = totalVisible;
     stats.sugi = spCounts[0];
     stats.hinoki = spCounts[1];
-    stats.abies = spCounts[1];
+    stats.abies = spCounts[15];
     stats.buna = spCounts[2];
     stats.maple = spCounts[3];
     stats.birch = spCounts[4];
@@ -1483,20 +1545,22 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
   function rebuildGroundCover(centerGx, centerGz) {
     let nTot = 0, nGrass = 0, nSasa = 0;
-    for (let dgz = -GROUND_TILE_RADIUS; dgz <= GROUND_TILE_RADIUS; dgz++) {
-      for (let dgx = -GROUND_TILE_RADIUS; dgx <= GROUND_TILE_RADIUS; dgx++) {
-        const pack = getOrBuildGroundTile(centerGx + dgx, centerGz + dgz);
-        if (pack.count === 0) continue;
-        const take = Math.min(pack.count, CAP_GROUND - nTot);
-        if (take <= 0) break;
-        imGround.mesh.instanceMatrix.array.set(take === pack.count ? pack.mat : pack.mat.subarray(0, take * 16), nTot * 16);
-        imGround.mesh.instanceColor.array.set(take === pack.count ? pack.col : pack.col.subarray(0, take * 3), nTot * 3);
-        imGround.uvAttr.array.set(take === pack.count ? pack.uv : pack.uv.subarray(0, take * 4), nTot * 4);
-        imGround.metaAttr.array.set(take === pack.count ? pack.meta : pack.meta.subarray(0, take * 4), nTot * 4);
-        nTot += take;
-        nGrass += pack.nGrass;
-        nSasa += pack.nSasa;
-      }
+    // Stream center-outward so closest tiles ALWAYS populate first!
+    for (let oi = 0; oi < GROUND_TILE_OFFSETS.length; oi++) {
+      const { dgx, dgz } = GROUND_TILE_OFFSETS[oi];
+      const pack = getOrBuildGroundTile(centerGx + dgx, centerGz + dgz);
+      if (pack.count === 0) continue;
+      const take = Math.min(pack.count, CAP_GROUND - nTot);
+      if (take <= 0) break;
+      imGround.mesh.instanceMatrix.array.set(take === pack.count ? pack.mat : pack.mat.subarray(0, take * 16), nTot * 16);
+      imGround.mesh.instanceColor.array.set(take === pack.count ? pack.col : pack.col.subarray(0, take * 3), nTot * 3);
+      imGround.uvAttr.array.set(take === pack.count ? pack.uv : pack.uv.subarray(0, take * 4), nTot * 4);
+      imGround.metaAttr.array.set(take === pack.count ? pack.meta : pack.meta.subarray(0, take * 4), nTot * 4);
+      nTot += take;
+      // Grass is emitted first (i < 165) and sasa second -> exact truncated count!
+      const takeGrass = Math.min(take, pack.nGrass);
+      nGrass += takeGrass;
+      nSasa += take - takeGrass;
     }
     imGround.mesh.count = nTot;
     imGround.mesh.visible = nTot > 0;
@@ -1512,20 +1576,18 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
   function rebuildMidImpostors(centerMx, centerMz) {
     let nCloud = 0;
-    for (let dmz = -MID_TILE_RADIUS; dmz <= MID_TILE_RADIUS; dmz++) {
-      for (let dmx = -MID_TILE_RADIUS; dmx <= MID_TILE_RADIUS; dmx++) {
-        const r2 = dmx * dmx + dmz * dmz;
-        if (r2 < 1 || r2 > MID_TILE_RADIUS * MID_TILE_RADIUS + 4) continue;
-        const pack = getOrBuildMidTile(centerMx + dmx, centerMz + dmz);
-        if (pack.count === 0) continue;
-        const take = Math.min(pack.count, CAP_MID_CLOUD - nCloud);
-        if (take <= 0) break;
-        imMidCloud.mesh.instanceMatrix.array.set(take === pack.count ? pack.mat : pack.mat.subarray(0, take * 16), nCloud * 16);
-        imMidCloud.mesh.instanceColor.array.set(take === pack.count ? pack.col : pack.col.subarray(0, take * 3), nCloud * 3);
-        imMidCloud.uvAttr.array.set(take === pack.count ? pack.uv : pack.uv.subarray(0, take * 4), nCloud * 4);
-        imMidCloud.metaAttr.array.set(take === pack.count ? pack.meta : pack.meta.subarray(0, take * 4), nCloud * 4);
-        nCloud += take;
-      }
+    // Stream center-outward so nearest mountain slopes ALWAYS populate first!
+    for (let oi = 0; oi < MID_TILE_OFFSETS.length; oi++) {
+      const { dmx, dmz } = MID_TILE_OFFSETS[oi];
+      const pack = getOrBuildMidTile(centerMx + dmx, centerMz + dmz);
+      if (pack.count === 0) continue;
+      const take = Math.min(pack.count, CAP_MID_CLOUD - nCloud);
+      if (take <= 0) break;
+      imMidCloud.mesh.instanceMatrix.array.set(take === pack.count ? pack.mat : pack.mat.subarray(0, take * 16), nCloud * 16);
+      imMidCloud.mesh.instanceColor.array.set(take === pack.count ? pack.col : pack.col.subarray(0, take * 3), nCloud * 3);
+      imMidCloud.uvAttr.array.set(take === pack.count ? pack.uv : pack.uv.subarray(0, take * 4), nCloud * 4);
+      imMidCloud.metaAttr.array.set(take === pack.count ? pack.meta : pack.meta.subarray(0, take * 4), nCloud * 4);
+      nCloud += take;
     }
     imMidCloud.mesh.count = nCloud;
     imMidCloud.mesh.visible = nCloud > 0;
@@ -1602,7 +1664,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
   function setSurfaceSuper(enabled, maxAniso = 8) {
     const aniso = enabled ? Math.min(16, maxAniso) : 4;
-    [masterAtlas, barks.fluted, barks.birch, barks.pine, barks.bamboo].forEach((t) => {
+    [masterAtlas, barks.fluted, barks.birch, barks.pine, barks.bamboo, barks.sakura].forEach((t) => {
       if (t) { t.anisotropy = aniso; t.needsUpdate = true; }
     });
   }
@@ -1620,6 +1682,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let i = 0; i < ownedGeos.length; i++) ownedGeos[i].dispose();
     for (let i = 0; i < ownedMats.length; i++) ownedMats[i].dispose();
     if (fallbackTrailTex) { fallbackTrailTex.dispose(); fallbackTrailTex = null; }
+    disposeBotanicalAtlases();
     nearTileCache.clear();
     groundTileCache.clear();
     midTileCache.clear();

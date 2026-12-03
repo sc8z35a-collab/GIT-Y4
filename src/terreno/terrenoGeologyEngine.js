@@ -907,24 +907,41 @@ export function runContinuousGeologyEngine({
   }
 
   // Apply fast continuous background bedding strata, fault benches & regional lithology
-  const shiftP = Math.round(Math.log2(W / PW));
+  // Bilinearly upsample PW×PH province fields onto W×H to avoid 2×2 blocky stairsteps
+  const scalePX = (PW - 1) * invWm1;
+  const scalePZ = (PH - 1) * invHm1;
   for (let iz = 0; iz < H; iz++) {
     const wz = minZ + iz * invHm1 * worldD;
-    const pz = Math.min(PH - 1, iz >> shiftP);
-    const pRow = pz * PW;
+    const fzP = iz * scalePZ;
+    const pz0 = Math.min(PH - 1, fzP | 0);
+    const pz1 = pz0 < PH - 1 ? pz0 + 1 : pz0;
+    const tzP = fzP - pz0;
+    const pRow0 = pz0 * PW;
+    const pRow1 = pz1 * PW;
     const row = iz * W;
     const rivX = riverRowX[iz];
     const rivHW = riverRowHW[iz];
     for (let ix = 0; ix < W; ix++) {
       const idx = row + ix;
       const wx = minX + ix * invWm1 * worldW;
-      const pi = pRow + Math.min(PW - 1, ix >> shiftP);
+      const fxP = ix * scalePX;
+      const px0 = Math.min(PW - 1, fxP | 0);
+      const px1 = px0 < PW - 1 ? px0 + 1 : px0;
+      const txP = fxP - px0;
+      const w00 = (1.0 - txP) * (1.0 - tzP);
+      const w10 = txP * (1.0 - tzP);
+      const w01 = (1.0 - txP) * tzP;
+      const w11 = txP * tzP;
+      const i00 = pRow0 + px0;
+      const i10 = pRow0 + px1;
+      const i01 = pRow1 + px0;
+      const i11 = pRow1 + px1;
 
-      const v = provVolc[pi];
-      const k = provKarst[pi];
-      const t = provTect[pi];
-      const e = provErod[pi];
-      const wet = provWet[pi];
+      const v = provVolc[i00] * w00 + provVolc[i10] * w10 + provVolc[i01] * w01 + provVolc[i11] * w11;
+      const k = provKarst[i00] * w00 + provKarst[i10] * w10 + provKarst[i01] * w01 + provKarst[i11] * w11;
+      const t = provTect[i00] * w00 + provTect[i10] * w10 + provTect[i01] * w01 + provTect[i11] * w11;
+      const e = provErod[i00] * w00 + provErod[i10] * w10 + provErod[i01] * w01 + provErod[i11] * w11;
+      const wet = provWet[i00] * w00 + provWet[i10] * w10 + provWet[i01] * w01 + provWet[i11] * w11;
 
       const h0 = heights[idx];
       const asl = TERRENO_WORLD.baseElevationASL + h0;
@@ -1236,7 +1253,8 @@ export function runContinuousGeologyEngine({
           }
           case OP_CALDERA: {
             const dr = (rClamped - 0.58) * 6.25;
-            const rim = (1.0 / (1.0 + dr * dr * 1.4)) * (isCollapsedCal ? (rx > -0.2 ? 1.0 : 0.15) : 1.0);
+            const collapsedBreach = isCollapsedCal ? (0.15 + 0.85 * smoothstep(-0.32, -0.08, rx)) : 1.0;
+            const rim = (1.0 / (1.0 + dr * dr * 1.4)) * collapsedBreach;
             const bowl = 1.0 - smoothstep(0.0, 0.55, rClamped);
             const rimH = (isCaldera || isCollapsedCal ? 145.0 : 72.0) * str;
             dh = (rim * rimH * (0.7 + 0.6 * nR) - bowl * (isCaldera ? 92.0 : 54.0) * str) * env;
@@ -1311,15 +1329,19 @@ export function runContinuousGeologyEngine({
             break;
           }
           case OP_TERRACE: {
-            const steps = (((rx * 0.5 + 0.5) * 4.2 + nF * 0.25) | 0) * (1 / 4.2);
+            const rawStep = (rx * 0.5 + 0.5) * 4.2 + nF * 0.25;
+            const stepIdx = Math.floor(rawStep);
+            const steps = (stepIdx + smoothstep(0.0, 0.22, rawStep - stepIdx)) * (1 / 4.2);
             dh = (steps - 0.5) * 62.0 * str * env;
             break;
           }
           case OP_WATERFALL: {
             const u = rx * 10.0;
             const drop = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
-            const steps = isMultiFall ? (((drop * 3.5) | 0) * (1 / 3.5)) : drop;
-            const plungePool = (1.0 / (1.0 + rClamped * rClamped * 8.0)) * (f.hasLake ? 26.0 : 14.0);
+            const rawFall = drop * 3.5;
+            const fallIdx = Math.floor(rawFall);
+            const steps = isMultiFall ? ((fallIdx + smoothstep(0.0, 0.24, rawFall - fallIdx)) * (1 / 3.5)) : drop;
+            const plungePool = (1.0 / (1.0 + rClamped * rClamped * 8.0)) * (f.hasLake ? 26.0 : 14.0) * str * env;
             dh = (steps - 0.5) * 76.0 * str * env - plungePool;
             addLithoTop(lithoRGBA, o4, 0.0, 0.15 * env, 0.0, 0.86 * env);
             if (f.hasLake && rClamped < 0.44) setWater = true;
@@ -1439,7 +1461,7 @@ export function runContinuousGeologyEngine({
           case OP_FINS: {
             // Parallel narrow sandstone wall fins & vertical slot passages
             const wave = Math.cos(rx * 22.0 + nF * 3.0);
-            const fin = wave > 0.15 ? Math.pow((wave - 0.15) * 1.18, 0.55) : -0.35;
+            const fin = wave > 0.15 ? Math.pow((wave - 0.15) * 1.18, 0.55) : (-0.35 * smoothstep(0.15, -0.25, wave));
             dh = fin * 128.0 * (1.0 - rz * rz * 0.55) * str * env;
             addLithoTop(lithoRGBA, o4, 0.0, 0.15 * env, 0.90 * env, 0.0);
             break;
@@ -1759,61 +1781,167 @@ export function finalizeEmergentWaterBasins(geologyState, heights, W, H) {
   const minLocalY = TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL;
   const maxLocalY = TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL;
 
-  const stamp = new Uint32Array(N);
+  const candStamp = new Uint32Array(N);
+  const visStamp = new Uint32Array(N);
+  const compStamp = new Uint32Array(N);
   const dOff = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
-  let gen = 1;
+  const dX = [-1, 1, 0, 0, -1, 1, -1, 1];
+  const dZ = [0, 0, -1, 1, -1, -1, 1, 1];
+  let candGen = 1;
+  let compGen = 1;
+  const bfsQueue = [];
+  const provisional = [];
 
   for (let ci = 0; ci < waterCandidates.length; ci++) {
     const { f, fi, cells } = waterCandidates[ci];
     if (!cells || cells.length < 2) continue;
 
-    gen++;
-    let minFloor = 1e9;
+    candGen++;
     for (let i = 0; i < cells.length; i++) {
-      const idx = cells[i];
-      stamp[idx] = gen;
-      const h = heights[idx];
-      if (h < minFloor) minFloor = h;
+      candStamp[cells[i]] = candGen;
     }
 
-    // Find lowest perimeter cell bordering this candidate basin (true hydrological spill rim)
-    let minSpillRim = 1e9;
-    let perimeterFound = false;
+    // Split multi-pool landforms (paternoster chains, kettle fields, bog complexes) into independent 8-connected pools
+    let compLocalIdx = 0;
     for (let i = 0; i < cells.length; i++) {
-      const idx = cells[i];
-      const ix = idx % W;
-      const iz = (idx - ix) / W;
-      if (ix <= 0 || ix >= W - 1 || iz <= 0 || iz >= H - 1) {
-        if (heights[idx] < minSpillRim) minSpillRim = heights[idx];
-        perimeterFound = true;
-        continue;
-      }
-      for (let d = 0; d < 8; d++) {
-        const ni = idx + dOff[d];
-        if (stamp[ni] !== gen) {
-          const nh = heights[ni];
-          if (nh < minSpillRim) minSpillRim = nh;
-          perimeterFound = true;
+      const startIdx = cells[i];
+      if (visStamp[startIdx] === candGen) continue;
+
+      bfsQueue.length = 0;
+      bfsQueue.push(startIdx);
+      visStamp[startIdx] = candGen;
+      const compCells = [];
+      let qHead = 0;
+      while (qHead < bfsQueue.length) {
+        const cur = bfsQueue[qHead++];
+        compCells.push(cur);
+        const cx = cur % W;
+        const cz = (cur - cx) / W;
+        for (let d = 0; d < 8; d++) {
+          const nx = cx + dX[d];
+          const nz = cz + dZ[d];
+          if (nx < 0 || nx >= W || nz < 0 || nz >= H) continue;
+          const ni = cur + dOff[d];
+          if (candStamp[ni] === candGen && visStamp[ni] !== candGen) {
+            visStamp[ni] = candGen;
+            bfsQueue.push(ni);
+          }
         }
       }
+      if (compCells.length < 2) continue;
+
+      compGen++;
+      let minFloor = 1e9;
+      for (let j = 0; j < compCells.length; j++) {
+        const idx = compCells[j];
+        compStamp[idx] = compGen;
+        const h = heights[idx];
+        if (h < minFloor) minFloor = h;
+      }
+
+      // Find lowest perimeter cell bordering this connected pool (true hydrological spill rim)
+      let minSpillRim = 1e9;
+      let perimeterFound = false;
+      for (let j = 0; j < compCells.length; j++) {
+        const idx = compCells[j];
+        const ix = idx % W;
+        const iz = (idx - ix) / W;
+        if (ix <= 0 || ix >= W - 1 || iz <= 0 || iz >= H - 1) {
+          if (heights[idx] < minSpillRim) minSpillRim = heights[idx];
+          perimeterFound = true;
+          continue;
+        }
+        for (let d = 0; d < 8; d++) {
+          const ni = idx + dOff[d];
+          if (compStamp[ni] !== compGen) {
+            const nh = heights[ni];
+            if (nh < minSpillRim) minSpillRim = nh;
+            perimeterFound = true;
+          }
+        }
+      }
+      if (!perimeterFound) continue;
+
+      // Require genuine closed topographic depression below its lowest rim
+      const maxBasinDepth = minSpillRim - minFloor;
+      if (maxBasinDepth < 0.85) continue;
+
+      const fillFrac = f.hasBogPools ? 0.58 : 0.76;
+      const rawWaterY = Math.min(minSpillRim - 0.45, minFloor + maxBasinDepth * fillFrac);
+      const waterY = Math.max(minLocalY + 0.5, Math.min(maxLocalY - 1.0, rawWaterY));
+      if (waterY <= minFloor + 0.25 || waterY >= minSpillRim - 0.20) continue;
+
+      const wetCells = [];
+      for (let j = 0; j < compCells.length; j++) {
+        const idx = compCells[j];
+        if (heights[idx] < waterY - 0.05) wetCells.push(idx);
+      }
+      if (wetCells.length < 2) continue;
+
+      provisional.push({
+        f,
+        fi,
+        compLocalIdx: compLocalIdx++,
+        waterY,
+        minSpillRim,
+        wetCells,
+      });
     }
-    if (!perimeterFound) continue;
+  }
 
-    // Require genuine closed topographic depression below its lowest rim
-    const maxBasinDepth = minSpillRim - minFloor;
-    if (maxBasinDepth < 0.85) continue;
+  if (provisional.length === 0) return;
 
-    const fillFrac = f.hasBogPools ? 0.58 : 0.76;
-    const rawWaterY = Math.min(minSpillRim - 0.45, minFloor + maxBasinDepth * fillFrac);
-    const waterY = Math.max(minLocalY + 0.5, Math.min(maxLocalY - 1.0, rawWaterY));
-    if (waterY <= minFloor + 0.25 || waterY >= minSpillRim - 0.20) continue;
+  // Unify any overlapping wet basins via DSU and enforce the LOWEST joint spill rim (never Math.max!)
+  const P = provisional.length;
+  const parent = new Int32Array(P);
+  for (let i = 0; i < P; i++) parent[i] = i;
+  const findRoot = (x) => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    let cur = x;
+    while (parent[cur] !== r) {
+      const nxt = parent[cur];
+      parent[cur] = r;
+      cur = nxt;
+    }
+    return r;
+  };
+  const unionBasins = (a, b) => {
+    const ra = findRoot(a);
+    const rb = findRoot(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
 
-    // Collect only strictly submerged cells (heights[idx] < waterY)
+  const cellOwner = new Int32Array(N);
+  cellOwner.fill(-1);
+  for (let bi = 0; bi < P; bi++) {
+    const wc = provisional[bi].wetCells;
+    for (let j = 0; j < wc.length; j++) {
+      const idx = wc[j];
+      const prev = cellOwner[idx];
+      if (prev === -1) cellOwner[idx] = bi;
+      else unionBasins(bi, prev);
+    }
+  }
+
+  const groupWaterY = new Float64Array(P);
+  groupWaterY.fill(1e9);
+  for (let bi = 0; bi < P; bi++) {
+    const r = findRoot(bi);
+    if (provisional[bi].waterY < groupWaterY[r]) {
+      groupWaterY[r] = provisional[bi].waterY;
+    }
+  }
+
+  for (let bi = 0; bi < P; bi++) {
+    const pb = provisional[bi];
+    const effWaterY = groupWaterY[findRoot(bi)];
+    const wc = pb.wetCells;
     let wetCount = 0;
     let waterMinX = 1e9, waterMaxX = -1e9, waterMinZ = 1e9, waterMaxZ = -1e9;
-    for (let i = 0; i < cells.length; i++) {
-      const idx = cells[i];
-      if (heights[idx] < waterY - 0.05) {
+    for (let j = 0; j < wc.length; j++) {
+      const idx = wc[j];
+      if (heights[idx] < effWaterY - 0.05) {
         wetCount++;
         const ix = idx % W;
         const iz = (idx - ix) / W;
@@ -1827,16 +1955,17 @@ export function finalizeEmergentWaterBasins(geologyState, heights, W, H) {
     }
     if (wetCount < 2) continue;
 
-    // Stamp basinWaterY ONLY for verified enclosed wet cells
-    for (let i = 0; i < cells.length; i++) {
-      const idx = cells[i];
-      if (heights[idx] < waterY - 0.05 && waterY > basinWaterY[idx]) {
-        basinWaterY[idx] = waterY;
+    for (let j = 0; j < wc.length; j++) {
+      const idx = wc[j];
+      if (heights[idx] < effWaterY - 0.05) {
+        const cur = basinWaterY[idx];
+        basinWaterY[idx] = cur > -1e5 ? Math.min(cur, effWaterY) : effWaterY;
       }
     }
 
+    const { f, fi, compLocalIdx } = pb;
     emergentWaterBasins.push({
-      id: `${f.id}_${fi}`,
+      id: compLocalIdx === 0 ? `${f.id}_${fi}` : `${f.id}_${fi}_p${compLocalIdx}`,
       kindIndex: f.kindIndex,
       kind: f.kind,
       nameJp: f.nameJp,
@@ -1845,7 +1974,7 @@ export function finalizeEmergentWaterBasins(geologyState, heights, W, H) {
       cz: (waterMinZ + waterMaxZ) * 0.5,
       spanX: Math.max(140, (waterMaxX - waterMinX) + cellX * 2.1),
       spanZ: Math.max(140, (waterMaxZ - waterMinZ) + cellZ * 2.1),
-      waterY,
+      waterY: effWaterY,
       lakeKind: f.lakeKind || (f.hasBogPools ? 'bog' : 'lake'),
     });
   }

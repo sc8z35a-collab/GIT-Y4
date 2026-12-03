@@ -30,25 +30,45 @@ function clamp01(v) {
   return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 
+function samplePeriodicNoise(u, v, freq, offX, offY) {
+  const gx = u * freq;
+  const gy = v * freq;
+  const xi = Math.floor(gx);
+  const yi = Math.floor(gy);
+  const fx = gx - xi;
+  const fy = gy - yi;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uy = fy * fy * (3.0 - 2.0 * fy);
+  const x0 = ((xi % freq) + freq) % freq;
+  const x1 = (x0 + 1) % freq;
+  const y0 = ((yi % freq) + freq) % freq;
+  const y1 = (y0 + 1) % freq;
+  const a = fastNoiseLUT(x0 + offX, y0 + offY);
+  const b = fastNoiseLUT(x1 + offX, y0 + offY);
+  const c = fastNoiseLUT(x0 + offX, y1 + offY);
+  const d = fastNoiseLUT(x1 + offX, y1 + offY);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
 /**
  * Ultra-fast 128×128 Seamless Toroidal PBR Albedo(RGB) + MicroHeight(A) Generator (< 1ms each!)
- * Powered by bitmask periodic `fastNoiseLUT` -> 80× faster boot than 6-octave 512² JS loops!
+ * Uses exact per-octave periodic wrapping -> bit-exact 0.000 edge seams across all 4 octaves!
  */
 function createSeamlessPbrTextureFast(kind) {
   const size = 128;
   const data = new Uint8Array(size * size * 4);
-  const seedOff = kind === 'forest' ? 11.0 : (kind === 'rock' ? 73.0 : (kind === 'meadow' ? 139.0 : 197.0));
+  const seedOff = kind === 'forest' ? 11 : (kind === 'rock' ? 73 : (kind === 'meadow' ? 139 : 197));
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
     const row = y * size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      // Strictly periodic integer frequencies (8, 16, 32, 64) over 256-period LUT -> 100% seamless tile!
-      const n1 = fastNoiseLUT(u * 8.0 + seedOff, v * 8.0 + seedOff);
-      const n2 = fastNoiseLUT(u * 16.0 + seedOff * 1.7, v * 16.0 - seedOff * 0.9);
-      const n3 = fastNoiseLUT(u * 32.0 - seedOff * 1.3, v * 32.0 + seedOff * 2.1);
-      const n4 = fastNoiseLUT(u * 64.0 + seedOff * 2.9, v * 64.0 + seedOff * 1.1);
+      // Strictly periodic modulo-wrapped octaves (8, 16, 32, 64) -> 100% seamless tile!
+      const n1 = samplePeriodicNoise(u, v, 8, seedOff, seedOff + 3);
+      const n2 = samplePeriodicNoise(u, v, 16, seedOff + 19, seedOff + 37);
+      const n3 = samplePeriodicNoise(u, v, 32, seedOff + 53, seedOff + 71);
+      const n4 = samplePeriodicNoise(u, v, 64, seedOff + 89, seedOff + 107);
       const fbm = n1 * 0.34 + n2 * 0.28 + n3 * 0.22 + n4 * 0.16;
 
       let r = 0, g = 0, b = 0, h = fbm;
@@ -222,12 +242,14 @@ uniform vec4 uSouthRect;
 uniform float uSouthRectY;
 uniform float uSouthRectBlend;
 uniform vec2 uFords[8]; // x = z, y = halfLen
+uniform vec4 uBraidedIslands[12]; // xy = center, z = waterY, w = active
 
 varying vec3 vWorldPos;
 varying vec4 vGeo;
 varying float vOutRim;
 varying float vCamDist;
 varying float vCanopyLift;
+varying float vRivSup;
 #ifdef USE_LOGDEPTHBUF
   varying float vFragDepth;
   varying float vIsPerspective;
@@ -346,7 +368,7 @@ void main() {
   float villW = dVill < uVillageBlendR ? (1.0 - quinticSmoothstep(uVillageFlatR, uVillageBlendR, dVill)) : 0.0;
   float southW = evalSouthRectWeight(xz);
 
-  // Analytical sub-grid Kurosugi River & 8 Natural Fords carve (1:1 parity with CPU getTerrainHeightAt!)
+  // Analytical sub-grid Kurosugi River, 8 Natural Fords & Braided Islands (1:1 parity with CPU getTerrainHeightAt!)
   vec4 rv = evalMainRiverGLSL(xz.y);
   float dxRiv = abs(xz.x - rv.x);
   float rivCarveOuter = rv.w + 52.0;
@@ -364,6 +386,23 @@ void main() {
       targetRivY = mix(effBed, bankBenchY, bankT);
     } else {
       targetRivY = bankBenchY + (dxRiv - (rv.w + 16.0)) * 0.08;
+    }
+    if (fordW < 0.99 && dxRiv < rv.w + 8.0) {
+      float islMask = 1.0 - fordW;
+      for (int bi = 0; bi < 12; bi++) {
+        vec4 bIsl = uBraidedIslands[bi];
+        if (bIsl.w > 0.5) {
+          float bdz = xz.y - bIsl.y;
+          float abdz = abs(bdz);
+          if (abdz < 120.0) {
+            float bdx = (xz.x - (rv.x + bIsl.x)) * (1.0 / 7.0);
+            float bdzN = bdz * (1.0 / 64.0);
+            float zEnv = 1.0 - quinticSmoothstep(70.0, 120.0, abdz);
+            float islMound = (zEnv * islMask) / (1.0 + bdx * bdx + bdzN * bdzN);
+            targetRivY = max(targetRivY, rv.z - 0.5 + islMound * 2.45);
+          }
+        }
+      }
     }
     rivW = 1.0 - quinticSmoothstep(rv.w + 14.0, rivCarveOuter, dxRiv);
     rivSup = 1.0 - quinticSmoothstep(rv.w * 0.75, rv.w + 24.0, dxRiv);
@@ -403,6 +442,7 @@ void main() {
   vOutRim = smoothstep(0.0, 1400.0, outDist);
   vCamDist = camDist;
   vCanopyLift = canopyLift;
+  vRivSup = rivSup;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
   #ifdef USE_LOGDEPTHBUF
@@ -443,6 +483,7 @@ varying vec4 vGeo;
 varying float vOutRim;
 varying float vCamDist;
 varying float vCanopyLift;
+varying float vRivSup;
 #include <logdepthbuf_pars_fragment>
 
 float lutNoise(vec2 p) {
@@ -469,15 +510,17 @@ vec4 sampleSeamlessFast(sampler2D tex, vec2 uv, float macroBlend) {
   return m;
 }
 
-// Crisp 2-Axis Dominant Cliff Rock Strata (Granite, Basalt, Karst Limestone, Ochre Tuff — 40% fewer fetches!)
+// Smooth 3-Axis Triplanar Cliff Rock Strata (eliminates 45-degree X/Z mipmap derivative stripes!)
 vec4 sampleTriplanarCliffFast(vec3 wp, vec3 N, float scale) {
   vec3 aN = abs(N);
+  vec3 wTri = aN * aN;
+  wTri = wTri * wTri;
+  wTri /= max(wTri.x + wTri.y + wTri.z, 1e-4);
   float tiltY = wp.y + wp.x * 0.14 - wp.z * 0.08;
-  vec2 sideUv = aN.x > aN.z ? vec2(wp.z, tiltY) : vec2(wp.x, tiltY);
-  vec4 sSide = texture2D(uTexRock, sideUv * scale);
-  vec4 sTop  = texture2D(uTexRock, wp.xz * scale);
-  float topW = clamp(aN.y * aN.y, 0.0, 1.0);
-  vec4 rock = mix(sSide, sTop, topW);
+  vec4 sX   = texture2D(uTexRock, vec2(wp.z, tiltY) * scale);
+  vec4 sZ   = texture2D(uTexRock, vec2(wp.x, tiltY) * scale);
+  vec4 sTop = texture2D(uTexRock, wp.xz * scale);
+  vec4 rock = sX * wTri.x + sTop * wTri.y + sZ * wTri.z;
   rock.rgb = toLinear(rock.rgb);
 
   vec4 mic = texture2D(uMicroNoiseTex, (wp.xz * 0.025 + 0.5) / 256.0);
@@ -546,24 +589,33 @@ void main() {
   float macroVar = texture2D(uMicroNoiseTex, (xz * 0.0022 + 0.5) / 256.0).r;
   float microVar = micFast.r;
 
-  // 3. Distance-LOD Ground PBR Composition (near <85m: 2-tap forest + 1-tap aux; mid <260m: 1-tap; far: analytical!)
-  vec3 texForestRgb;
-  vec3 texGravelRgb;
-  vec3 texMeadowRgb;
-  if (dist < 85.0) {
-    float macroBlend = smoothstep(25.0, 85.0, dist) * 0.55;
-    texForestRgb = sampleSeamlessFast(uTexForest, xz * 0.22, macroBlend).rgb;
-    texGravelRgb = toLinear(texture2D(uTexGravel, xz * 0.30).rgb);
-    texMeadowRgb = toLinear(texture2D(uTexMeadow, xz * 0.24).rgb);
-  } else if (dist < 260.0) {
-    texForestRgb = toLinear(texture2D(uTexForest, xz * 0.14).rgb);
-    texGravelRgb = toLinear(texture2D(uTexGravel, xz * 0.20).rgb);
-    texMeadowRgb = toLinear(texture2D(uTexMeadow, xz * 0.16).rgb);
-  } else {
-    float gVar = 0.86 + 0.28 * microVar;
-    texForestRgb = vec3(0.042, 0.068, 0.026) * gVar;
-    texGravelRgb = vec3(0.145, 0.140, 0.130) * gVar;
-    texMeadowRgb = vec3(0.068, 0.115, 0.032) * gVar;
+  // 3. Smoothly Crossfaded Distance-LOD Ground PBR Composition (ZERO ring popping at 85m / 260m!)
+  float gVarFar = 0.86 + 0.28 * microVar;
+  vec3 farForestRgb = vec3(0.042, 0.068, 0.026) * gVarFar;
+  vec3 farGravelRgb = vec3(0.145, 0.140, 0.130) * gVarFar;
+  vec3 farMeadowRgb = vec3(0.068, 0.115, 0.032) * gVarFar;
+  vec3 texForestRgb = farForestRgb;
+  vec3 texGravelRgb = farGravelRgb;
+  vec3 texMeadowRgb = farMeadowRgb;
+  if (dist < 275.0) {
+    float farMix = smoothstep(210.0, 275.0, dist);
+    vec3 midForest = toLinear(texture2D(uTexForest, xz * 0.14).rgb);
+    vec3 midGravel = toLinear(texture2D(uTexGravel, xz * 0.20).rgb);
+    vec3 midMeadow = toLinear(texture2D(uTexMeadow, xz * 0.16).rgb);
+    if (dist < 95.0) {
+      float nearToMid = smoothstep(65.0, 95.0, dist);
+      float macroBlend = smoothstep(25.0, 90.0, dist) * 0.55;
+      vec3 nearForest = sampleSeamlessFast(uTexForest, xz * 0.22, macroBlend).rgb;
+      vec3 nearGravel = toLinear(texture2D(uTexGravel, xz * 0.30).rgb);
+      vec3 nearMeadow = toLinear(texture2D(uTexMeadow, xz * 0.24).rgb);
+      texForestRgb = mix(nearForest, midForest, nearToMid);
+      texGravelRgb = mix(nearGravel, midGravel, nearToMid);
+      texMeadowRgb = mix(nearMeadow, midMeadow, nearToMid);
+    } else {
+      texForestRgb = mix(midForest, farForestRgb, farMix);
+      texGravelRgb = mix(midGravel, farGravelRgb, farMix);
+      texMeadowRgb = mix(midMeadow, farMeadowRgb, farMix);
+    }
   }
 
   // Rich curvature-driven forest floor: damp mossy humus in gullies vs warm needle-duff/meadow on sunlit spurs!
@@ -686,7 +738,9 @@ void main() {
   float dVill = length(xz - uVillageCenter);
   float isSettledPad = max(1.0 - smoothstep(20.0, 32.0, dComp), 1.0 - smoothstep(38.0, 54.0, dVill));
   float isNullPad = evalSouthRectWeight(xz);
-  float farCanopyBlend = smoothstep(115.0, 310.0, dist) * canopyDensity * (1.0 - bareRockMask * 0.94) * (1.0 - snowAlt * snowSlope * 0.95) * (1.0 - talusMask * 0.65) * (1.0 - isSettledPad) * (1.0 - isNullPad);
+  float farCanopyBlend = smoothstep(115.0, 310.0, dist) * canopyDensity
+    * (1.0 - bareRockMask * 0.94) * (1.0 - snowAlt * snowSlope * 0.95) * (1.0 - talusMask * 0.65)
+    * (1.0 - isSettledPad) * (1.0 - isNullPad) * (1.0 - vRivSup) * (1.0 - riverCobble * 0.95);
 
   float plushWrap = 0.0;
   if (farCanopyBlend > 0.01) {
@@ -737,9 +791,11 @@ void main() {
   float horizonSin = mix(horz.g, horz.r, uUseEastHorizon);
   float horizonShadow = mix(1.0, smoothstep(horizonSin - 0.045, horizonSin + 0.095, sunDir.y), uHorizonShadowBlend);
 
-  vec2 cShadPos = (xz - uCloudWindOffset - sunDir.xz / max(sunDir.y, 0.25) * 1400.0) * 0.00018;
+  float cloudDeckDelta = max(0.0, 1400.0 - vWorldPos.y);
+  float belowCloudDeck = smoothstep(0.0, 260.0, cloudDeckDelta);
+  vec2 cShadPos = (xz - uCloudWindOffset + sunDir.xz / max(sunDir.y, 0.25) * cloudDeckDelta) * 0.00018;
   float cShadNoise = lutNoise(cShadPos * 256.0) * 0.65 + lutNoise(cShadPos * 512.0 + vec2(17.3, -9.1)) * 0.35;
-  float cloudOcc = smoothstep(0.76 - uCloudCoverage * 0.52, 0.92 - uCloudCoverage * 0.32, cShadNoise) * smoothstep(0.14, 0.52, uCloudCoverage);
+  float cloudOcc = smoothstep(0.76 - uCloudCoverage * 0.52, 0.92 - uCloudCoverage * 0.32, cShadNoise) * smoothstep(0.14, 0.52, uCloudCoverage) * belowCloudDeck;
   float cloudShadow = 1.0 - cloudOcc * 0.44;
 
   float NdotL = max(0.0, dot(N, sunDir));
@@ -918,6 +974,15 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     else fordsUniform.push(new THREE.Vector2(0, 0));
   }
 
+  // Pack up to 12 Braided River Islands for 1:1 CPU/GPU river-island vertex height parity
+  const braidedSrc = Array.isArray(geomorph.braidedIslands) ? geomorph.braidedIslands : [];
+  const braidedUniform = [];
+  for (let i = 0; i < 12; i++) {
+    const b = braidedSrc[i];
+    if (b) braidedUniform.push(new THREE.Vector4(Number.isFinite(b.offX) ? b.offX : 0.0, b.z, b.waterY, 1.0));
+    else braidedUniform.push(new THREE.Vector4(0, 0, 0, 0));
+  }
+
   const sr = TERRENO_WORLD.southRect;
   const baseUniforms = {
     ...atmoUniforms,
@@ -951,6 +1016,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     uHalfExtent: { value: CLIPMAP_HALF },
     uSubPortals: { value: subPortalsUniform },
     uFords: { value: fordsUniform },
+    uBraidedIslands: { value: braidedUniform },
   };
 
   const clipDefines = geomorph.hasFloatLinear ? { USE_HW_FLOAT_LINEAR: 1 } : {};
