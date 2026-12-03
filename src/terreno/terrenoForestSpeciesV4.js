@@ -74,14 +74,14 @@ function mergeGeos(geos) {
   return out;
 }
 
-function limb(ax, ay, az, bx, by, bz, rBot, rTop, segs = 6) {
+function limb(ax, ay, az, bx, by, bz, rBot, rTop, segs = 6, heightSegs = 1) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
   const len = Math.hypot(dx, dy, dz) || 0.001;
   const pad = Math.min(len * 0.10, Math.max(rBot, rTop) * 0.50);
   const dr = (rTop - rBot) / len;
   const rBotExt = Math.max(0.002, rBot - dr * pad);
   const rTopExt = Math.max(0.002, rTop + dr * pad);
-  const c = new THREE.CylinderGeometry(rTopExt, rBotExt, len + pad * 2.0, segs, 1, true);
+  const c = new THREE.CylinderGeometry(rTopExt, rBotExt, len + pad * 2.0, segs, heightSegs, true);
   c.translate(0, len * 0.5, 0);
   const q = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 1, 0),
@@ -98,13 +98,13 @@ function limb(ax, ay, az, bx, by, bz, rBot, rTop, segs = 6) {
  */
 function appendRootFlare(parts, rTrunk, spreadScale = 1.0, segs = 6) {
   // Deep subterranean taproot column extending 34% below base origin
-  parts.push(limb(0, -0.34, 0, 0, 0.08, 0, rTrunk * 2.15 * spreadScale, rTrunk * 1.06, segs));
+  parts.push(limb(0, -0.34, 0, 0, 0.08, 0, rTrunk * 2.15 * spreadScale, rTrunk * 1.06, segs, 4));
   // 4 sculpted organic surface buttress spurs anchoring cleanly downslope
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.35;
     const rx = Math.cos(a) * rTrunk * 2.4 * spreadScale;
     const rz = Math.sin(a) * rTrunk * 2.4 * spreadScale;
-    parts.push(limb(rx, -0.26, rz, Math.cos(a) * rTrunk * 0.45, 0.09, Math.sin(a) * rTrunk * 0.45, rTrunk * 0.62, rTrunk * 0.32, 4));
+    parts.push(limb(rx, -0.26, rz, Math.cos(a) * rTrunk * 0.45, 0.09, Math.sin(a) * rTrunk * 0.45, rTrunk * 0.62, rTrunk * 0.32, 4, 3));
   }
 }
 
@@ -177,18 +177,27 @@ function unitCard(opts) {
   return g;
 }
 
+// Helper: measure 16-slice trunk LUT strictly from standing bole + root collar (excluding overhanging canopy boughs!)
+function finalizeArchetypeGeos(boleParts, branchParts, fParts, crownCenterY) {
+  const boleGeo = mergeGeos(boleParts);
+  const trunkLut = measureExactTrunkProfileLUT(boleGeo, 16);
+  const trunkGeo = branchParts.length > 0 ? mergeGeos([boleGeo, ...branchParts]) : boleGeo;
+  return { trunkGeo, foliageGeo: mergeGeos(fParts), crownCenterY, trunkLut };
+}
+
 // =========================================================================
 // 6 SCULPTED DEEP-ROOTED BOTANICAL ARCHETYPES (HIGH BEAUTY, ULTRA-LEAN!)
 // =========================================================================
 
 function buildArchetypeConiferSpire() {
   // Iconic Japanese Cathedral Sugi / Hinoki / Momi / Tsuga / Larch Spire
-  const tParts = [];
-  appendRootFlare(tParts, 0.036, 1.05, 6);
-  // Gently curving stately vertical bole (no rigid geometric stick!)
-  tParts.push(limb(0.000, 0.06, 0.000, 0.006, 0.34, -0.004, 0.036, 0.025, 6));
-  tParts.push(limb(0.006, 0.34, -0.004, -0.004, 0.66, 0.005, 0.025, 0.014, 6));
-  tParts.push(limb(-0.004, 0.66, 0.005, 0.000, 0.94, 0.000, 0.014, 0.004, 5));
+  const boleParts = [];
+  const branchParts = [];
+  appendRootFlare(boleParts, 0.036, 1.05, 6);
+  // Gently curving stately vertical bole with height subdivisions so every 0.1mm LUT slice samples real trunk vertices!
+  boleParts.push(limb(0.000, 0.06, 0.000, 0.006, 0.34, -0.004, 0.036, 0.025, 6, 8));
+  boleParts.push(limb(0.006, 0.34, -0.004, -0.004, 0.66, 0.005, 0.025, 0.014, 6, 6));
+  boleParts.push(limb(-0.004, 0.66, 0.005, 0.000, 0.94, 0.000, 0.014, 0.004, 5, 2));
 
   const fParts = [];
   const crownCenter = [0, 0.56, 0];
@@ -209,7 +218,8 @@ function buildArchetypeConiferSpire() {
       const yaw = (k / w.n) * Math.PI * 2 + wi * GA * 0.72;
       const roll = ((k + wi) % 2 === 0 ? 1 : -1) * 0.34;
       if (wi <= 3 && k % 2 === 0) {
-        tParts.push(limb(0, w.y, 0, Math.sin(yaw) * w.len * 0.58, w.y - w.len * 0.15, Math.cos(yaw) * w.len * 0.58, 0.009, 0.003, 4));
+        // Branch limbs kept out of boleParts so trunk collision matches exact standing bole (0 invisible 4m forcefields!)
+        branchParts.push(limb(0, w.y, 0, Math.sin(yaw) * w.len * 0.58, w.y - w.len * 0.15, Math.cos(yaw) * w.len * 0.58, 0.009, 0.003, 4));
       }
       fParts.push(unitCard({
         origin: [Math.sin(yaw) * 0.016, w.y + Math.sin(kIdx * 2.1) * 0.014, Math.cos(yaw) * 0.016],
@@ -227,15 +237,16 @@ function buildArchetypeConiferSpire() {
       width: 0.12, length: 0.19, droop: 0.0, crownCenter, aoInner: 0.72, aoOuter: 1.16, tipTaper: 0.26,
     }));
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.56 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.56);
 }
 
 function buildArchetypeBroadleafDome() {
   // Cathedral Grand Buna Beech / Keyaki Zelkova / Mizunara Oak / Katsura / Yamazakura
-  const tParts = [];
-  appendRootFlare(tParts, 0.048, 1.15, 6);
-  tParts.push(limb(0.00, 0.06, 0.00, 0.014, 0.26, -0.008, 0.048, 0.036, 6));
-  tParts.push(limb(0.014, 0.26, -0.008, 0.004, 0.48, 0.008, 0.036, 0.025, 6));
+  const boleParts = [];
+  const branchParts = [];
+  appendRootFlare(boleParts, 0.048, 1.15, 6);
+  boleParts.push(limb(0.00, 0.06, 0.00, 0.014, 0.26, -0.008, 0.048, 0.036, 6, 7));
+  boleParts.push(limb(0.014, 0.26, -0.008, 0.004, 0.48, 0.008, 0.036, 0.025, 6, 7));
 
   const nodes = [
     { x:  0.00, y: 0.84, z:  0.00, r: 0.34, n: 4, ao: 0.64 },
@@ -249,12 +260,11 @@ function buildArchetypeBroadleafDome() {
   ];
   for (let i = 0; i < 6; i++) {
     const nd = nodes[i];
-    tParts.push(limb(0.004, 0.45, 0.008, nd.x, nd.y - 0.04, nd.z, 0.020, 0.007, 5));
+    branchParts.push(limb(0.004, 0.45, 0.008, nd.x, nd.y - 0.04, nd.z, 0.020, 0.007, 5));
   }
 
   const fParts = [];
   const crownCenter = [0, 0.70, 0];
-  let idx = 0;
   for (let ni = 0; ni < nodes.length; ni++) {
     const nd = nodes[ni];
     for (let k = 0; k < nd.n; k++) {
@@ -267,16 +277,16 @@ function buildArchetypeBroadleafDome() {
         width: nd.r * 1.24, length: nd.r * 1.28, droop: 0.036,
         crownCenter, aoInner: nd.ao, aoOuter: Math.min(1.18, nd.ao + 0.54),
       }));
-      idx++;
     }
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.70 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.70);
 }
 
 function buildArchetypeMultistemElegant() {
   // Graceful Twin/Triple-Stem Mountain Maple, Highland White Birch, Dakekanba, Rowan & Camellia
-  const tParts = [];
-  appendRootFlare(tParts, 0.036, 1.1, 6);
+  const boleParts = [];
+  const branchParts = [];
+  appendRootFlare(boleParts, 0.036, 1.1, 6);
   // 3 graceful arching curving stems radiating from flared root base
   const stems = [
     [-0.012, 0.04, 0.00, -0.06, 0.36, 0.04, -0.14, 0.72, 0.09, 0.026, 0.009],
@@ -285,8 +295,8 @@ function buildArchetypeMultistemElegant() {
   ];
   for (let s = 0; s < stems.length; s++) {
     const st = stems[s];
-    tParts.push(limb(st[0], st[1], st[2], st[3], st[4], st[5], st[9], st[9] * 0.68, 5));
-    tParts.push(limb(st[3], st[4], st[5], st[6], st[7], st[8], st[9] * 0.68, st[10], 5));
+    boleParts.push(limb(st[0], st[1], st[2], st[3], st[4], st[5], st[9], st[9] * 0.68, 5, 8));
+    branchParts.push(limb(st[3], st[4], st[5], st[6], st[7], st[8], st[9] * 0.68, st[10], 5, 3));
   }
 
   const nodes = [
@@ -314,18 +324,19 @@ function buildArchetypeMultistemElegant() {
       }));
     }
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.68 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.68);
 }
 
 function buildArchetypeSculpturalPine() {
   // Iconic Japanese Gnarled Akamatsu / Kuromatsu / Alpine Haimatsu Cloud-Pad Pine
-  const tParts = [];
-  appendRootFlare(tParts, 0.044, 1.2, 6);
-  // Sculptural S-curving bonsai-like trunk (bare expressive lower bole, architectural upper boughs!)
-  tParts.push(limb(0.00, 0.06, 0.00, 0.055, 0.28, 0.025, 0.044, 0.032, 6));
-  tParts.push(limb(0.055, 0.28, 0.025, 0.092, 0.52, -0.015, 0.032, 0.022, 6));
-  tParts.push(limb(0.092, 0.52, -0.015, 0.025, 0.74, 0.012, 0.022, 0.014, 5));
-  tParts.push(limb(0.025, 0.74, 0.012, -0.015, 0.91, -0.010, 0.014, 0.006, 5));
+  const boleParts = [];
+  const branchParts = [];
+  appendRootFlare(boleParts, 0.044, 1.2, 6);
+  // Sculptural S-curving bonsai-like trunk (subdivided for exact 16-slice trunk LUT!)
+  boleParts.push(limb(0.00, 0.06, 0.00, 0.055, 0.28, 0.025, 0.044, 0.032, 6, 7));
+  boleParts.push(limb(0.055, 0.28, 0.025, 0.092, 0.52, -0.015, 0.032, 0.022, 6, 7));
+  branchParts.push(limb(0.092, 0.52, -0.015, 0.025, 0.74, 0.012, 0.022, 0.014, 5));
+  branchParts.push(limb(0.025, 0.74, 0.012, -0.015, 0.91, -0.010, 0.014, 0.006, 5));
 
   const pads = [
     { x: -0.26, y: 0.64, z:  0.14, r: 0.32, n: 4, ao: 0.44 },
@@ -337,7 +348,7 @@ function buildArchetypeSculpturalPine() {
   ];
   for (let i = 0; i < pads.length; i++) {
     const p = pads[i];
-    tParts.push(limb(0.04, Math.min(0.84, p.y - 0.06), 0.0, p.x, p.y, p.z, 0.015, 0.005, 4));
+    branchParts.push(limb(0.04, Math.min(0.84, p.y - 0.06), 0.0, p.x, p.y, p.z, 0.015, 0.005, 4));
   }
   const fParts = [];
   const crownCenter = [0, 0.78, 0];
@@ -353,15 +364,16 @@ function buildArchetypeSculpturalPine() {
       }));
     }
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.78 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.78);
 }
 
 function buildArchetypePendulousCurtain() {
   // Riparian Weeping Willow, Shidare-Sakura & Mountain Wisteria
-  const tParts = [];
-  appendRootFlare(tParts, 0.050, 1.15, 6);
-  tParts.push(limb(0.0, 0.06, 0.0, 0.065, 0.28, 0.03, 0.050, 0.036, 6));
-  tParts.push(limb(0.065, 0.28, 0.03, 0.11, 0.54, 0.05, 0.036, 0.022, 6));
+  const boleParts = [];
+  const branchParts = [];
+  appendRootFlare(boleParts, 0.050, 1.15, 6);
+  boleParts.push(limb(0.0, 0.06, 0.0, 0.065, 0.28, 0.03, 0.050, 0.036, 6, 7));
+  boleParts.push(limb(0.065, 0.28, 0.03, 0.11, 0.54, 0.05, 0.036, 0.022, 6, 7));
 
   const anchors = [
     { x: -0.16, y: 0.74, z:  0.15, r: 0.28, drop: 0.54 },
@@ -375,7 +387,7 @@ function buildArchetypePendulousCurtain() {
   const crownCenter = [0.10, 0.62, 0.04];
   for (let ai = 0; ai < anchors.length; ai++) {
     const an = anchors[ai];
-    tParts.push(limb(0.10, 0.50, 0.04, an.x, an.y, an.z, 0.017, 0.006, 4));
+    branchParts.push(limb(0.10, 0.50, 0.04, an.x, an.y, an.z, 0.017, 0.006, 4));
     for (let k = 0; k < 4; k++) {
       const yaw = (k / 4) * Math.PI * 2 + ai * 0.9;
       fParts.push(unitCard({
@@ -386,12 +398,13 @@ function buildArchetypePendulousCurtain() {
       }));
     }
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.62 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.62);
 }
 
 function buildArchetypeBambooGrove() {
-  // Giant Moso Bamboo (6 slender segmented curving jade culms rooted to y=-0.34!)
-  const tParts = [];
+  // Giant Moso Bamboo (5 slender segmented curving jade culms rooted to y=-0.34!)
+  const boleParts = [];
+  const branchParts = [];
   const fParts = [];
   const stalks = [
     [ 0.00,  0.00, 1.00,  0.04,  0.02],
@@ -406,8 +419,9 @@ function buildArchetypeBambooGrove() {
     const r = 0.013;
     const mX = sx + lx * 0.45, mZ = sz + lz * 0.45;
     const tX = sx + lx * 1.35, tZ = sz + lz * 1.35;
-    tParts.push(limb(sx, -0.34, sz, mX, sh * 0.52, mZ, r * 1.25, r, 5));
-    tParts.push(limb(mX, sh * 0.52, mZ, tX, sh, tZ, r, r * 0.42, 5));
+    // Subdivide lower culms (heightSegs=10) so trunkLut measures actual ~0.138 bamboo grove radius instead of falling back to 0.038!
+    boleParts.push(limb(sx, -0.34, sz, mX, sh * 0.52, mZ, r * 1.25, r, 5, 10));
+    branchParts.push(limb(mX, sh * 0.52, mZ, tX, sh, tZ, r, r * 0.42, 5, 2));
     for (let k = 0; k < 4; k++) {
       const a = k * GA + s * 1.1;
       const y = sh * (0.58 + k * 0.11);
@@ -419,7 +433,7 @@ function buildArchetypeBambooGrove() {
       }));
     }
   }
-  return { trunkGeo: mergeGeos(tParts), foliageGeo: mergeGeos(fParts), crownCenterY: 0.78 };
+  return finalizeArchetypeGeos(boleParts, branchParts, fParts, 0.78);
 }
 
 /**
@@ -436,8 +450,7 @@ export function buildForestArchetypes() {
   ];
   return builders.map((fn, archId) => {
     const built = fn();
-    const trunkLut = measureExactTrunkProfileLUT(built.trunkGeo, 16);
-    return { archId, ...built, trunkLut };
+    return { archId, ...built };
   });
 }
 

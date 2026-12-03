@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { TERRENO_WORLD } from './terrenoConfig.js';
 import { GEOLOGY_PROCESS_CATALOG_100 } from './terrenoGeologyEngine.js';
+import {
+  TERRENO_ATMO_UNIFORMS_GLSL,
+  TERRENO_ATMO_FUNCTIONS_GLSL,
+} from './terrenoAtmosphereGlsl.js';
 
 /**
  * TERRENO 6.0 — Zero-Artificiality Natural Basin Water Table & Geothermal Vapor Layer
@@ -15,20 +19,16 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
 
   return new THREE.ShaderMaterial({
     transparent: true,
-    depthWrite: true,
+    depthWrite: false,
     side: THREE.FrontSide,
     uniforms: {
+      ...atmoUniforms,
       uGeoMap: { value: geomorph.geoTexture },
       uNormalMap: { value: geomorph.normalTexture },
       uMicroNoiseTex: { value: geomorph.microNoiseTexture },
       uWorldMin: { value: new THREE.Vector2(TERRENO_WORLD.minX, TERRENO_WORLD.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
       uAtlasSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
-      uTime: atmoUniforms.uTime,
-      uPlayerBubbleCenter: atmoUniforms.uPlayerBubbleCenter,
-      uAnimBubbleHalf: atmoUniforms.uAnimBubbleHalf,
-      uSunDir: atmoUniforms.uSunDir,
-      uSunColor: atmoUniforms.uSunColor,
       uDeepCol: { value: deepCol },
       uShallowCol: { value: shallowCol },
       uAbsorb: { value: absorb },
@@ -49,7 +49,8 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vec3 dBub = abs(wp.xyz - uPlayerBubbleCenter);
         float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
-        wp.y += sin(dot(wp.xz, vec2(0.24, 0.17)) + uTime * 1.45 * in6m) * 0.018 * in6m;
+        // Scale wave amplitude (never uTime) by in6m to prevent spatial phase-compression ridges!
+        wp.y += sin(dot(wp.xz, vec2(0.24, 0.17)) + uTime * 1.45) * 0.018 * in6m;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
         #ifdef USE_LOGDEPTHBUF
@@ -70,15 +71,12 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
       uniform vec2 uWorldMin;
       uniform vec2 uWorldSize;
       uniform vec2 uAtlasSize;
-      uniform float uTime;
-      uniform vec3 uPlayerBubbleCenter;
-      uniform float uAnimBubbleHalf;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunColor;
       uniform vec3 uDeepCol;
       uniform vec3 uShallowCol;
       uniform vec3 uAbsorb;
       uniform float uMaxOpacity;
+
+      ${TERRENO_ATMO_UNIFORMS_GLSL}
 
       float sampleMicroLut(vec2 p) {
         return texture2D(uMicroNoiseTex, (p + 0.5) / 256.0).r;
@@ -105,7 +103,8 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         return micro * (1.0 - suppressFactor);
       }
 
-      vec4 sampleGeoBilinear(vec2 xz) {
+      // Samples bilinear terrain height + verified enclosed-basin containment mask (uGeoMap.b > -1e5)
+      vec4 sampleGeoAndBasinMask(vec2 xz, out float basinMask) {
         vec2 gridPos = ((xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0);
         gridPos = clamp(gridPos, vec2(0.0), uAtlasSize - 1.0001);
         vec2 i0 = floor(gridPos);
@@ -115,15 +114,39 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         vec4 c10 = texture2D(uGeoMap, (i0 + vec2(1.5, 0.5)) * invS);
         vec4 c01 = texture2D(uGeoMap, (i0 + vec2(0.5, 1.5)) * invS);
         vec4 c11 = texture2D(uGeoMap, (i0 + vec2(1.5, 1.5)) * invS);
+        float m00 = step(-100000.0, c00.b);
+        float m10 = step(-100000.0, c10.b);
+        float m01 = step(-100000.0, c01.b);
+        float m11 = step(-100000.0, c11.b);
+        basinMask = mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);
         return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
       }
 
+      vec3 evalLakeNormal(vec2 wp2, float tVal) {
+        float w1 = sin(dot(wp2, vec2(0.53, 0.31)) + tVal * 1.75);
+        float w2 = sin(dot(wp2, vec2(-0.41, 0.77)) - tVal * 1.42 + w1 * 0.42);
+        float w3 = sin(dot(wp2, vec2(0.97, -0.63)) + tVal * 2.35 + w2 * 0.32);
+        float fineRip = (sampleMicroLut(wp2 * 0.85 + vec2(tVal * 0.35, -tVal * 0.28)) - 0.5) * 0.04;
+        return normalize(vec3(
+          (w1 * 0.45 + w2 * 0.35 + w3 * 0.20) * 0.045 + fineRip,
+          1.0,
+          (w2 * 0.45 - w3 * 0.35 + w1 * 0.20) * 0.045 - fineRip
+        ));
+      }
+
+      ${TERRENO_ATMO_FUNCTIONS_GLSL}
+
       void main() {
-        float edgeMask = smoothstep(0.0, 0.07, vUv.x) * smoothstep(1.0, 0.93, vUv.x)
-                       * smoothstep(0.0, 0.07, vUv.y) * smoothstep(1.0, 0.93, vUv.y);
+        float edgeMask = smoothstep(0.0, 0.07, vUv.x) * (1.0 - smoothstep(0.93, 1.0, vUv.x))
+                       * smoothstep(0.0, 0.07, vUv.y) * (1.0 - smoothstep(0.93, 1.0, vUv.y));
         if (edgeMask < 0.01) discard;
 
-        vec4 geo = sampleGeoBilinear(vWorldPos.xz);
+        float basinMask = 0.0;
+        vec4 geo = sampleGeoAndBasinMask(vWorldPos.xz, basinMask);
+        // Strictly confine lake rendering to verified post-Pass-3 enclosed basin cells (ZERO floating slabs!)
+        float basinFade = smoothstep(0.05, 0.45, basinMask);
+        if (basinFade < 0.01) discard;
+
         vec2 atlasUv = clamp((((vWorldPos.xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize, 0.0005, 0.9995);
         float macroSlope = texture2D(uNormalMap, atlasUv).b / 0.45;
         float terrainY = geo.r + evalSharedCliffAndStrataRelief(vWorldPos.xz, macroSlope, geo.a, geo.r);
@@ -132,45 +155,56 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
 
         vec3 dBub = abs(vWorldPos - uPlayerBubbleCenter);
         float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
-        float animT = uTime * in6m;
+        vec3 nrm;
+        if (in6m <= 0.001) {
+          nrm = evalLakeNormal(vWorldPos.xz, 0.0);
+        } else if (in6m >= 0.999) {
+          nrm = evalLakeNormal(vWorldPos.xz, uTime);
+        } else {
+          nrm = normalize(mix(evalLakeNormal(vWorldPos.xz, 0.0), evalLakeNormal(vWorldPos.xz, uTime), in6m));
+        }
 
-        vec2 wp2 = vWorldPos.xz;
-        float w1 = sin(dot(wp2, vec2(0.53, 0.31)) + animT * 1.75);
-        float w2 = sin(dot(wp2, vec2(-0.41, 0.77)) - animT * 1.42 + w1 * 0.42);
-        float w3 = sin(dot(wp2, vec2(0.97, -0.63)) + animT * 2.35 + w2 * 0.32);
-        float fineRip = (sampleMicroLut(wp2 * 0.85 + vec2(animT * 0.35, -animT * 0.28)) - 0.5) * 0.04;
-        vec3 nrm = normalize(vec3(
-          (w1 * 0.45 + w2 * 0.35 + w3 * 0.20) * 0.045 + fineRip,
-          1.0,
-          (w2 * 0.45 - w3 * 0.35 + w1 * 0.20) * 0.045 - fineRip
-        ));
+        vec3 toCam = cameraPosition - vWorldPos;
+        vec3 viewDir = toCam / max(length(toCam), 1e-4);
+        vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
+        float ndv = clamp(dot(viewDir, nrm), 0.02, 1.0);
+        float omv = 1.0 - ndv;
+        float fresnel = 0.02 + 0.98 * (omv > 1e-4 ? pow(omv, 4.2) : 0.0);
 
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float ndv = max(0.02, dot(viewDir, nrm));
-        float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.2);
-
-        // Physical Beer-Lambert depth tint (clear shallows -> rich sapphire / emerald / peat depths)
+        // Physically lit Beer-Lambert lake body (matches time-of-day sun/moon & hemisphere sky — no glowing night lakes!)
         vec3 trans = exp(-uAbsorb * max(0.0, depth));
-        vec3 waterBody = mix(uDeepCol, uShallowCol, clamp((trans.r + trans.g + trans.b) * 0.33, 0.0, 1.0));
+        vec3 waterAlbedo = mix(uDeepCol, uShallowCol, clamp((trans.r + trans.g + trans.b) * 0.33, 0.0, 1.0));
+        float ndl = max(0.0, dot(nrm, sunDir));
+        vec3 lakeLight = uSunColor * (uSunIntensity * (0.24 + 0.56 * ndl))
+                       + mix(uHemiGroundColor, uHemiSkyColor, 0.72) * (uHemiIntensity * 1.15);
+        vec3 waterBody = waterAlbedo * lakeLight;
 
-        // Mountain canopy & sky Fresnel reflection + subtle solar sparkle
-        vec3 skyRefl = mix(vec3(0.32, 0.48, 0.62), uSunColor, 0.22);
-        vec3 hVec = normalize(normalize(uSunDir) + viewDir);
-        float spec = pow(max(0.0, dot(nrm, hVec)), 160.0) * 0.72;
+        // Shared sky horizon/zenith Fresnel reflection + solar/lunar specular glint
+        vec3 reflDir = reflect(-viewDir, nrm);
+        float reflY = clamp(reflDir.y, 0.0, 1.0);
+        vec3 skyRefl = mix(uSkyHorizon * 0.82, uSkyZenith * 1.06, reflY > 1e-4 ? pow(reflY, 0.68) : 0.0);
+        vec3 hSum = sunDir + viewDir;
+        float hLen = length(hSum);
+        vec3 hVec = hLen > 1e-4 ? (hSum / hLen) : nrm;
+        float ndh = max(0.0, dot(nrm, hVec));
+        float spec = (ndh > 1e-4 ? pow(ndh, 160.0) : 0.0) * 0.72 * uSunIntensity;
         vec3 col = mix(waterBody, skyRefl, clamp(fresnel * 0.76, 0.0, 0.78)) + uSunColor * spec;
+        if (uFlashIntensity > 0.01) {
+          col += evalTerrenoFlashlight(vWorldPos, nrm, waterAlbedo);
+        }
 
-        // Distance aerial perspective haze matching TERRENO sky
-        float camDist = length(cameraPosition - vWorldPos);
-        float fogT = 1.0 - exp(-camDist * 0.000048);
-        col = mix(col, vec3(0.62, 0.72, 0.82), clamp(fogT * 0.65, 0.0, 0.70));
+        // Exact shared TERRENO Volumetric Sea-of-Clouds + Rayleigh/Mie Aerial Perspective
+        col = applyTerrenoAtmosphere(col, vWorldPos, cameraPosition);
 
         // Razor-natural shoreline feathering right where water meets soil/cobbles
         float shoreAlpha = smoothstep(0.01, 0.52, depth);
-        float alpha = shoreAlpha * edgeMask * mix(0.68, uMaxOpacity, smoothstep(0.25, 3.5, depth));
+        float alpha = shoreAlpha * edgeMask * basinFade * mix(0.68, uMaxOpacity, smoothstep(0.25, 3.5, depth));
         if (alpha < 0.02) discard;
 
         gl_FragColor = vec4(col, alpha);
         #include <logdepthbuf_fragment>
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -182,11 +216,12 @@ function createGeothermalVaporMaterial(atmoUniforms) {
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uTime: atmoUniforms.uTime,
+      ...atmoUniforms,
       uColor: { value: new THREE.Color(0.92, 0.94, 0.95) },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vWorldPos;
       #ifdef USE_LOGDEPTHBUF
         varying float vFragDepth;
         varying float vIsPerspective;
@@ -197,7 +232,9 @@ function createGeothermalVaporMaterial(atmoUniforms) {
         vec3 p = position;
         p.x += sin(uv.y * 3.8 + uTime * 0.75) * 1.4 * uv.y;
         p.z += cos(uv.y * 3.2 - uTime * 0.62) * 1.1 * uv.y;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
         #ifdef USE_LOGDEPTHBUF
           vFragDepth = 1.0 + gl_Position.w;
           vIsPerspective = float( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
@@ -207,20 +244,27 @@ function createGeothermalVaporMaterial(atmoUniforms) {
     fragmentShader: /* glsl */ `
       precision highp float;
       varying vec2 vUv;
+      varying vec3 vWorldPos;
       #include <logdepthbuf_pars_fragment>
-      uniform float uTime;
       uniform vec3 uColor;
+      ${TERRENO_ATMO_UNIFORMS_GLSL}
+      ${TERRENO_ATMO_FUNCTIONS_GLSL}
       void main() {
         vec2 c = vUv * 2.0 - 1.0;
-        float rad = length(c);
-        if (rad >= 1.0) discard;
+        float rad2 = dot(c, c);
+        if (rad2 >= 0.999) discard;
         // Strict quadratic radial fade -> ZERO quad edges ever visible!
-        float softDisk = pow(1.0 - rad * rad, 2.4);
+        float softDisk = pow(max(1.0 - rad2, 1e-4), 2.4);
         float wisp = 0.5 + 0.5 * sin(vUv.x * 6.0 + uTime * 0.65) * cos(vUv.y * 5.0 - uTime * 0.95);
         float a = softDisk * (0.35 + 0.65 * wisp) * 0.16;
         if (a < 0.008) discard;
-        gl_FragColor = vec4(uColor, a);
+        // Physically modulate vapor brightness by sun & hemisphere sky (no glowing white steam at night!)
+        vec3 vaporLight = uSunColor * (uSunIntensity * 0.34) + uHemiSkyColor * (uHemiIntensity * 0.78) + vec3(0.03);
+        vec3 col = applyTerrenoAtmosphere(uColor * vaporLight, vWorldPos, cameraPosition);
+        gl_FragColor = vec4(col, a);
         #include <logdepthbuf_fragment>
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -232,7 +276,10 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
 
   const geoState = geomorph.geologyState || {};
   const waterBasins = geoState.emergentWaterBasins || [];
-  const vaporSites = geoState.emergentVaporSites || [];
+  // Filter out any subterranean sites just in case legacy metadata slips through
+  const vaporSites = (geoState.emergentVaporSites || []).filter(
+    (v) => v && !v.isSubterranean && !(typeof v.kind === 'string' && v.kind.startsWith('sub_')),
+  );
 
   // Lazy-compiled shared physical water palettes keyed by real hydrological lake genesis (0ms boot cost!)
   const WATER_PALETTES = {
@@ -254,9 +301,14 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
   }
 
   let vaporMat = null;
+  let sharedVaporGeo = null;
   function getVaporMat() {
     if (!vaporMat) vaporMat = createGeothermalVaporMaterial(atmoUniforms);
     return vaporMat;
+  }
+  function getSharedVaporGeo() {
+    if (!sharedVaporGeo) sharedVaporGeo = new THREE.PlaneGeometry(34, 14, 2, 2);
+    return sharedVaporGeo;
   }
 
   const getGround = (wx, wz) => (
@@ -277,6 +329,7 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
       z: b.cz,
       maxVisDist2: maxVisDist * maxVisDist,
       obj: null,
+      geo: null,
     });
   }
   for (let i = 0; i < vaporSites.length; i++) {
@@ -289,6 +342,7 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
       z: v.z,
       maxVisDist2: 2400 * 2400,
       obj: null,
+      geo: null,
     });
   }
 
@@ -308,18 +362,20 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
       root.add(mesh);
       mesh.updateMatrixWorld(true);
       e.obj = mesh;
+      e.geo = geo;
       return mesh;
     }
     const v = e.data;
     const g = new THREE.Group();
     g.name = `GEOTHERMAL_VAPOR_${v.id}`;
     const mat = getVaporMat();
+    const planeGeo = getSharedVaporGeo();
     for (let k = 0; k < 3; k++) {
       const ang = (k / 3) * Math.PI + (e.idx * 0.7);
       const ox = Math.cos(ang) * (v.radius * 0.22);
       const oz = Math.sin(ang) * (v.radius * 0.22);
       const wy = getGround(v.x + ox, v.z + oz);
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(34, 14, 2, 2), mat);
+      const plane = new THREE.Mesh(planeGeo, mat);
       plane.position.set(v.x + ox, wy + 5.2, v.z + oz);
       plane.rotation.y = ang;
       plane.renderOrder = 5;
@@ -332,7 +388,7 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
   }
 
   function update(cameraPos) {
-    if (!cameraPos) return;
+    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
     for (let i = 0; i < visEntries.length; i++) {
       const e = visEntries[i];
       const dx = cameraPos.x - e.x;
@@ -347,12 +403,36 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     }
   }
 
+  function dispose() {
+    for (let i = 0; i < visEntries.length; i++) {
+      if (visEntries[i].geo) {
+        visEntries[i].geo.dispose();
+        visEntries[i].geo = null;
+      }
+      visEntries[i].obj = null;
+    }
+    if (sharedVaporGeo) {
+      sharedVaporGeo.dispose();
+      sharedVaporGeo = null;
+    }
+    for (const key in waterMats) {
+      if (waterMats[key]) waterMats[key].dispose();
+      delete waterMats[key];
+    }
+    if (vaporMat) {
+      vaporMat.dispose();
+      vaporMat = null;
+    }
+    root.clear();
+  }
+
   return {
     group: root,
     locations: GEOLOGY_PROCESS_CATALOG_100,
     waterBasins,
     vaporSites,
     update,
+    dispose,
     getStats: () => ({
       totalLandforms: GEOLOGY_PROCESS_CATALOG_100.length,
       newLandformsV5: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV5).length,
@@ -366,3 +446,4 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     }),
   };
 }
+

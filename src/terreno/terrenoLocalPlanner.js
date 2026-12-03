@@ -1,4 +1,5 @@
-import { TERRENO_WORLD, evalMainRiver } from './terrenoConfig.js';
+import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, evalMainRiver } from './terrenoConfig.js';
+import { evalExactTrunkAtHeight } from '../physics/realEngine.js';
 import {
   LIDAR_RAYS,
   LIDAR_MAX_RANGE,
@@ -154,8 +155,9 @@ function rayCircleHit(ox, oz, dirX, dirZ, cx, cz, r, maxRange) {
   const perp2 = fx * fx + fz * fz - proj * proj;
   const r2 = r * r;
   if (perp2 >= r2) return maxRange;
-  const t = proj - Math.sqrt(r2 - perp2);
-  if (t < 0) return perp2 < r2 ? 0.0 : maxRange;
+  const halfChord = Math.sqrt(r2 - perp2);
+  const t = proj - halfChord;
+  if (t < 0) return (proj + halfChord >= 0.0) ? 0.0 : maxRange;
   return t < maxRange ? t : maxRange;
 }
 
@@ -219,7 +221,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
   const obBuckets = Array.from({ length: OB_DIM * OB_DIM }, () => []);
   let obOriginX = 0;
   let obOriginZ = 0;
-  let cacheX = 1e9, cacheZ = 1e9, cacheArmor = -1;
+  let cacheX = 1e9, cacheZ = 1e9, cacheArmor = -1, cacheHadDynamic = false;
 
   const unifiedObs = {
     circles: [],
@@ -235,13 +237,14 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       (providers && providers.landslideCols && providers.landslideCols.length > 0) ||
       (providers && providers.staticBoxes && providers.staticBoxes.length > 0)
     );
-    if (!forceRebuild && !hasDynamic && cacheArmor === (isArmor ? 1 : 0) && Math.hypot(cx - cacheX, cz - cacheZ) < 4.0) {
+    if (!forceRebuild && !hasDynamic && !cacheHadDynamic && cacheArmor === (isArmor ? 1 : 0) && Math.hypot(cx - cacheX, cz - cacheZ) < 4.0) {
       return unifiedObs;
     }
 
     cacheX = cx;
     cacheZ = cz;
     cacheArmor = isArmor ? 1 : 0;
+    cacheHadDynamic = hasDynamic;
     unifiedObs.circles.length = 0;
     unifiedObs.boxes.length = 0;
     unifiedObs.obbs.length = 0;
@@ -252,6 +255,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
 
     const r2 = radius * radius;
     const maxStepH = spec.maxStepH ?? (isArmor ? 0.95 : 0.62);
+    const contactRelY = isArmor ? 1.55 : 1.15;
     const seen = new Set();
 
     const addCircle = (x, z, r, kind, rawR = r) => {
@@ -291,6 +295,10 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         } else if (o.rx && o.rz) {
           const baseR = Math.max(o.rx, o.rz);
           addCircle(o.x, o.z, baseR + 0.06, o.kind || 'boulder', baseR);
+        } else if (o.kind === 'tree' && (o.trunkLut || o.leanDirX || o.leanDirZ)) {
+          const exact = evalExactTrunkAtHeight(o, (o.baseY ?? 0.0) + contactRelY);
+          const baseR = Math.max(o.r || 0.35, exact.r || 0.35);
+          addCircle(exact.cx, exact.cz, baseR + 0.05, 'tree', baseR);
         } else {
           const baseR = o.r || 0.35;
           addCircle(o.x, o.z, baseR + 0.05, o.kind || 'tree', baseR);
@@ -349,33 +357,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     let minClear = 12.0;
     let worstReason = null;
 
-    if (geomorph) {
-      const bHit = geomorph.queryBridgeAt ? geomorph.queryBridgeAt(cx, cz) : null;
-      const rq = geomorph.roadIndex ? geomorph.roadIndex.queryDist(cx, cz) : { dist: 9999, width: 9.5 };
-      const onRoadBridge = Boolean(bHit && bHit.onBridge) || rq.dist < (rq.width || 9.5) * 0.65;
-      if (bHit && bHit.hitGuardrail) {
-        return { hit: true, clearance: -0.2, reason: 'bridge_rail' };
-      }
-      if (!onRoadBridge) {
-        const rv = evalMainRiver(cz);
-        if (Math.abs(cx - rv.x) < rv.halfWidth * 1.35) {
-          const y = geomorph.getHeightAt(cx, cz);
-          const flood = storm ? storm.getFloodInfoAt(cx, cz) : null;
-          const depth = flood ? flood.depth : Math.max(0, rv.waterY - y);
-          if (depth > spec.maxFordDepth * 0.90) {
-            return { hit: true, clearance: -0.8, reason: 'river' };
-          }
-        }
-      }
-      const nrm = geomorph.getMacroNormalAt(cx, cz, 3.2);
-      if (!onRoadBridge && nrm.slope > spec.cliffHardSlope * 0.95) {
-        return { hit: true, clearance: -0.6, reason: 'cliff' };
-      }
-      if (nrm.slope > spec.maxClimbSlope) {
-        minClear = Math.min(minClear, 0.85);
-      }
-    }
-
+    // 1. Evaluate physical obstacles FIRST so solid building walls / vehicles / trunks can NEVER be masked by terrain penalties!
     const boxes = obs.boxes;
     for (let i = 0; i < boxes.length; i++) {
       const g = obbVsAabbClearance(cx, cz, hw, hl, cosY, sinY, boxes[i]);
@@ -407,6 +389,53 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
           const g = obbVsCircleClearance(cx, cz, hw, hl, cosY, sinY, o.x, o.z, rad);
           if (g <= 0.0) return { hit: true, clearance: g, reason: o.kind || 'forest' };
           if (g < minClear) { minClear = g; worstReason = o.kind || 'forest'; }
+        }
+      }
+    }
+
+    // 2. Terrain, river/floodplain, natural lake, and subterranean portal hazards
+    if (geomorph) {
+      const onFlatSettlement =
+        Math.hypot(cx - TERRENO_WORLD.compoundCenterX, cz - TERRENO_WORLD.compoundCenterZ) < TERRENO_WORLD.compoundFlatRadius ||
+        Math.hypot(cx - TERRENO_WORLD.villageCenterX, cz - TERRENO_WORLD.villageCenterZ) < TERRENO_WORLD.villageFlatRadius;
+
+      const bHit = geomorph.queryBridgeAt ? geomorph.queryBridgeAt(cx, cz) : null;
+      const rq = geomorph.roadIndex ? geomorph.roadIndex.queryDist(cx, cz) : { dist: 9999, width: 9.5 };
+      const onRoadBridge = Boolean(bHit && bHit.onBridge) || rq.dist < (rq.width || 9.5) * 0.65;
+      if (bHit && bHit.hitGuardrail) {
+        return { hit: true, clearance: -0.2, reason: 'bridge_rail' };
+      }
+      if (!onRoadBridge && !onFlatSettlement) {
+        const rv = evalMainRiver(cz);
+        const floodRise = storm && storm.getFloodRise ? storm.getFloodRise() : 0.0;
+        const floodBand = rv.halfWidth * 1.35 + (floodRise > 0.05 ? floodRise * 11.5 + 12.0 : 0.0);
+        const y = geomorph.getHeightAt(cx, cz);
+        if (Math.abs(cx - rv.x) < floodBand) {
+          const flood = storm ? storm.getFloodInfoAt(cx, cz) : null;
+          const depth = flood ? flood.depth : Math.max(0, rv.waterY - y);
+          if (depth > spec.maxFordDepth * 0.90) {
+            return { hit: true, clearance: -0.8, reason: 'river' };
+          }
+        }
+        const natWaterY = geomorph.getNaturalWaterYAt ? geomorph.getNaturalWaterYAt(cx, cz) : null;
+        if (natWaterY !== null && Number.isFinite(natWaterY) && (natWaterY - y) > spec.maxFordDepth * 0.90) {
+          return { hit: true, clearance: -0.8, reason: 'lake' };
+        }
+        for (let p = 0; p < SUBTERRANEAN_PORTALS.length; p++) {
+          const pt = SUBTERRANEAN_PORTALS[p];
+          const pDist = Math.hypot(cx - pt.x, cz - pt.z);
+          if (pDist < pt.radius * 0.96 + hl * 0.35) {
+            return { hit: true, clearance: -0.9, reason: 'portal' };
+          }
+        }
+      }
+      if (!onRoadBridge && !onFlatSettlement) {
+        const nrm = geomorph.getMacroNormalAt(cx, cz, 3.2);
+        if (nrm.slope > spec.cliffHardSlope * 0.95) {
+          return { hit: true, clearance: -0.6, reason: 'cliff' };
+        }
+        if (nrm.slope > spec.maxClimbSlope) {
+          minClear = Math.min(minClear, 0.85);
         }
       }
     }
@@ -492,7 +521,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       }
     }
 
-    // 2. Fast 2-pass Chamfer Distance Transform (propagates exact clearance across all 71×71 cells!)
+    // 2. Fast 2-pass Chamfer Distance Transform (clamp neighbor >= 0 so -2.0 building seeds never bias doorway clearance!)
     const cOrt = HOLO_CELL;
     const cDia = HOLO_CELL * 1.4142;
     for (let gz = 0; gz < HOLO_SIZE; gz++) {
@@ -502,18 +531,18 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         let v = obsClear[row + gx];
         if (v <= 0) continue;
         if (gx > 0) {
-          const t = obsClear[row + gx - 1] + cOrt;
+          const t = Math.max(0.0, obsClear[row + gx - 1]) + cOrt;
           if (t < v) v = t;
         }
         if (gz > 0) {
-          const t = obsClear[pRow + gx] + cOrt;
+          const t = Math.max(0.0, obsClear[pRow + gx]) + cOrt;
           if (t < v) v = t;
           if (gx > 0) {
-            const td = obsClear[pRow + gx - 1] + cDia;
+            const td = Math.max(0.0, obsClear[pRow + gx - 1]) + cDia;
             if (td < v) v = td;
           }
           if (gx < HOLO_SIZE - 1) {
-            const td = obsClear[pRow + gx + 1] + cDia;
+            const td = Math.max(0.0, obsClear[pRow + gx + 1]) + cDia;
             if (td < v) v = td;
           }
         }
@@ -527,18 +556,18 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         let v = obsClear[row + gx];
         if (v <= 0) continue;
         if (gx < HOLO_SIZE - 1) {
-          const t = obsClear[row + gx + 1] + cOrt;
+          const t = Math.max(0.0, obsClear[row + gx + 1]) + cOrt;
           if (t < v) v = t;
         }
         if (gz < HOLO_SIZE - 1) {
-          const t = obsClear[nRow + gx] + cOrt;
+          const t = Math.max(0.0, obsClear[nRow + gx]) + cOrt;
           if (t < v) v = t;
           if (gx < HOLO_SIZE - 1) {
-            const td = obsClear[nRow + gx + 1] + cDia;
+            const td = Math.max(0.0, obsClear[nRow + gx + 1]) + cDia;
             if (td < v) v = td;
           }
           if (gx > 0) {
-            const td = obsClear[nRow + gx - 1] + cDia;
+            const td = Math.max(0.0, obsClear[nRow + gx - 1]) + cDia;
             if (td < v) v = td;
           }
         }
@@ -898,7 +927,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     let curPhysClear = 12.0;
     if (isRoot) {
       curPhysClear = evalPoseClearance(cx, cz, yaw, spec, obs, 0.0, true).clearance;
-      const rootPhysPad = curPhysClear < 0.008 ? Math.min(0.0, curPhysClear - 0.0005) : 0.002;
+      const rootPhysMin = curPhysClear < 0.008 ? Math.min(0.0, curPhysClear - 0.001) : 0.002;
       let mx = cx, mz = cz, my = yaw, mStr = initSteerAng;
       const mSteps = [0.06, 0.14];
       for (let ms = 0; ms < mSteps.length; ms++) {
@@ -910,14 +939,14 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         const tmz = mz + (-Math.cos(my) * md);
         mx = tmx + slopeSlipVx * mDt;
         mz = tmz + slopeSlipVz * mDt;
-        let mChk = evalPoseClearance(mx, mz, my, spec, obs, rootPhysPad, true);
-        if (mChk.hit && (slopeSlipVx !== 0 || slopeSlipVz !== 0)) {
-          const tanChk = evalPoseClearance(tmx, tmz, my, spec, obs, rootPhysPad, true);
-          if (!tanChk.hit) {
+        let mChk = evalPoseClearance(mx, mz, my, spec, obs, 0.0, true);
+        if (mChk.clearance < rootPhysMin && (slopeSlipVx !== 0 || slopeSlipVz !== 0)) {
+          const tanChk = evalPoseClearance(tmx, tmz, my, spec, obs, 0.0, true);
+          if (tanChk.clearance >= rootPhysMin) {
             mx = tmx; mz = tmz; mChk = tanChk;
           }
         }
-        if (mChk.hit && mChk.clearance < Math.min(0.0, curPhysClear) - 0.001) {
+        if (mChk.clearance < rootPhysMin) {
           return null;
         }
       }
@@ -925,7 +954,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
 
     let minClear = 12.0;
     let prevClear = rootStartClear;
-    const grazePadInit = curPhysClear < 0.008 ? Math.min(0.0, curPhysClear - 0.0005) : 0.002;
+    const grazeMinPhys = curPhysClear < 0.008 ? Math.min(0.0, curPhysClear - 0.001) : 0.002;
     const samples = [];
 
     for (let s = 1; s <= subSteps; s++) {
@@ -957,20 +986,19 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         const tx = prevX + (-Math.sin(y) * stepD);
         const tz = prevZ + (-Math.cos(y) * stepD);
         const tChk = evalPoseClearance(tx, tz, y, spec, obs, 0.02);
-        const tPhys = tChk.hit && rootStartClear < 0.06 ? evalPoseClearance(tx, tz, y, spec, obs, grazePadInit, true) : null;
-        if (!tChk.hit || (tPhys && !tPhys.hit)) {
+        const tPhys = tChk.hit && rootStartClear < 0.06 ? evalPoseClearance(tx, tz, y, spec, obs, 0.0, true) : null;
+        if (!tChk.hit || (tPhys && tPhys.clearance >= grazeMinPhys)) {
           x = tx; z = tz;
           vx = -Math.sin(y) * signedSpd;
           vz = -Math.cos(y) * signedSpd;
           rawChk = tChk;
         }
       }
-      const grazePad = grazePadInit;
       if (rawChk.hit) {
         if (isRoot && rootStartClear < 0.06) {
-          const physChk = evalPoseClearance(x, z, y, spec, obs, grazePad, true);
+          const physChk = evalPoseClearance(x, z, y, spec, obs, 0.0, true);
           if (
-            (physChk.hit && physChk.clearance < Math.min(0.0, curPhysClear) - 0.002) ||
+            physChk.clearance < grazeMinPhys ||
             (grip < 0.65 && safetyPad >= 0.10 && s >= 2 && physChk.clearance < 0.018)
           ) {
             return null;
@@ -986,7 +1014,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       const paddedClear = rawChk.clearance - (padNow - 0.02);
 
       if (paddedClear <= 0.0) {
-        if (isRoot && rootStartClear < safetyPad && (rawChk.clearance >= prevClear - 0.004 || !evalPoseClearance(x, z, y, spec, obs, grazePad, true).hit)) {
+        if (isRoot && rootStartClear < safetyPad && (rawChk.clearance >= prevClear - 0.004 || evalPoseClearance(x, z, y, spec, obs, 0.0, true).clearance >= grazeMinPhys)) {
           // Allowed directional or parallel flank slide-out away from grazing trunk across the full root arc!
         } else {
           return null;
@@ -1492,7 +1520,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
   const MICRO_STEERS = [-0.96, -0.48, 0.0, 0.48, 0.96];
   function planMicroSlotEscape(pose, targetX, targetZ, grip, spec, obs, canRevNow, pivotSign = 0) {
     const rootPhys = evalPoseClearance(pose.cx, pose.cz, pose.yaw, spec, obs, 0.0, true).clearance;
-    const basePad = rootPhys < 0.015 ? Math.min(0.0, rootPhys - 0.001) : 0.008;
+    const baseMinPhys = rootPhys < 0.015 ? Math.min(0.0, rootPhys - 0.001) : 0.008;
     const steerGrip = 0.58 + 0.42 * grip;
     const useFineStep = rootPhys < 0.03;
     const stepLen = useFineStep ? 0.50 : 0.85;
@@ -1562,7 +1590,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
           if (cur.depth > 0 && cur.dir === -dir && Math.abs(cur.steer - st) < 0.05) continue;
 
           const stormMicroPad = grip < 0.65 ? 0.022 : 0.016;
-          const padNow = cur.depth >= 5 ? Math.max(basePad, stormMicroPad) : basePad;
+          const minPhysNow = cur.depth >= 5 ? Math.max(baseMinPhys, stormMicroPad) : baseMinPhys;
           const tanSteer = Math.tan(st * spec.maxSteer) * steerGrip;
           let nx = cur.x, nz = cur.z, ny = cur.yaw;
           let ok = true;
@@ -1573,9 +1601,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
             ny += (stepD / spec.wheelbase) * tanSteer;
             nx += -Math.sin(ny) * stepD;
             nz += -Math.cos(ny) * stepD;
-            const chk = evalPoseClearance(nx, nz, ny, spec, obs, padNow, true);
-            if (chk.hit) {
-              if (cur.depth === 0 && chk.clearance >= rootPhys - 0.0005 && chk.clearance >= basePad) {
+            const chk = evalPoseClearance(nx, nz, ny, spec, obs, 0.0, true);
+            if (chk.clearance < minPhysNow) {
+              if (cur.depth === 0 && chk.clearance >= rootPhys - 0.0005 && chk.clearance >= baseMinPhys) {
                 // Allow gentle initial un-grazing step away from bark
               } else {
                 ok = false;
@@ -1764,6 +1792,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     } = ctx;
 
     if (!route || !route.points || route.points.length < 2) {
+      if (neuralPolicy && neuralPolicy.resetHidden) neuralPolicy.resetHidden(vehicleKey || 'default');
       return { throttle: 0, steer: 0, arrived: true, mode: 'IDLE', lidarFrontMin: LIDAR_MAX_RANGE };
     }
 
@@ -1772,7 +1801,17 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const distToGoal = Math.hypot(goal[0] - pose.cx, goal[1] - pose.cz);
     const arriveDist = route.isSummon ? Math.max(spec.arriveDist, 7.2) : spec.arriveDist;
     if (distToGoal < arriveDist) {
+      if (neuralPolicy && neuralPolicy.resetHidden) neuralPolicy.resetHidden(vehicleKey || 'default');
+      route._lastNeuralOut = null;
+      route._titanAccumDt = 0;
       return { throttle: 0, steer: 0, arrived: true, mode: 'ARRIVED', lidarFrontMin: LIDAR_MAX_RANGE };
+    }
+
+    if (!route._titanInitialized) {
+      if (neuralPolicy && neuralPolicy.resetHidden) neuralPolicy.resetHidden(vehicleKey || 'default');
+      route._titanInitialized = true;
+      route._titanAccumDt = 0;
+      route._lastNeuralOut = null;
     }
 
     // 1. Advance macro route cursor STRICTLY monotonically inside bounded arc window
@@ -1937,72 +1976,99 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const curVx = velX ?? (-sinY * speed);
     const curVz = velZ ?? (-cosY * speed);
 
-    // 5. TITAN-CORE v6.0 Recurrent Omni-Modal Policy (~0.35 ms) / Legacy v4 Residual Policy (~0.03 ms)
+    // 5. TITAN-CORE v6.0 Recurrent Omni-Modal Policy (~0.35 ms, strictly 10 Hz GRU cadence matching Colab dt=0.10s!)
     let neuralOut = {
       steerCmd: 0, throttleCmd: 0, steerBias: 0, speedScale: 1.0,
       kTurnIntent: -1.0, reverseIntent: -1.0, confidence: 0.0, isTitanV6: false,
     };
     const isTitanMode = Boolean(neuralPolicy && neuralPolicy.getMeta && neuralPolicy.getMeta().isTitanV6);
     if (neuralPolicy) {
-      let lookArr = [locNear[0], locNear[1], locMid[0], locMid[1], locFar[0], locFar[1]];
-      let extraState = null;
       if (isTitanMode) {
-        const pFar90 = samplePathAhead(pts, cursor, pose.cx, pose.cz, 90.0);
-        const loc90 = toLocal(pFar90[0], pFar90[1]);
-        lookArr = [locNear[0], locNear[1], locMid[0], locMid[1], locFar[0], locFar[1], loc90[0], loc90[1]];
+        route._titanAccumDt = (route._titanAccumDt || 0) + (Number.isFinite(dt) && dt > 0 ? dt : 0.016);
+        const shouldStepTitan = !route._lastNeuralOut || route._titanAccumDt >= 0.095 || wasBlocked;
+        if (shouldStepTitan) {
+          const stepDt = clamp(route._titanAccumDt || 0.10, 0.05, 0.25);
+          route._titanAccumDt = 0;
 
-        // 8-Ray Terrain Elevation / Slope / Cliff / Water Radar (bit-exact parity with TitanOmniWorldGPU!)
-        const fwdX = -sinY, fwdZ = -cosY;
-        const rgtX = cosY, rgtZ = -sinY;
-        const h0 = geomorph ? geomorph.getHeightAt(pose.cx, pose.cz) : 0;
-        const hF10 = geomorph ? geomorph.getHeightAt(pose.cx + fwdX * 10.0, pose.cz + fwdZ * 10.0) : h0;
-        const hL10 = geomorph ? geomorph.getHeightAt(pose.cx + (fwdX * 0.82 - rgtX * 0.57) * 10.0, pose.cz + (fwdZ * 0.82 - rgtZ * 0.57) * 10.0) : h0;
-        const hR10 = geomorph ? geomorph.getHeightAt(pose.cx + (fwdX * 0.82 + rgtX * 0.57) * 10.0, pose.cz + (fwdZ * 0.82 + rgtZ * 0.57) * 10.0) : h0;
-        const hF25 = geomorph ? geomorph.getHeightAt(pose.cx + fwdX * 25.0, pose.cz + fwdZ * 25.0) : h0;
-        const floodNow = storm && storm.getFloodInfoAt ? storm.getFloodInfoAt(pose.cx, pose.cz).depth : 0;
-        terrainRadarBuf[0] = clamp((hL10 - h0) / 10.0, -1.0, 1.0);
-        terrainRadarBuf[1] = clamp((hF10 - h0) / 10.0, -1.0, 1.0);
-        terrainRadarBuf[2] = clamp((hR10 - h0) / 10.0, -1.0, 1.0);
-        terrainRadarBuf[3] = clamp((hF25 - h0) / 25.0, -1.0, 1.0);
-        terrainRadarBuf[4] = clamp((latSlope || 0) * 1.5, -1.0, 1.0);
-        terrainRadarBuf[5] = clamp(Math.abs(fwdUphill || 0) + Math.abs(latSlope || 0), 0.0, 1.0);
-        terrainRadarBuf[6] = clamp(floodNow / 2.0, 0.0, 1.0);
-        terrainRadarBuf[7] = clamp((1.0 - grip) * 1.25, 0.0, 1.0);
+          // Match TitanOmniWorldGPU 4-horizon distances (10m, 24m, 45m, 90m)
+          const pT10 = samplePathAhead(pts, cursor, pose.cx, pose.cz, 10.0);
+          const pT24 = samplePathAhead(pts, cursor, pose.cx, pose.cz, 24.0);
+          const pT45 = samplePathAhead(pts, cursor, pose.cx, pose.cz, 45.0);
+          const pT90 = samplePathAhead(pts, cursor, pose.cx, pose.cz, 90.0);
+          const l10 = toLocal(pT10[0], pT10[1]);
+          const l24 = toLocal(pT24[0], pT24[1]);
+          const l45 = toLocal(pT45[0], pT45[1]);
+          const l90 = toLocal(pT90[0], pT90[1]);
+          const lookArr = [l10[0], l10[1], l24[0], l24[1], l45[0], l45[1], l90[0], l90[1]];
 
-        const latVel = curVx * rgtX + curVz * rgtZ;
-        const yawRate = dt > 1e-4 ? wrapAngle(pose.yaw - (route._prevTitanYaw ?? pose.yaw)) / dt : 0;
-        route._prevTitanYaw = pose.yaw;
-        const prevThr = route.prevThrottleCmd || 0;
-        const nomDv = (prevThr * (spec.accelFwd || 7.8) * 0.85) * dt;
-        const actualDv = speed - (route._prevTitanSpd ?? speed);
-        route._prevTitanSpd = speed;
-        const troubleSig = wasBlocked ? 1.0 : clamp((nomDv - actualDv) / 1.2, -1.0, 1.0);
+          // 8-Ray Terrain Elevation / Slope / Cliff / Water Radar (bit-exact parity with TitanOmniWorldGPU!)
+          const fwdX = -sinY, fwdZ = -cosY;
+          const rgtX = cosY, rgtZ = -sinY;
+          const h0 = geomorph ? geomorph.getHeightAt(pose.cx, pose.cz) : 0;
+          const hF10 = geomorph ? geomorph.getHeightAt(pose.cx + fwdX * 10.0, pose.cz + fwdZ * 10.0) : h0;
+          const hL10 = geomorph ? geomorph.getHeightAt(pose.cx + (fwdX * 0.82 - rgtX * 0.57) * 10.0, pose.cz + (fwdZ * 0.82 - rgtZ * 0.57) * 10.0) : h0;
+          const hR10 = geomorph ? geomorph.getHeightAt(pose.cx + (fwdX * 0.82 + rgtX * 0.57) * 10.0, pose.cz + (fwdZ * 0.82 + rgtZ * 0.57) * 10.0) : h0;
+          const hF25 = geomorph ? geomorph.getHeightAt(pose.cx + fwdX * 25.0, pose.cz + fwdZ * 25.0) : h0;
+          const floodNow = storm && storm.getFloodInfoAt ? storm.getFloodInfoAt(pose.cx, pose.cz).depth : 0;
+          terrainRadarBuf[0] = clamp((hL10 - h0) / 10.0, -1.0, 1.0);
+          terrainRadarBuf[1] = clamp((hF10 - h0) / 10.0, -1.0, 1.0);
+          terrainRadarBuf[2] = clamp((hR10 - h0) / 10.0, -1.0, 1.0);
+          terrainRadarBuf[3] = clamp((hF25 - h0) / 25.0, -1.0, 1.0);
+          terrainRadarBuf[4] = clamp((latSlope || 0) * 1.5, -1.0, 1.0);
+          terrainRadarBuf[5] = clamp(Math.abs(fwdUphill || 0) + Math.abs(latSlope || 0), 0.0, 1.0);
+          terrainRadarBuf[6] = clamp(floodNow / 2.0, 0.0, 1.0);
+          terrainRadarBuf[7] = clamp((1.0 - grip) * 1.25, 0.0, 1.0);
 
-        extraState = {
-          terrainRadar: terrainRadarBuf,
-          floodDepth: floodNow,
-          latVel,
-          yawRate,
-          maxSteer: spec.maxSteer,
-          hl: spec.hl,
-          hw: spec.hw,
-          prevThrottleCmd: prevThr,
-          steerDelta: (route.prevSteerCmd || 0) - (route._prevSteerCmd2 || 0),
-          troubleSignal: troubleSig,
-        };
+          const latVel = curVx * rgtX + curVz * rgtZ;
+          const yawRate = wrapAngle(pose.yaw - (route._prevTitanYaw ?? pose.yaw)) / stepDt;
+          route._prevTitanYaw = pose.yaw;
+          const prevThr = route.prevThrottleCmd || 0;
+          const nomDv = (prevThr * (spec.accelFwd || 7.8) * 0.85) * stepDt;
+          const actualDv = speed - (route._prevTitanSpd ?? speed);
+          route._prevTitanSpd = speed;
+          const troubleSig = wasBlocked ? 1.0 : clamp((nomDv - actualDv) / 1.2, -1.0, 1.0);
+          const curPrevSt = route.prevSteerCmd || 0;
+          const steerDeltaTick = curPrevSt - (route._prevTitanSteerCmd ?? curPrevSt);
+          route._prevTitanSteerCmd = curPrevSt;
+
+          neuralPolicy.encodeObservation(
+            lidar.rays,
+            lookArr,
+            {
+              speed, steerAngle, grip,
+              fwdUphill: fwdUphill || 0, latSlope: latSlope || 0,
+              onRoad, isArmor: spec.isArmor, isTowing, distToGoal,
+              prevSteerCmd: curPrevSt,
+              terrainRadar: terrainRadarBuf,
+              floodDepth: floodNow,
+              latVel,
+              yawRate,
+              maxSteer: spec.maxSteer,
+              hl: spec.hl,
+              hw: spec.hw,
+              prevThrottleCmd: prevThr,
+              steerDelta: steerDeltaTick,
+              troubleSignal: troubleSig,
+            },
+          );
+          const stepped = neuralPolicy.infer(undefined, vehicleKey || 'default');
+          route._lastNeuralOut = { ...stepped };
+        }
+        neuralOut = route._lastNeuralOut;
+      } else {
+        const lookArr = [locNear[0], locNear[1], locMid[0], locMid[1], locFar[0], locFar[1]];
+        neuralPolicy.encodeObservation(
+          lidar.rays,
+          lookArr,
+          {
+            speed, steerAngle, grip,
+            fwdUphill: fwdUphill || 0, latSlope: latSlope || 0,
+            onRoad, isArmor: spec.isArmor, isTowing, distToGoal,
+            prevSteerCmd: route.prevSteerCmd || 0,
+          },
+        );
+        neuralOut = neuralPolicy.infer(undefined, vehicleKey || 'default');
       }
-      neuralPolicy.encodeObservation(
-        lidar.rays,
-        lookArr,
-        {
-          speed, steerAngle, grip,
-          fwdUphill: fwdUphill || 0, latSlope: latSlope || 0,
-          onRoad, isArmor: spec.isArmor, isTowing, distToGoal,
-          prevSteerCmd: route.prevSteerCmd || 0,
-          ...(extraState || {}),
-        },
-      );
-      neuralOut = neuralPolicy.infer(undefined, vehicleKey || 'default');
     }
 
     // =========================================================================
@@ -2020,7 +2086,6 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       (route.consecBlockFrames || 0) === 0 &&
       (route.unwedgeHoldTimer || 0) <= 0
     ) {
-      const wantRev = neuralOut.throttleCmd < -0.25 && speed < 0.8 && (route.revElapsed || 0) < 3.4;
       const rawSt = clamp(neuralOut.steerCmd, -1.0, 1.0);
       const rawThr = clamp(neuralOut.throttleCmd, -1.0, 1.0);
       // C² minimum-jerk human-chauffeur smoothing (eliminates all robotic twitching!)
@@ -2029,14 +2094,19 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       const prevThr = route.prevThrottleCmd ?? rawThr;
       const smoothThr = clamp(prevThr + (rawThr - prevThr) * 0.62, -1.0, 1.0);
 
-      if (!wantRev) {
+      // Strictly separate reverse intent from reverse timeout permission (prevents reverse-timeout fallthrough!)
+      const wantRevIntent = (rawThr < -0.25 || smoothThr < -0.10) && speed < 0.8;
+      const revTimePermitted = (route.revElapsed || 0) < 3.4;
+
+      if (!wantRevIntent) {
         const safTitan = checkImmediateSafety(
           pose, Math.max(speed, 5.0), steerAngle, smoothSt, curVx, curVz, grip, spec, obs, 0,
         );
         if (safTitan.safe && safTitan.minClear > 0.38) {
-          // Gentle goal-approach braking cap so arrival is smooth & dignified
+          // Gentle goal-approach braking cap (never issue unintended reverse thrust at standstill!)
           const goalSpdCap = clamp(distToGoal * 0.55, 2.2, spec.maxSpeed);
-          const finalThr = (speed > goalSpdCap + 1.0) ? -0.55 : smoothThr;
+          let finalThr = (speed > goalSpdCap + 1.0) ? -0.55 : smoothThr;
+          if (speed <= 0.4) finalThr = Math.max(0.0, finalThr);
           const latSlipNow = Math.abs(curVx * cosY - curVz * sinY);
           route._prevSteerCmd2 = prevSt;
           route.prevSteerCmd = smoothSt;
@@ -2051,19 +2121,26 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
             neuralOut,
           };
         }
-      } else if (lidar.rearMinM > 2.8) {
-        route._prevSteerCmd2 = prevSt;
-        route.prevSteerCmd = smoothSt;
-        route.prevThrottleCmd = smoothThr;
-        route.se2Plan = null;
-        return {
-          throttle: clamp(smoothThr, -0.92, -0.35),
-          steer: smoothSt,
-          arrived: false,
-          mode: 'TITAN_KTURN',
-          lidarFrontMin: lidar.frontMinM,
-          neuralOut,
-        };
+      } else if (revTimePermitted && lidar.rearMinM > 2.8) {
+        // Verify full reverse OBB swept safety (corners, angled walls, cliffs, river) before executing TITAN_KTURN!
+        const safRev = checkImmediateSafety(
+          pose, -Math.max(Math.abs(speed), 3.2), steerAngle, smoothSt, curVx, curVz, grip, spec, obs, spec.isArmor ? 8.5 : 6.0,
+        );
+        if (safRev.safe && safRev.minClear > 0.25) {
+          const revThr = clamp(smoothThr, -0.92, -0.35);
+          route._prevSteerCmd2 = prevSt;
+          route.prevSteerCmd = smoothSt;
+          route.prevThrottleCmd = revThr;
+          route.se2Plan = null;
+          return {
+            throttle: revThr,
+            steer: smoothSt,
+            arrived: false,
+            mode: 'TITAN_KTURN',
+            lidarFrontMin: lidar.frontMinM,
+            neuralOut,
+          };
+        }
       }
     }
 
@@ -2087,7 +2164,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         let thr = 0.30;
         if (speed < desiredSpd - 0.5) thr = clamp((desiredSpd - speed) * 0.48 + 0.45, 0.38, 1.0);
         else if (speed > desiredSpd + 2.2 && speed > 2.6) thr = -0.35;
+        route._prevSteerCmd2 = route.prevSteerCmd ?? steerCmd;
         route.prevSteerCmd = steerCmd;
+        route.prevThrottleCmd = thr;
         return {
           throttle: thr,
           steer: steerCmd,
@@ -2631,9 +2710,12 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     // Cul-de-sac reverse-cooldown clean brake/hold (resets revStreak cleanly without driving back into the pocket!)
     if (plan && plan.isCooldownHold) {
       const holdThr = speed < -0.15 ? 0.85 : (speed > 0.25 ? -1.0 : 0.0);
+      const holdSt = route.prevSteerCmd || 0;
+      route._prevSteerCmd2 = holdSt;
+      route.prevThrottleCmd = holdThr;
       return {
         throttle: holdThr,
-        steer: route.prevSteerCmd || 0,
+        steer: holdSt,
         arrived: false,
         mode: 'K_TURN_FWD',
         lidarFrontMin: lidar.frontMinM,
@@ -2653,7 +2735,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       // BRAKE-BEFORE-REVERSE GUARD: NEVER execute reverse steering while still moving forward > 1.4 m/s!
       if (gearDir < 0 && speed > 1.4) {
         const safeBrkSteer = pickSafestBrakingSteer(pose, speed, steerAngle, curVx, curVz, grip, spec, obs);
+        route._prevSteerCmd2 = route.prevSteerCmd ?? safeBrkSteer;
         route.prevSteerCmd = safeBrkSteer;
+        route.prevThrottleCmd = -1.0;
         if (!(plan && plan.totalLen >= 22.0 && plan.hasReverse)) {
           route.replanCooldown = 0;
         } else {
@@ -2672,6 +2756,8 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       // SYMMETRIC BRAKE-BEFORE-FORWARD GUARD: NEVER crank to opposite lock while still rolling backward > 0.6 m/s!
       if (gearDir > 0 && speed < -0.60) {
         const holdSteer = route.prevSteerCmd ?? 0;
+        route._prevSteerCmd2 = holdSteer;
+        route.prevThrottleCmd = 1.0;
         return {
           throttle: 1.0,
           steer: holdSteer,
@@ -2688,9 +2774,12 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         while (nextFwd < sam.length && sam[nextFwd].dir < 0) nextFwd++;
         if (nextFwd < sam.length) {
           plan.idx = nextFwd;
+          const holdSteer = route.prevSteerCmd ?? 0;
+          route._prevSteerCmd2 = holdSteer;
+          route.prevThrottleCmd = 1.0;
           return {
             throttle: 1.0,
-            steer: route.prevSteerCmd ?? 0,
+            steer: holdSteer,
             arrived: false,
             mode: 'K_TURN_FWD',
             lidarFrontMin: lidar.frontMinM,
@@ -2736,9 +2825,12 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         const preCrankAngTol = plan.isMicroSlot ? 0.075 : 0.10;
         if (plan.isPivotEscape && Math.abs(speed) < preCrankSpdLim && Math.abs(steerAngle - steerCmd * spec.maxSteer) > preCrankAngTol) {
           route.microStallTimer = 0;
+          const dryThr = speed > 0.12 ? -0.70 : (speed < -0.12 ? 0.70 : 0.0);
+          route._prevSteerCmd2 = route.prevSteerCmd ?? steerCmd;
           route.prevSteerCmd = steerCmd;
+          route.prevThrottleCmd = dryThr;
           return {
-            throttle: speed > 0.12 ? -0.70 : (speed < -0.12 ? 0.70 : 0.0),
+            throttle: dryThr,
             steer: steerCmd,
             arrived: false,
             mode: gearDir < 0 ? 'K_TURN_REV' : 'K_TURN_FWD',
@@ -2852,7 +2944,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
 
         const prevSteer = route.prevSteerCmd ?? steerCmd;
         const outSteer = clamp(prevSteer + (steerCmd - prevSteer) * 0.92, -1.0, 1.0);
+        route._prevSteerCmd2 = prevSteer;
         route.prevSteerCmd = outSteer;
+        route.prevThrottleCmd = throttleCmd;
 
         return {
           throttle: throttleCmd,
@@ -2869,7 +2963,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const activeFwdUnwedge = !wasBlocked && (route.unwedgeHoldTimer || 0) > 0 && route.unwedgeHoldDir > 0;
     if (speed > (activeFwdUnwedge ? 3.4 : 2.1)) {
       const safeBrkSteer = pickSafestBrakingSteer(pose, speed, steerAngle, curVx, curVz, grip, spec, obs);
+      route._prevSteerCmd2 = route.prevSteerCmd ?? safeBrkSteer;
       route.prevSteerCmd = safeBrkSteer;
+      route.prevThrottleCmd = -1.0;
       return {
         throttle: -1.0,
         steer: safeBrkSteer,
@@ -2916,7 +3012,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     const probeDts = [0.06, 0.10, 0.14, 0.22, 0.30, 0.38];
     const steerGripNow = 0.58 + 0.42 * grip;
     const tractionScale = 0.42 + 0.58 * grip;
-    const padEff = curClear < 0.008 ? Math.min(0.0, curClear - 0.0005) : 0.002;
+    const minPhysEff = curClear < 0.008 ? Math.min(0.0, curClear - 0.0005) : 0.002;
 
     const evalCandidates = (dirsList, ignoreBlacklist) => {
       let bDir = dirsList[0], bSteer = 0, bGain = -1e9, bKey = null;
@@ -2947,13 +3043,13 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
             vx += (tvx - vx) * lr + slopeAccX * dtS;
             vz += (tvz - vz) * lr + slopeAccZ * dtS;
             y += ((spdSim * dtS) / spec.wheelbase) * Math.tan(st * spec.maxSteer) * steerGripNow;
-            // Exact physical rawR collision check (with tangential wheel-axis slide matching scene3d.js!)
-            let chk = evalPoseClearance(x + vx * dtS, z + vz * dtS, y, spec, obs, padEff, true);
-            if (chk.hit && grip < 0.72) {
+            // Exact unshifted physical rawR collision check (with tangential wheel-axis slide matching scene3d.js!)
+            let chk = evalPoseClearance(x + vx * dtS, z + vz * dtS, y, spec, obs, 0.0, true);
+            if (chk.clearance < minPhysEff && grip < 0.72) {
               const tx = x + (-Math.sin(y) * spdSim * dtS);
               const tz = z + (-Math.cos(y) * spdSim * dtS);
-              const tChk = evalPoseClearance(tx, tz, y, spec, obs, padEff, true);
-              if (!tChk.hit) {
+              const tChk = evalPoseClearance(tx, tz, y, spec, obs, 0.0, true);
+              if (tChk.clearance >= minPhysEff) {
                 x = tx; z = tz; chk = tChk;
               } else {
                 x += vx * dtS; z += vz * dtS;
@@ -2962,7 +3058,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
               x += vx * dtS; z += vz * dtS;
             }
             if (step === 0) step1Clear = chk.clearance;
-            if (chk.hit || (curClear < 0.03 && step === 0 && chk.clearance < curClear - 0.0005)) {
+            if (chk.clearance < minPhysEff || (curClear < 0.03 && step === 0 && chk.clearance < curClear - 0.0005)) {
               hitStep = step;
               break;
             }
@@ -3047,14 +3143,14 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       const aheadY = pose.yaw + ((hDir * 0.45) / spec.wheelbase) * Math.tan(hSteer * spec.maxSteer) * steerGripNow;
       const aheadX = pose.cx + (-Math.sin(aheadY) * hDir * 0.45);
       const aheadZ = pose.cz + (-Math.cos(aheadY) * hDir * 0.45);
-      const aheadChk = evalPoseClearance(aheadX, aheadZ, aheadY, spec, obs, padEff, true);
+      const aheadChk = evalPoseClearance(aheadX, aheadZ, aheadY, spec, obs, 0.0, true);
       let tunnelFwdClear = false;
-      if (hDir > 0 && !aheadChk.hit && Math.abs(hSteer) < 0.08 && curClear < 0.14 && unwedgeMovedM < 7.5) {
+      if (hDir > 0 && aheadChk.clearance >= minPhysEff && Math.abs(hSteer) < 0.08 && curClear < 0.14 && unwedgeMovedM < 7.5) {
         const y1 = pose.yaw + (1.15 / spec.wheelbase) * Math.tan(hSteer * spec.maxSteer) * steerGripNow;
-        const c1 = evalPoseClearance(pose.cx - Math.sin(y1) * 1.15, pose.cz - Math.cos(y1) * 1.15, y1, spec, obs, padEff, true);
+        const c1 = evalPoseClearance(pose.cx - Math.sin(y1) * 1.15, pose.cz - Math.cos(y1) * 1.15, y1, spec, obs, 0.0, true);
         const y2 = pose.yaw + (1.85 / spec.wheelbase) * Math.tan(hSteer * spec.maxSteer) * steerGripNow;
-        const c2 = !c1.hit ? evalPoseClearance(pose.cx - Math.sin(y2) * 1.85, pose.cz - Math.cos(y2) * 1.85, y2, spec, obs, padEff, true) : c1;
-        tunnelFwdClear = !c1.hit && !c2.hit;
+        const c2 = c1.clearance >= minPhysEff ? evalPoseClearance(pose.cx - Math.sin(y2) * 1.85, pose.cz - Math.cos(y2) * 1.85, y2, spec, obs, 0.0, true) : c1;
+        tunnelFwdClear = c1.clearance >= minPhysEff && c2.clearance >= minPhysEff;
       }
       const inCleanFwdTunnelSlide = tunnelFwdClear;
       const clearedFlank = (curClear > 0.16 && unwedgeMovedM > 0.85) || (!inCleanFwdTunnelSlide && unwedgeMovedM > 2.8) || unwedgeMovedM >= 7.5;
@@ -3069,9 +3165,12 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         route.unwedgeHoldDir = 0;
         route.consecBlockFrames = 0;
         route.replanCooldown = 0;
+        const outThr = controlledUnwedgeThr(hDir);
+        route._prevSteerCmd2 = route.prevSteerCmd ?? hSteer;
         route.prevSteerCmd = hSteer;
+        route.prevThrottleCmd = outThr;
         return {
-          throttle: controlledUnwedgeThr(hDir),
+          throttle: outThr,
           steer: hSteer,
           arrived: false,
           mode: hDir < 0 ? 'K_TURN_REV' : 'LOCAL_AVOID',
@@ -3082,7 +3181,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       if (inCleanFwdTunnelSlide && route.unwedgeHoldTimer < 0.25 && speed > 0.6) {
         route.unwedgeHoldTimer = 0.45;
       }
-      if (aheadChk.hit && aheadChk.clearance < Math.min(0.0, curClear) - 0.002) {
+      if (aheadChk.clearance < Math.min(0.0, curClear) - 0.002) {
         if (unwedgeMovedM >= 0.75 && route.unwedgeOriginX !== undefined) {
           route.lastPivotStartX = route.unwedgeOriginX;
           route.lastPivotStartZ = route.unwedgeOriginZ;
@@ -3100,6 +3199,9 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
           route.unwedgeShortCycles = 0;
           route.consecBlockFrames = 0;
           route.replanCooldown = 0;
+          route._prevSteerCmd2 = route.prevSteerCmd ?? hSteer;
+          route.prevSteerCmd = hSteer;
+          route.prevThrottleCmd = 0.0;
           return {
             throttle: 0.0,
             steer: hSteer,
@@ -3117,9 +3219,12 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       const hDir = route.unwedgeHoldDir;
       const hSteer = route.unwedgeHoldSteer || 0;
       if (hDir > 0 || (route.revElapsed || 0) < 2.65) {
+        const outThr = controlledUnwedgeThr(hDir);
+        route._prevSteerCmd2 = route.prevSteerCmd ?? hSteer;
         route.prevSteerCmd = hSteer;
+        route.prevThrottleCmd = outThr;
         return {
-          throttle: controlledUnwedgeThr(hDir),
+          throttle: outThr,
           steer: hSteer,
           arrived: false,
           mode: hDir < 0 ? 'K_TURN_REV' : 'LOCAL_AVOID',
@@ -3145,6 +3250,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
         route.pivotAccumYaw = 0;
       }
     }
+    route._prevSteerCmd2 = route.prevSteerCmd ?? bestSteer;
     route.prevSteerCmd = bestSteer;
     // ALWAYS dry-steer pre-crank to ultra-tight precision (<0.012 rad when grazing!) while holding Section 9 lock!
     const alignTol = curClear < 0.06 ? 0.012 : 0.05;
@@ -3153,8 +3259,10 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       route.unwedgeLastKey = null;
       route.unwedgeHoldDir = 0;
       route.unwedgeHoldTimer = 0.25;
+      const dryThr = speed > 0.15 ? -0.55 : (speed < -0.15 ? 0.55 : 0.0);
+      route.prevThrottleCmd = dryThr;
       return {
-        throttle: speed > 0.15 ? -0.55 : (speed < -0.15 ? 0.55 : 0.0),
+        throttle: dryThr,
         steer: bestSteer,
         arrived: false,
         mode: bestDir < 0 ? 'K_TURN_REV' : 'LOCAL_AVOID',
@@ -3168,8 +3276,10 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
     route.unwedgeHoldDir = bestDir;
     route.unwedgeHoldSteer = bestSteer;
     route.unwedgeHoldTimer = (curClear < 0.06 || (route.stallEscalation || 0) >= 4) ? 1.45 : 0.55;
+    const finalUnwedgeThr = controlledUnwedgeThr(bestDir);
+    route.prevThrottleCmd = finalUnwedgeThr;
     return {
-      throttle: controlledUnwedgeThr(bestDir),
+      throttle: finalUnwedgeThr,
       steer: bestSteer,
       arrived: false,
       mode: bestDir < 0 ? 'K_TURN_REV' : 'LOCAL_AVOID',

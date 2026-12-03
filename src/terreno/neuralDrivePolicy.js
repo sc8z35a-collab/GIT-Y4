@@ -64,7 +64,12 @@ function sigmoid(x) {
 }
 
 function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return 0.0 < lo ? lo : (0.0 > hi ? hi : 0.0);
   return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function finiteOr(v, fallback = 0.0) {
+  return Number.isFinite(v) ? v : fallback;
 }
 
 function decodeBase64ToBytes(b64) {
@@ -225,7 +230,10 @@ function validateAndParseWeights(raw) {
     throw new Error('重みJSONの形式が不正です');
   }
   const versionStr = String(raw.version || '');
-  const isTitanV6 = raw.format === 'titan-v6-gru' || versionStr.startsWith('apex-omnidrive-v6') || Boolean(raw.gru_w_ih);
+  const isTitanV6 =
+    raw.format === 'titan-v6-gru' ||
+    Boolean(raw.gru_w_ih) ||
+    (raw.format !== 'v4-mlp' && versionStr.startsWith('apex-omnidrive-v6'));
 
   if (isTitanV6) {
     const obsDim = Number(raw.obsDim || OBS_DIM);
@@ -396,77 +404,82 @@ export function createNeuralDrivePolicy() {
    * @param {object} state - vehicle dynamics, terrain radar, slip, & trouble state
    */
   function encodeObservation(lidar32, lookPtsLocal, state) {
+    const st = state || {};
+    const lp = lookPtsLocal || [];
     // 0..31: 32-Ray 360° Virtual LiDAR (shared by both v4 & v6)
     for (let i = 0; i < LIDAR_RAYS; i++) {
-      const v = clamp(lidar32[i], 0.0, 1.0);
+      const rawRay = lidar32 ? lidar32[i] : 1.0;
+      const v = clamp(Number.isFinite(rawRay) ? rawRay : 1.0, 0.0, 1.0);
       obsBuf64[i] = v;
       obsBuf48[i] = v;
     }
 
+    const gripVal = clamp(finiteOr(st.grip, 0.96), 0.0, 1.0);
+    const fwdUphillVal = clamp(finiteOr(st.fwdUphill, 0.0), -1.0, 1.0);
+    const latSlopeVal = clamp(finiteOr(st.latSlope, 0.0), -1.0, 1.0);
+
     // ---- Legacy v4.0 48-dim tail (indices 32..47) ----
-    obsBuf48[32] = clamp((lookPtsLocal[0] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[33] = clamp((lookPtsLocal[1] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[34] = clamp((lookPtsLocal[2] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[35] = clamp((lookPtsLocal[3] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[36] = clamp((lookPtsLocal[4] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[37] = clamp((lookPtsLocal[5] || 0) / 40.0, -1.0, 1.0);
-    obsBuf48[38] = clamp((state.speed || 0) / 20.0, -0.5, 1.5);
-    obsBuf48[39] = clamp((state.steerAngle || 0) / 0.55, -1.0, 1.0);
-    obsBuf48[40] = clamp(state.grip ?? 0.96, 0.0, 1.0);
-    obsBuf48[41] = clamp(state.fwdUphill || 0, -1.0, 1.0);
-    obsBuf48[42] = clamp(state.latSlope || 0, -1.0, 1.0);
-    obsBuf48[43] = state.onRoad ? 1.0 : 0.0;
-    obsBuf48[44] = state.isArmor ? 1.0 : 0.0;
-    obsBuf48[45] = state.isTowing ? 1.0 : 0.0;
-    obsBuf48[46] = clamp((state.distToGoal || 0) / 60.0, 0.0, 1.0);
-    obsBuf48[47] = clamp(state.prevSteerCmd || 0, -1.0, 1.0);
+    obsBuf48[32] = clamp(finiteOr(lp[0], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[33] = clamp(finiteOr(lp[1], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[34] = clamp(finiteOr(lp[2], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[35] = clamp(finiteOr(lp[3], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[36] = clamp(finiteOr(lp[4], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[37] = clamp(finiteOr(lp[5], 0.0) / 40.0, -1.0, 1.0);
+    obsBuf48[38] = clamp(finiteOr(st.speed, 0.0) / 20.0, -0.5, 1.5);
+    obsBuf48[39] = clamp(finiteOr(st.steerAngle, 0.0) / 0.55, -1.0, 1.0);
+    obsBuf48[40] = gripVal;
+    obsBuf48[41] = fwdUphillVal;
+    obsBuf48[42] = latSlopeVal;
+    obsBuf48[43] = st.onRoad ? 1.0 : 0.0;
+    obsBuf48[44] = st.isArmor ? 1.0 : 0.0;
+    obsBuf48[45] = st.isTowing ? 1.0 : 0.0;
+    obsBuf48[46] = clamp(finiteOr(st.distToGoal, 0.0) / 60.0, 0.0, 1.0);
+    obsBuf48[47] = clamp(finiteOr(st.prevSteerCmd, 0.0), -1.0, 1.0);
 
     // ---- TITAN-CORE v6.0 64-dim Omni-Modal tail ----
     // 32..39: 8-Ray Terrain Elevation / Slope / Cliff / Water Radar
-    const tr = state.terrainRadar;
+    const tr = st.terrainRadar;
     if (tr && tr.length >= 8) {
-      for (let i = 0; i < 8; i++) obsBuf64[32 + i] = clamp(tr[i], -1.0, 1.0);
+      for (let i = 0; i < 8; i++) obsBuf64[32 + i] = clamp(finiteOr(tr[i], 0.0), -1.0, 1.0);
     } else {
-      const up = clamp(state.fwdUphill || 0, -1.0, 1.0);
-      const lat = clamp(state.latSlope || 0, -1.0, 1.0);
-      obsBuf64[32] = up;
-      obsBuf64[33] = up;
-      obsBuf64[34] = up;
-      obsBuf64[35] = up;
-      obsBuf64[36] = lat;
-      obsBuf64[37] = Math.abs(up) + Math.abs(lat);
-      obsBuf64[38] = clamp((state.floodDepth || 0) / 2.0, 0.0, 1.0);
-      obsBuf64[39] = clamp((1.0 - (state.grip ?? 0.96)) * 1.25, 0.0, 1.0);
+      obsBuf64[32] = fwdUphillVal;
+      obsBuf64[33] = fwdUphillVal;
+      obsBuf64[34] = fwdUphillVal;
+      obsBuf64[35] = fwdUphillVal;
+      obsBuf64[36] = latSlopeVal;
+      obsBuf64[37] = clamp(Math.abs(fwdUphillVal) + Math.abs(latSlopeVal), 0.0, 1.0);
+      obsBuf64[38] = clamp(finiteOr(st.floodDepth, 0.0) / 2.0, 0.0, 1.0);
+      obsBuf64[39] = clamp((1.0 - gripVal) * 1.25, 0.0, 1.0);
     }
 
-    // 40..47: 4-Horizon Path Curvature & Apex Lookahead (10m, 24m, 50m, 90m)
-    obsBuf64[40] = clamp((lookPtsLocal[0] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[41] = clamp((lookPtsLocal[1] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[42] = clamp((lookPtsLocal[2] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[43] = clamp((lookPtsLocal[3] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[44] = clamp((lookPtsLocal[4] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[45] = clamp((lookPtsLocal[5] || 0) / 45.0, -1.0, 1.0);
-    obsBuf64[46] = clamp((lookPtsLocal.length >= 8 ? lookPtsLocal[6] : (lookPtsLocal[4] || 0)) / 90.0, -1.0, 1.0);
-    obsBuf64[47] = clamp((lookPtsLocal.length >= 8 ? lookPtsLocal[7] : (lookPtsLocal[5] || 0)) / 90.0, -1.0, 1.0);
+    // 40..47: 4-Horizon Path Curvature & Apex Lookahead (10m, 24m, 45m, 90m)
+    obsBuf64[40] = clamp(finiteOr(lp[0], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[41] = clamp(finiteOr(lp[1], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[42] = clamp(finiteOr(lp[2], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[43] = clamp(finiteOr(lp[3], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[44] = clamp(finiteOr(lp[4], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[45] = clamp(finiteOr(lp[5], 0.0) / 45.0, -1.0, 1.0);
+    obsBuf64[46] = clamp(finiteOr(lp.length >= 8 ? lp[6] : lp[4], 0.0) / 90.0, -1.0, 1.0);
+    obsBuf64[47] = clamp(finiteOr(lp.length >= 8 ? lp[7] : lp[5], 0.0) / 90.0, -1.0, 1.0);
 
     // 48..63: 16-Dim Proprioceptive Dynamics, Slip & Online Trouble-Detection Signals
-    const maxSt = Math.max(0.2, state.maxSteer || (state.isArmor ? 0.42 : 0.46));
-    obsBuf64[48] = clamp((state.speed || 0) / 20.0, -0.5, 1.5);
-    obsBuf64[49] = clamp((state.latVel || 0) / 10.0, -1.0, 1.0);
-    obsBuf64[50] = clamp((state.yawRate || 0) / 1.5, -1.0, 1.0);
-    obsBuf64[51] = clamp((state.steerAngle || 0) / maxSt, -1.0, 1.0);
-    obsBuf64[52] = clamp(state.prevSteerCmd || 0, -1.0, 1.0);
-    obsBuf64[53] = clamp(state.prevThrottleCmd || 0, -1.0, 1.0);
-    obsBuf64[54] = clamp(state.steerDelta || 0, -1.0, 1.0);
-    obsBuf64[55] = clamp(state.grip ?? 0.96, 0.0, 1.0);
-    obsBuf64[56] = clamp(state.fwdUphill || 0, -1.0, 1.0);
-    obsBuf64[57] = clamp(state.latSlope || 0, -1.0, 1.0);
-    obsBuf64[58] = state.onRoad ? 1.0 : 0.0;
-    obsBuf64[59] = clamp((state.hl ?? (state.isArmor ? 7.75 : 3.75)) / 8.0, 0.2, 1.5);
-    obsBuf64[60] = clamp((state.hw ?? (state.isArmor ? 1.60 : 1.25)) / 2.0, 0.3, 1.5);
-    obsBuf64[61] = state.isTowing ? 1.0 : 0.0;
-    obsBuf64[62] = clamp((state.distToGoal || 0) / 80.0, 0.0, 1.0);
-    obsBuf64[63] = clamp(state.troubleSignal || 0, -1.0, 1.0);
+    const maxSt = Math.max(0.2, finiteOr(st.maxSteer, st.isArmor ? 0.42 : 0.46));
+    obsBuf64[48] = clamp(finiteOr(st.speed, 0.0) / 20.0, -0.5, 1.5);
+    obsBuf64[49] = clamp(finiteOr(st.latVel, 0.0) / 10.0, -1.0, 1.0);
+    obsBuf64[50] = clamp(finiteOr(st.yawRate, 0.0) / 1.5, -1.0, 1.0);
+    obsBuf64[51] = clamp(finiteOr(st.steerAngle, 0.0) / maxSt, -1.0, 1.0);
+    obsBuf64[52] = clamp(finiteOr(st.prevSteerCmd, 0.0), -1.0, 1.0);
+    obsBuf64[53] = clamp(finiteOr(st.prevThrottleCmd, 0.0), -1.0, 1.0);
+    obsBuf64[54] = clamp(finiteOr(st.steerDelta, 0.0), -1.0, 1.0);
+    obsBuf64[55] = gripVal;
+    obsBuf64[56] = fwdUphillVal;
+    obsBuf64[57] = latSlopeVal;
+    obsBuf64[58] = st.onRoad ? 1.0 : 0.0;
+    obsBuf64[59] = clamp(finiteOr(st.hl, st.isArmor ? 7.75 : 3.75) / 8.0, 0.2, 1.5);
+    obsBuf64[60] = clamp(finiteOr(st.hw, st.isArmor ? 1.60 : 1.25) / 2.0, 0.3, 1.5);
+    obsBuf64[61] = st.isTowing ? 1.0 : 0.0;
+    obsBuf64[62] = clamp(finiteOr(st.distToGoal, 0.0) / 80.0, 0.0, 1.0);
+    obsBuf64[63] = clamp(finiteOr(st.troubleSignal, 0.0), -1.0, 1.0);
 
     return weights.format === 'titan-v6-gru' ? obsBuf64 : obsBuf48;
   }
@@ -475,6 +488,14 @@ export function createNeuralDrivePolicy() {
     const w = weights;
     const hPrev = getHiddenState(vehicleKey);
 
+    // Guard against external obs NaN or corrupted GRU hidden state
+    for (let i = 0; i < GRU_DIM; i++) {
+      if (!Number.isFinite(hPrev[i])) {
+        hPrev.fill(0.0);
+        break;
+      }
+    }
+
     // 1. Stem: Linear(64 -> 256) + LayerNorm + SiLU (4x unrolled for V8 TurboFan)
     const sw = w.stem_w, sb = w.stem_b;
     for (let i = 0; i < STEM_DIM; i++) {
@@ -482,10 +503,14 @@ export function createNeuralDrivePolicy() {
       const off = i * OBS_DIM;
       for (let j = 0; j < OBS_DIM; j += 4) {
         const k = off + j;
-        s0 += sw[k] * obs[j];
-        s1 += sw[k + 1] * obs[j + 1];
-        s2 += sw[k + 2] * obs[j + 2];
-        s3 += sw[k + 3] * obs[j + 3];
+        const o0 = Number.isFinite(obs[j]) ? obs[j] : 0.0;
+        const o1 = Number.isFinite(obs[j + 1]) ? obs[j + 1] : 0.0;
+        const o2 = Number.isFinite(obs[j + 2]) ? obs[j + 2] : 0.0;
+        const o3 = Number.isFinite(obs[j + 3]) ? obs[j + 3] : 0.0;
+        s0 += sw[k] * o0;
+        s1 += sw[k + 1] * o1;
+        s2 += sw[k + 2] * o2;
+        s3 += sw[k + 3] * o3;
       }
       stemPre[i] = (s0 + s1) + (s2 + s3);
     }
@@ -519,12 +544,19 @@ export function createNeuralDrivePolicy() {
       }
       gruGh[i] = (sh0 + sh1) + (sh2 + sh3);
     }
+    let hPoisoned = false;
     for (let i = 0; i < GRU_DIM; i++) {
       const r = sigmoid(gruGi[i] + gruGh[i]);
       const z = sigmoid(gruGi[GRU_DIM + i] + gruGh[GRU_DIM + i]);
       const n = Math.tanh(gruGi[2 * GRU_DIM + i] + r * gruGh[2 * GRU_DIM + i]);
-      hPrev[i] = (1.0 - z) * n + z * hPrev[i];
+      const hNext = (1.0 - z) * n + z * hPrev[i];
+      if (!Number.isFinite(hNext)) {
+        hPoisoned = true;
+        break;
+      }
+      hPrev[i] = hNext;
     }
+    if (hPoisoned) hPrev.fill(0.0);
 
     // 3. Skip-Fusion Trunk: Concat([stem_256, gru_128]) -> Linear(384 -> 256) + LayerNorm + SiLU
     for (let i = 0; i < STEM_DIM; i++) concatBuf[i] = stemAct[i];
@@ -576,11 +608,11 @@ export function createNeuralDrivePolicy() {
       o4 += hw[TRUNK_DIM * 4 + j] * f;
     }
 
-    const st = Math.tanh(o0);
-    const thr = Math.tanh(o1);
-    const spdScale = 0.25 + 1.10 * sigmoid(o2);
-    const kt = Math.tanh(o3);
-    const conf = sigmoid(o4);
+    const st = Number.isFinite(o0) ? Math.tanh(o0) : 0.0;
+    const thr = Number.isFinite(o1) ? Math.tanh(o1) : 0.0;
+    const spdScale = Number.isFinite(o2) ? (0.25 + 1.10 * sigmoid(o2)) : 0.8;
+    const kt = Number.isFinite(o3) ? Math.tanh(o3) : -1.0;
+    const conf = Number.isFinite(o4) ? sigmoid(o4) : 0.0;
 
     outObj.steerCmd = st;
     outObj.throttleCmd = thr;

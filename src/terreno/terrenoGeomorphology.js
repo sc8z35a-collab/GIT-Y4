@@ -11,6 +11,7 @@ import {
 import {
   ALL_LANDFORMS_100,
   runContinuousGeologyEngine,
+  finalizeEmergentWaterBasins,
   setActiveGeologyEngineState,
   queryLandformAt,
   isInsideLandformTreeExclusion,
@@ -305,6 +306,9 @@ export function evalClosestTributary(wx, wz) {
   let bestDist = 1e9;
   let bestHalfW = 40.0;
   let bestIdx = -1;
+  if (!Number.isFinite(wx) || !Number.isFinite(wz)) {
+    return { dist: bestDist, halfWidth: bestHalfW, width: bestHalfW * 2.0, idx: -1 };
+  }
   for (let ti = 0; ti < TRIBUTARIES.length; ti++) {
     const tr = TRIBUTARIES[ti];
     const rv = evalMainRiver(tr.z0);
@@ -312,11 +316,15 @@ export function evalClosestTributary(wx, wz) {
     const rz = wz - tr.z0;
     const along = rx * tr.dirX + rz * tr.dirZ;
     if (along < -80.0 || along > tr.len + 180.0) continue;
-    const meander = Math.sin(along * 0.0014 + ti * 2.1) * 160.0 + Math.cos(along * 0.0036) * 52.0;
+    const alongC = clamp01(along / tr.len) * tr.len;
+    const mouthTaper = quinticSmoothstep(0.0, 420.0, alongC);
+    const meander = (Math.sin(alongC * 0.0014 + ti * 2.1) * 160.0 + Math.cos(alongC * 0.0036) * 52.0) * mouthTaper;
     const perp = Math.abs(-rx * tr.dirZ + rz * tr.dirX - meander);
-    if (perp < bestDist) {
+    const endCap = along < 0.0 ? -along : (along > tr.len ? along - tr.len : 0.0);
+    const dist = endCap > 0.0 ? Math.hypot(perp, endCap) : perp;
+    if (dist < bestDist) {
       const u = clamp01(along / tr.len);
-      bestDist = perp;
+      bestDist = dist;
       bestHalfW = (tr.width * 0.30) * (1.18 - 0.42 * u);
       bestIdx = ti;
     }
@@ -332,13 +340,14 @@ function prepareOrogenicSegments() {
   for (let ci = 0; ci < OROGENIC_CHAINS.length; ci++) {
     const ch = OROGENIC_CHAINS[ci];
     const nodes = ch.nodes;
+    const maxAsymFactor = (1.0 + (ch.asymmetry || 0.0) * 0.55) * 1.19 * 1.18;
     for (let i = 0; i < nodes.length - 1; i++) {
       const a = nodes[i];
       const b = nodes[i + 1];
       const dx = b[0] - a[0];
       const dz = b[1] - a[1];
       const len = Math.hypot(dx, dz) || 1.0;
-      const maxR = Math.max(a[3], b[3]) * 1.45;
+      const maxR = Math.max(a[3], b[3]) * maxAsymFactor + 20.0;
       segs.push({
         ax: a[0], az: a[1], ah: a[2], ar: a[3],
         bx: b[0], bz: b[1], bh: b[2], br: b[3],
@@ -388,14 +397,18 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
   const villX = TERRENO_WORLD.villageCenterX;
   const villZ = TERRENO_WORLD.villageCenterZ;
 
-  // 1. O(N) Monotonic-Stack 1D Horizon Elevation Angles on 512×512 (soft mountain shadows -> 4× faster!)
+  // 1. O(N) Monotonic-Stack 1D Horizon Elevation Angles across full [0..W-1] domain (0 edge drift!)
   const hHalf = new Float32Array(HN);
   for (let hz = 0; hz < HH; hz++) {
-    const rSrc = (hz << 1) * W;
+    const iz = Math.round((hz * (H - 1)) / (HH - 1));
+    const rSrc = iz * W;
     const rDst = hz * HW;
-    for (let hx = 0; hx < HW; hx++) hHalf[rDst + hx] = heights[rSrc + (hx << 1)];
+    for (let hx = 0; hx < HW; hx++) {
+      const ix = Math.round((hx * (W - 1)) / (HW - 1));
+      hHalf[rDst + hx] = heights[rSrc + ix];
+    }
   }
-  const hCellX = cellX * 2.0;
+  const hCellX = worldW / (HW - 1);
   const stackX = new Int32Array(HW);
   const stackH = new Float32Array(HW);
   const sinEast512 = new Uint8Array(HN);
@@ -499,16 +512,20 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
     flowWet256[i] = v > 1.0 ? 1.0 : v;
   }
 
-  // 3A. Ultra-Tight 1024×1024 Normal + Slope + geoRGBA (packs basinWaterY directly into B channel!)
-  const shiftF = Math.round(Math.log2(W / 256)); // 2 for 1024/256
+  // 3A. Ultra-Tight Normal + Slope + geoRGBA (packs basinWaterY directly into B channel!)
+  const shiftF = Math.round(Math.log2(W / 256));
+  const compPadR = Math.max(TERRENO_WORLD.compoundBlendRadius, cellX * 1.15);
+  const compPadR2 = compPadR * compPadR;
+  const villPadR = Math.max(TERRENO_WORLD.villageBlendRadius, cellX * 1.35);
+  const villPadR2 = villPadR * villPadR;
   for (let iz = 0; iz < H; iz++) {
     const wz = minZ + iz * invHm1 * worldD;
     const rivX = riverRowX[iz];
     const rivHW = riverRowHW[iz];
     const dzComp = wz - compZ;
     const dzVill = wz - villZ;
-    const nearCompZ = dzComp > -48.0 && dzComp < 48.0;
-    const nearVillZ = dzVill > -76.0 && dzVill < 76.0;
+    const nearCompZ = dzComp > -compPadR && dzComp < compPadR;
+    const nearVillZ = dzVill > -villPadR && dzVill < villPadR;
     const row = iz * W;
     const rowU = (iz > 0 ? iz - 1 : 0) * W;
     const rowD = (iz < H - 1 ? iz + 1 : H - 1) * W;
@@ -551,13 +568,13 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
       if (nearCompZ) {
         const dxC = wx - compX;
         const d2 = dxC * dxC + dzComp * dzComp;
-        if (d2 < 3136.0) padMask = 1.0 - quinticSmoothstep(TERRENO_WORLD.compoundFlatRadius, TERRENO_WORLD.compoundBlendRadius, Math.sqrt(d2));
+        if (d2 < compPadR2) padMask = 1.0 - quinticSmoothstep(TERRENO_WORLD.compoundFlatRadius, compPadR, Math.sqrt(d2));
       }
       if (nearVillZ) {
         const dxV = wx - villX;
         const d2 = dxV * dxV + dzVill * dzVill;
-        if (d2 < 5776.0) {
-          const vm = 1.0 - quinticSmoothstep(TERRENO_WORLD.villageFlatRadius - 2.0, TERRENO_WORLD.villageFlatRadius + 20.0, Math.sqrt(d2));
+        if (d2 < villPadR2) {
+          const vm = 1.0 - quinticSmoothstep(TERRENO_WORLD.villageFlatRadius - 2.0, villPadR, Math.sqrt(d2));
           if (vm > padMask) padMask = vm;
         }
       }
@@ -569,25 +586,29 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
     }
   }
 
-  // 3B. 4× Faster Soil-Climate Phytosociology + Horizon Shadow Atlas (GPU bilinearly filtered!)
+  // 3B. 4× Faster Soil-Climate Phytosociology + Horizon Shadow Atlas spanning exact [0..W-1] domain!
   const shiftHA = Math.round(Math.log2(HW / AOW));
-  const shiftHF = Math.round(Math.log2(HW / 256));
+  const compClearR = Math.max(42.0, hCellX * 0.72);
+  const compClearR2 = compClearR * compClearR;
+  const villClearR = Math.max(66.0, hCellX * 0.82);
+  const villClearR2 = villClearR * villClearR;
+  const sr = TERRENO_WORLD.southRect;
   for (let hz = 0; hz < HH; hz++) {
-    const iz = hz << 1;
+    const iz = Math.round((hz * (H - 1)) / (HH - 1));
     const wz = minZ + iz * invHm1 * worldD;
     const rivX = riverRowX[iz];
     const rivHW = riverRowHW[iz];
     const dzComp = wz - compZ;
     const dzVill = wz - villZ;
-    const nearCompZ = dzComp > -58.0 && dzComp < 58.0;
-    const nearVillZ = dzVill > -76.0 && dzVill < 76.0;
+    const nearCompZ = dzComp > -compClearR && dzComp < compClearR;
+    const nearVillZ = dzVill > -villClearR && dzVill < villClearR;
+    const nearSouthZ = wz > sr.minZ - sr.blend - hCellX && wz < sr.maxZ + sr.blend + hCellX;
     const hRow = hz * HW;
     const srcRow = iz * W;
     const aRow = Math.min(AOH - 1, hz >> shiftHA) * AOW;
-    const fRow = Math.min(255, hz >> shiftHF) * 256;
 
     for (let hx = 0; hx < HW; hx++) {
-      const ix = hx << 1;
+      const ix = Math.round((hx * (W - 1)) / (HW - 1));
       const hIdx = hRow + hx;
       const ho4 = hIdx << 2;
       const sIdx = srcRow + ix;
@@ -634,12 +655,15 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
       if (nearCompZ) {
         const dxC = wx - compX;
         const d2 = dxC * dxC + dzComp * dzComp;
-        if (d2 < 900.0) clearSet = quinticSmoothstep(17.0, 30.0, Math.sqrt(d2));
+        if (d2 < compClearR2) clearSet = quinticSmoothstep(17.0, compClearR, Math.sqrt(d2));
       }
       if (nearVillZ) {
         const dxV = wx - villX;
         const d2 = dxV * dxV + dzVill * dzVill;
-        if (d2 < 3600.0) clearSet *= quinticSmoothstep(42.0, 60.0, Math.sqrt(d2));
+        if (d2 < villClearR2) clearSet *= quinticSmoothstep(42.0, villClearR, Math.sqrt(d2));
+      }
+      if (nearSouthZ && wx > sr.minX - sr.blend - hCellX && wx < sr.maxX + sr.blend + hCellX) {
+        clearSet *= (1.0 - evalSouthRectWeight(wx, wz));
       }
 
       const canopy = clamp01(quinticSmoothstep(0.18, 0.52, soilDepth) * clearSet);
@@ -940,12 +964,16 @@ function bakeTerrenoAtlasesCore(W, H) {
         const oz = wz - (sg.az + sg.dz * t);
         const signedSide = ox * sg.nx + oz * sg.nz;
         const rad = sg.ar + (sg.br - sg.ar) * t;
-        const asymScale = (signedSide * sg.cliffSide > 0.0) ? (1.0 - sg.asymmetry) : (1.0 + sg.asymmetry * 0.55);
-        const effR = rad * asymScale * spurWobble;
         const d2 = ox * ox + oz * oz;
+        const dist = Math.sqrt(d2);
+        // C-infinity smooth angular asymmetry blend eliminates 258-1,113m endpoint shear walls!
+        const sideFrac = dist > 1e-4 ? (signedSide * sg.cliffSide) / dist : 0.0;
+        const asymW = 0.5 + 0.5 * sideFrac;
+        const asymScale = (1.0 + sg.asymmetry * 0.55) * (1.0 - asymW) + (1.0 - sg.asymmetry) * asymW;
+        const effR = rad * asymScale * spurWobble;
         const maxD = effR * 1.18;
-        if (d2 < maxD * maxD) {
-          const distN = Math.sqrt(d2) / effR;
+        if (dist < maxD) {
+          const distN = dist / effR;
           const amp = sg.ah + (sg.bh - sg.ah) * t;
           if (sg.sign > 0) {
             const baseU = 1.0 - distN * 0.8474576;
@@ -958,7 +986,9 @@ function bakeTerrenoAtlasesCore(W, H) {
             const u2 = (0.25 - distN) * 15.5;
             const w1 = 0.5 + 0.5 * (u1 / (1.0 + (u1 < 0 ? -u1 : u1)));
             const w2 = 0.5 + 0.5 * (u2 / (1.0 + (u2 < 0 ? -u2 : u2)));
-            const contrib = amp * (w1 * 0.55 + w2 * 0.45);
+            // Smooth zero-taper before maxD = 1.18 eliminates 82.6m vertical rift perimeter cliff!
+            const rimTaper = 1.0 - quinticSmoothstep(0.90, 1.18, distN);
+            const contrib = amp * (w1 * 0.55 + w2 * 0.45) * rimTaper;
             if (contrib > downBest) downBest = contrib;
           }
         }
@@ -984,8 +1014,8 @@ function bakeTerrenoAtlasesCore(W, H) {
     const rivHW = riverRowHW[iz];
     const dzComp = wz - compZ;
     const dzVill = wz - villZ;
-    const nearCompZ = dzComp > -125.0 && dzComp < 125.0;
-    const nearVillZ = dzVill > -170.0 && dzVill < 170.0;
+    const nearCompZ = dzComp > -300.0 && dzComp < 300.0;
+    const nearVillZ = dzVill > -330.0 && dzVill < 330.0;
     const rowBase = iz * W;
 
     const fzC = iz * cScaleZ;
@@ -1013,13 +1043,13 @@ function bakeTerrenoAtlasesCore(W, H) {
       if (nearCompZ) {
         const dcx = wx - compX;
         const d2 = dcx * dcx + dzComp * dzComp;
-        if (d2 < 12544.0) settleRelief = quinticSmoothstep(28.0, 112.0, Math.sqrt(d2));
+        if (d2 < 84100.0) settleRelief = quinticSmoothstep(75.0, 290.0, Math.sqrt(d2));
       }
       if (nearVillZ) {
         const dvx = wx - villX;
         const d2 = dvx * dvx + dzVill * dzVill;
-        if (d2 < 24025.0) {
-          const srV = quinticSmoothstep(52.0, 155.0, Math.sqrt(d2));
+        if (d2 < 102400.0) {
+          const srV = quinticSmoothstep(90.0, 320.0, Math.sqrt(d2));
           if (srV < settleRelief) settleRelief = srV;
         }
       }
@@ -1079,7 +1109,9 @@ function bakeTerrenoAtlasesCore(W, H) {
         const rx = wx - trX0;
         const along = rx * trDX + rz * trDZ;
         if (along < -60.0 || along > maxAlong) continue;
-        const meander = Math.sin(along * 0.0014 + phaseOff) * 160.0 + Math.cos(along * 0.0036) * 52.0;
+        const alongC = clamp01(along * trInvLen) * tr.len;
+        const mouthTaper = quinticSmoothstep(0.0, 420.0, alongC);
+        const meander = (Math.sin(alongC * 0.0014 + phaseOff) * 160.0 + Math.cos(alongC * 0.0036) * 52.0) * mouthTaper;
         const pDiff = -rx * trDZ + rz * trDX - meander;
         const perp = pDiff < 0 ? -pDiff : pDiff;
         const u = clamp01(along * trInvLen);
@@ -1090,7 +1122,7 @@ function bakeTerrenoAtlasesCore(W, H) {
             const d2c = (wx - compX) * (wx - compX) + dzC * dzC;
             const d2v = (wx - villX) * (wx - villX) + dzV * dzV;
             const dMin2 = d2c < d2v ? d2c : d2v;
-            if (dMin2 < 24025.0) settleRelief = quinticSmoothstep(42.0, 155.0, Math.sqrt(d2c < d2v ? d2c : d2v));
+            if (dMin2 < 24025.0) settleRelief = quinticSmoothstep(42.0, 155.0, Math.sqrt(dMin2));
           }
           const swaleEnv = (1.0 - quinticSmoothstep(0.0, halfW * 2.8, perp)) * (1.0 - u * 0.78) * quinticSmoothstep(-60.0, 140.0, along) * settleRelief;
           const idx = row + ix;
@@ -1114,17 +1146,17 @@ function bakeTerrenoAtlasesCore(W, H) {
 
   const flowArea512 = runFastHydrologyAndSelectiveRelax(heights, geologyState.lithoRGBA, W, H, cellX, cellZ);
 
-  // PASS 3: Local-Strip River Channel + Fords + Settlements + Smooth Rational Summit/Abyss Limiter
+  // PASS 3: Macro River Valley Corridor + Fords + Settlements + Smooth Rational Summit/Abyss Limiter
   const minLocalY = TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL;
   const maxLocalY = TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL;
   const softTopKnee = maxLocalY - 48.0;
   const softBotKnee = minLocalY + 42.0;
   const braidedIslands = geologyState.features.filter((l) => l.kind === 'braided_island');
-  const compBlendR2 = TERRENO_WORLD.compoundBlendRadius * TERRENO_WORLD.compoundBlendRadius;
-  const villBlendR2 = TERRENO_WORLD.villageBlendRadius * TERRENO_WORLD.villageBlendRadius;
   const invWorldW = (W - 1) / worldW;
   const invWorldD = (H - 1) / worldD;
 
+  // Widen macro DEM corridor beyond 1.5*cellX so bilinear interpolation never creates sub-grid river dams!
+  const rivDemPad = Math.max(175.0, cellX * 1.55);
   for (let iz = 0; iz < H; iz++) {
     const wz = minZ + iz * invHm1 * worldD;
     const rivX = riverRowX[iz];
@@ -1133,7 +1165,7 @@ function bakeTerrenoAtlasesCore(W, H) {
     const rivHW = riverRowHW[iz];
     const fordW = riverRowFord[iz];
     const row = iz * W;
-    const strip = rivHW + 62.0;
+    const strip = rivHW + rivDemPad + 12.0;
     const ixMin = Math.max(0, ((rivX - strip - minX) * invWorldW) | 0);
     const ixMax = Math.min(W - 1, Math.ceil((rivX + strip - minX) * invWorldW));
     const effBed = rivBed + fordW * Math.max(0.0, (rivWaterY - 0.42) - rivBed);
@@ -1143,15 +1175,15 @@ function bakeTerrenoAtlasesCore(W, H) {
       const idx = row + ix;
       const wx = minX + ix * invWm1 * worldW;
       const dxRiv = wx > rivX ? wx - rivX : rivX - wx;
-      if (dxRiv >= rivHW + 60.0) continue;
+      if (dxRiv >= rivHW + rivDemPad) continue;
       let targetRivY;
       if (dxRiv <= rivHW * 0.80) {
         targetRivY = effBed;
-      } else if (dxRiv <= rivHW + 18.0) {
-        const bankT = quinticSmoothstep(rivHW * 0.80, rivHW + 15.0, dxRiv);
+      } else if (dxRiv <= rivHW + 24.0) {
+        const bankT = quinticSmoothstep(rivHW * 0.80, rivHW + 24.0, dxRiv);
         targetRivY = effBed + (bankBenchY - effBed) * bankT;
       } else {
-        targetRivY = bankBenchY + (dxRiv - (rivHW + 18.0)) * 0.11;
+        targetRivY = bankBenchY + (dxRiv - (rivHW + 24.0)) * 0.085;
       }
       for (let bi = 0; bi < braidedIslands.length; bi++) {
         const bIsl = braidedIslands[bi];
@@ -1164,13 +1196,18 @@ function bakeTerrenoAtlasesCore(W, H) {
           if (cand > targetRivY) targetRivY = cand;
         }
       }
-      const rivEnv = 1.0 - quinticSmoothstep(rivHW + 14.0, rivHW + 58.0, dxRiv);
+      const rivEnv = 1.0 - quinticSmoothstep(rivHW + 38.0, rivHW + rivDemPad, dxRiv);
       heights[idx] = heights[idx] * (1.0 - rivEnv) + targetRivY * rivEnv;
     }
   }
 
-  flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, villX, villZ, TERRENO_WORLD.villageFlatRadius, TERRENO_WORLD.villageBlendRadius, villBlendR2, TERRENO_WORLD.villageGroundY);
-  flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, compX, compZ, TERRENO_WORLD.compoundFlatRadius, TERRENO_WORLD.compoundBlendRadius, compBlendR2, TERRENO_WORLD.compoundGroundY);
+  // Widen DEM settlement flattening beyond 117m grid spacing so surrounding DEM nodes transition smoothly to groundY!
+  const villDemFlatR = Math.max(TERRENO_WORLD.villageFlatRadius, cellX * 0.78);
+  const villDemBlendR = Math.max(TERRENO_WORLD.villageBlendRadius, cellX * 2.05);
+  const compDemFlatR = Math.max(TERRENO_WORLD.compoundFlatRadius, cellX * 0.76);
+  const compDemBlendR = Math.max(TERRENO_WORLD.compoundBlendRadius, cellX * 1.95);
+  flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, villX, villZ, villDemFlatR, villDemBlendR, villDemBlendR * villDemBlendR, TERRENO_WORLD.villageGroundY);
+  flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, compX, compZ, compDemFlatR, compDemBlendR, compDemBlendR * compDemBlendR, TERRENO_WORLD.compoundGroundY);
 
   // Smooth C1 rational knee keeps +4,000 m peaks razor-sharp spires and -800 m abysses dramatic trenches (ZERO flat clipping!)
   for (let i = 0; i < N; i++) {
@@ -1187,6 +1224,9 @@ function bakeTerrenoAtlasesCore(W, H) {
       heights[i] = hh;
     }
   }
+
+  // Solve enclosed spill-rim water basins strictly on the final post-erosion, post-river, post-clamp DEM!
+  finalizeEmergentWaterBasins(geologyState, heights, W, H);
 
   // PASS 4: Atlases
   const atlases = computeFastHorizonAndSoilEcoAtlases(
@@ -1276,6 +1316,7 @@ export function buildTerrenoGeomorphology() {
   const maxV = H - 1.0001;
 
   function sampleHeightAndSlopeFast(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return { h: TERRENO_WORLD.compoundGroundY, sl: 0.0, sup: 1.0 };
     let u = (wx - minX) * scaleToGridX;
     let v = (wz - minZ) * scaleToGridZ;
     if (u < 0.0) u = 0.0; else if (u > maxU) u = maxU;
@@ -1302,6 +1343,9 @@ export function buildTerrenoGeomorphology() {
   }
 
   function sampleGeoBilinear(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) {
+      return { hMacro: TERRENO_WORLD.compoundGroundY, wetness: 0.0, ridge: 0.0, basinWaterY: -1e6, roadPad: 0.0 };
+    }
     let u = (wx - minX) * scaleToGridX;
     let v = (wz - minZ) * scaleToGridZ;
     if (u < 0.0) u = 0.0; else if (u > maxU) u = maxU;
@@ -1318,15 +1362,18 @@ export function buildTerrenoGeomorphology() {
     const w10 = fx * (1.0 - fz);
     const w01 = (1.0 - fx) * fz;
     const w11 = fx * fz;
+    const bWater = geoRGBA[i00 + 2] * w00 + geoRGBA[i10 + 2] * w10 + geoRGBA[i01 + 2] * w01 + geoRGBA[i11 + 2] * w11;
     return {
       hMacro: geoRGBA[i00] * w00 + geoRGBA[i10] * w10 + geoRGBA[i01] * w01 + geoRGBA[i11] * w11,
       wetness: geoRGBA[i00 + 1] * w00 + geoRGBA[i10 + 1] * w10 + geoRGBA[i01 + 1] * w01 + geoRGBA[i11 + 1] * w11,
-      ridge: geoRGBA[i00 + 2] * w00 + geoRGBA[i10 + 2] * w10 + geoRGBA[i01 + 2] * w01 + geoRGBA[i11 + 2] * w11,
+      ridge: bWater > -1e5 ? bWater : 0.0,
+      basinWaterY: bWater,
       roadPad: geoRGBA[i00 + 3] * w00 + geoRGBA[i10 + 3] * w10 + geoRGBA[i01 + 3] * w01 + geoRGBA[i11 + 3] * w11,
     };
   }
 
   function getLithoAt(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return { volcanic: 0, limestone: 0, ochre: 0, peat: 0 };
     let ix = ((wx - minX) * scaleToGridX + 0.5) | 0;
     let iz = ((wz - minZ) * scaleToGridZ + 0.5) | 0;
     if (ix < 0) ix = 0; else if (ix >= W) ix = W - 1;
@@ -1344,6 +1391,7 @@ export function buildTerrenoGeomorphology() {
   const scaleToEcoZ = (ecoH - 1) / worldD;
 
   function getSoilEcoAt(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return { soilDepth: 0.5, temp: 0.5, moisture: 0.5, stand: 0.5 };
     let ix = ((wx - minX) * scaleToEcoX + 0.5) | 0;
     let iz = ((wz - minZ) * scaleToEcoZ + 0.5) | 0;
     if (ix < 0) ix = 0; else if (ix >= ecoW) ix = ecoW - 1;
@@ -1358,6 +1406,7 @@ export function buildTerrenoGeomorphology() {
   }
 
   function getNaturalWaterYAt(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return -1e6;
     let ix = ((wx - minX) * scaleToGridX + 0.5) | 0;
     let iz = ((wz - minZ) * scaleToGridZ + 0.5) | 0;
     if (ix < 0) ix = 0; else if (ix >= W) ix = W - 1;
@@ -1367,6 +1416,7 @@ export function buildTerrenoGeomorphology() {
 
   // Strictly enforces ZERO trees on bare rock, sheer cliffs, lava, badlands, gravel bars & underwater!
   function isNaturallyBarrenOrSubmerged(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return true;
     let ix = ((wx - minX) * scaleToGridX + 0.5) | 0;
     let iz = ((wz - minZ) * scaleToGridZ + 0.5) | 0;
     if (ix < 0) ix = 0; else if (ix >= W) ix = W - 1;
@@ -1374,9 +1424,11 @@ export function buildTerrenoGeomorphology() {
     const idx = iz * W + ix;
     const wy = basinWaterY[idx];
     if (wy > -1e5 && heights[idx] < wy + 0.65) return true;
-    // Soil depth check on eco atlas: bare rock/cliffs/scree/high alpine/abyssal brine have soilDepth < 0.22 -> NO TREES!
-    const eix = Math.min(ecoW - 1, ix >> 1);
-    const eiz = Math.min(ecoH - 1, iz >> 1);
+    // Soil depth check on full-span eco atlas: bare rock/cliffs/scree/high alpine/abyssal brine have soilDepth < 0.22 -> NO TREES!
+    let eix = ((wx - minX) * scaleToEcoX + 0.5) | 0;
+    let eiz = ((wz - minZ) * scaleToEcoZ + 0.5) | 0;
+    if (eix < 0) eix = 0; else if (eix >= ecoW) eix = ecoW - 1;
+    if (eiz < 0) eiz = 0; else if (eiz >= ecoH) eiz = ecoH - 1;
     if (soilEcoRGBA[(eiz * ecoW + eix) << 2] < 56) return true; // 56/255 ≈ 0.22
     return false;
   }
@@ -1399,20 +1451,32 @@ export function buildTerrenoGeomorphology() {
   const compZ = TERRENO_WORLD.compoundCenterZ;
   const villX = TERRENO_WORLD.villageCenterX;
   const villZ = TERRENO_WORLD.villageCenterZ;
-  const compFlatR2 = (TERRENO_WORLD.compoundFlatRadius - 2.0) * (TERRENO_WORLD.compoundFlatRadius - 2.0);
-  const villFlatR2 = (TERRENO_WORLD.villageFlatRadius - 2.0) * (TERRENO_WORLD.villageFlatRadius - 2.0);
+  const compFlatR = TERRENO_WORLD.compoundFlatRadius;
+  const compBlendR = TERRENO_WORLD.compoundBlendRadius;
+  const compFlatR2 = compFlatR * compFlatR;
+  const compBlendR2 = compBlendR * compBlendR;
+  const villFlatR = TERRENO_WORLD.villageFlatRadius;
+  const villBlendR = TERRENO_WORLD.villageBlendRadius;
+  const villFlatR2 = villFlatR * villFlatR;
+  const villBlendR2 = villBlendR * villBlendR;
   const compGroundY = TERRENO_WORLD.compoundGroundY;
   const villGroundY = TERRENO_WORLD.villageGroundY;
+  const invNrmSlopeScale = 1.0 / (255.0 * 0.45);
 
   /**
-   * ULTRA-FAST ZERO-ALLOCATION C0/C1 CONTINUOUS TERRAIN HEIGHT QUERY (~0.38 µs / call = 11×–14× faster!)
-   * Bilinearly interpolates hMacro, macroSlope & padMask across all 4 corners -> ZERO DEM cell-edge step jumps!
+   * ULTRA-FAST ZERO-ALLOCATION C2 CONTINUOUS TERRAIN HEIGHT QUERY (1:1 BIT-MATCHED TO GPU CLIPMAP!)
+   * Uses quantized normalRGBA.b slope matching GPU, smooth analytical settlement blend (0 cliff walls!),
+   * and continuous sub-grid Kurosugi River & Natural Ford channel carving!
    */
   function getTerrainHeightAt(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return compGroundY;
+
     const dcx = wx - compX, dcz = wz - compZ;
-    if (dcx * dcx + dcz * dcz <= compFlatR2) return compGroundY;
+    const dComp2 = dcx * dcx + dcz * dcz;
+    if (dComp2 <= compFlatR2) return compGroundY;
     const dvx = wx - villX, dvz = wz - villZ;
-    if (dvx * dvx + dvz * dvz <= villFlatR2) return villGroundY;
+    const dVill2 = dvx * dvx + dvz * dvz;
+    if (dVill2 <= villFlatR2) return villGroundY;
 
     let u = (wx - minX) * scaleToGridX;
     let v = (wz - minZ) * scaleToGridZ;
@@ -1427,22 +1491,63 @@ export function buildTerrenoGeomorphology() {
     const omx = 1.0 - fx;
     const omz = 1.0 - fz;
     const hMacro = (heights[i00] * omx + heights[i00 + 1] * fx) * omz + (heights[i01] * omx + heights[i01 + 1] * fx) * fz;
-    const slMacro = (slopeArr[i00] * omx + slopeArr[i00 + 1] * fx) * omz + (slopeArr[i01] * omx + slopeArr[i01 + 1] * fx) * fz;
-    let sup = 0.0;
-    if ((dcx > -130.0 && dcx < 130.0 && dcz > -130.0 && dcz < 130.0) || (dvx > -150.0 && dvx < 150.0 && dvz > -150.0 && dvz < 150.0)) {
-      const g00 = (i00 << 2) + 3;
-      const g01 = (i01 << 2) + 3;
-      sup = (geoRGBA[g00] * omx + geoRGBA[g00 + 4] * fx) * omz + (geoRGBA[g01] * omx + geoRGBA[g01 + 4] * fx) * fz;
-    }
 
+    // Match GPU TERRAIN_VERTEX_SHADER `texture2D(uNormalMap, atlasUv).b / 0.45` bit-for-bit (0m cliff divergence!)
+    const n00 = (i00 << 2) + 2;
+    const n01 = (i01 << 2) + 2;
+    const slMacro = ((normalRGBA[n00] * omx + normalRGBA[n00 + 4] * fx) * omz + (normalRGBA[n01] * omx + normalRGBA[n01 + 4] * fx) * fz) * invNrmSlopeScale;
+
+    let compW = 0.0;
+    if (dComp2 < compBlendR2) {
+      compW = 1.0 - quinticSmoothstep(compFlatR, compBlendR, Math.sqrt(dComp2));
+    }
+    let villW = 0.0;
+    if (dVill2 < villBlendR2) {
+      villW = 1.0 - quinticSmoothstep(villFlatR, villBlendR, Math.sqrt(dVill2));
+    }
+    let southW = 0.0;
     if (wz > sr.minZ - sr.blend && wx > sr.minX - sr.blend && wx < sr.maxX + sr.blend) {
-      const sW = evalSouthRectWeight(wx, wz);
-      if (sW >= 0.999) return southRectY;
-      const hNat = hMacro + evalSharedCliffAndStrataRelief(wx, wz, slMacro, sup, hMacro);
-      return sW > 0.0 ? (hNat * (1.0 - sW) + southRectY * sW) : hNat;
+      southW = evalSouthRectWeight(wx, wz);
+      if (southW >= 0.999) return southRectY;
     }
 
-    return hMacro + evalSharedCliffAndStrataRelief(wx, wz, slMacro, sup, hMacro);
+    // Exact analytical Kurosugi River & 8 Natural Fords sub-grid channel profile (1:1 with GPU Clipmap!)
+    const rv = evalMainRiver(wz);
+    const dxRiv = wx > rv.x ? wx - rv.x : rv.x - wx;
+    const rivCarveOuter = rv.halfWidth + 52.0;
+    let rivW = 0.0;
+    let rivSup = 0.0;
+    let targetRivY = 0.0;
+    if (dxRiv < rivCarveOuter) {
+      const fordW = evalFordFactor(wz);
+      const effBed = rv.bedY + fordW * Math.max(0.0, (rv.waterY - 0.42) - rv.bedY);
+      const bankBenchY = rv.waterY + 2.15;
+      if (dxRiv <= rv.halfWidth * 0.78) {
+        targetRivY = effBed;
+      } else if (dxRiv <= rv.halfWidth + 16.0) {
+        const bankT = quinticSmoothstep(rv.halfWidth * 0.78, rv.halfWidth + 16.0, dxRiv);
+        targetRivY = effBed + (bankBenchY - effBed) * bankT;
+      } else {
+        targetRivY = bankBenchY + (dxRiv - (rv.halfWidth + 16.0)) * 0.08;
+      }
+      rivW = 1.0 - quinticSmoothstep(rv.halfWidth + 14.0, rivCarveOuter, dxRiv);
+      rivSup = 1.0 - quinticSmoothstep(rv.halfWidth * 0.75, rv.halfWidth + 24.0, dxRiv);
+    }
+
+    const g00 = (i00 << 2) + 3;
+    const g01 = (i01 << 2) + 3;
+    let sup = (geoRGBA[g00] * omx + geoRGBA[g00 + 4] * fx) * omz + (geoRGBA[g01] * omx + geoRGBA[g01 + 4] * fx) * fz;
+    if (compW > sup) sup = compW;
+    if (villW > sup) sup = villW;
+    if (southW > sup) sup = southW;
+    if (rivSup > sup) sup = rivSup;
+
+    let y = hMacro + evalSharedCliffAndStrataRelief(wx, wz, slMacro, sup, hMacro);
+    if (rivW > 0.0) y = y * (1.0 - rivW) + targetRivY * rivW;
+    if (compW > 0.0) y = y * (1.0 - compW) + compGroundY * compW;
+    if (villW > 0.0) y = y * (1.0 - villW) + villGroundY * villW;
+    if (southW > 0.0) y = y * (1.0 - southW) + southRectY * southW;
+    return y;
   }
 
   function getHeightAt(wx, wz) {
@@ -1457,62 +1562,73 @@ export function buildTerrenoGeomorphology() {
   }
 
   /**
-   * ULTRA-FAST CONTINUOUS BILINEAR NORMAL + LOCAL CLIFF GRADIENT QUERY (~10× faster, ZERO cell-edge snaps!)
+   * EXACT CENTRAL-DIFFERENCE GEOMETRIC SURFACE NORMAL QUERY
+   * Captures true strata/crag chain-rule gradient, compound/village/NULL EREA flat locks, and river/ford banks!
    */
   function getNormalAt(wx, wz, step = 1.2, outObj = null) {
-    let u = (wx - minX) * scaleToGridX;
-    let v = (wz - minZ) * scaleToGridZ;
-    if (u < 0.0) u = 0.0; else if (u > maxU) u = maxU;
-    if (v < 0.0) v = 0.0; else if (v > maxV) v = maxV;
-    const x0 = u | 0;
-    const z0 = v | 0;
-    const fx = u - x0;
-    const fz = v - z0;
-    const i00 = z0 * W + x0;
-    const i01 = i00 + W;
-    const omx = 1.0 - fx;
-    const omz = 1.0 - fz;
-
-    const slMacro = (slopeArr[i00] * omx + slopeArr[i00 + 1] * fx) * omz + (slopeArr[i01] * omx + slopeArr[i01 + 1] * fx) * fz;
-
-    const o00 = i00 << 2;
-    const o10 = o00 + 4;
-    const o01 = i01 << 2;
-    const o11 = o01 + 4;
-    const nxU8 = (normalRGBA[o00] * omx + normalRGBA[o10] * fx) * omz + (normalRGBA[o01] * omx + normalRGBA[o11] * fx) * fz;
-    const nzU8 = (normalRGBA[o00 + 1] * omx + normalRGBA[o10 + 1] * fx) * omz + (normalRGBA[o01 + 1] * omx + normalRGBA[o11 + 1] * fx) * fz;
-    let nx = nxU8 * (2 / 255) - 1.0;
-    let nz = nzU8 * (2 / 255) - 1.0;
-    const ny2 = 1.0 - nx * nx - nz * nz;
-    let ny = ny2 > 0.0001 ? Math.sqrt(ny2) : 0.01;
-
-    // On steep escarpment faces (> ~25 deg), blend smooth local cliff micro-gradient so climb-blocking sees exact rocky ledges!
-    if (slMacro > 0.46) {
-      const sup = (geoRGBA[o00 + 3] * omx + geoRGBA[o10 + 3] * fx) * omz + (geoRGBA[o01 + 3] * omx + geoRGBA[o11 + 3] * fx) * fz;
-      if (sup < 0.999) {
-        const hMacro = (heights[i00] * omx + heights[i00 + 1] * fx) * omz + (heights[i01] * omx + heights[i01 + 1] * fx) * fz;
-        const mC = evalSharedCliffAndStrataRelief(wx, wz, slMacro, sup, hMacro);
-        const mX = evalSharedCliffAndStrataRelief(wx + step, wz, slMacro, sup, hMacro);
-        const mZ = evalSharedCliffAndStrataRelief(wx, wz + step, slMacro, sup, hMacro);
-        const invNy = 1.0 / ny;
-        const invStep = 1.0 / step;
-        const gx = -nx * invNy + (mX - mC) * invStep;
-        const gz = -nz * invNy + (mZ - mC) * invStep;
-        const invL = 1.0 / Math.sqrt(gx * gx + 1.0 + gz * gz);
-        nx = -gx * invL;
-        ny = invL;
-        nz = -gz * invL;
-        const sl = Math.sqrt(gx * gx + gz * gz);
-        if (outObj) { outObj.x = nx; outObj.y = ny; outObj.z = nz; outObj.slope = sl; return outObj; }
-        return { x: nx, y: ny, z: nz, slope: sl };
-      }
+    const hStep = Number.isFinite(step) && step > 1e-3 ? step : 1.2;
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) {
+      if (outObj) { outObj.x = 0; outObj.y = 1; outObj.z = 0; outObj.slope = 0; return outObj; }
+      return { x: 0, y: 1, z: 0, slope: 0 };
+    }
+    const dcx = wx - compX, dcz = wz - compZ;
+    const compInner = Math.max(0.0, compFlatR - hStep);
+    if (dcx * dcx + dcz * dcz <= compInner * compInner) {
+      if (outObj) { outObj.x = 0; outObj.y = 1; outObj.z = 0; outObj.slope = 0; return outObj; }
+      return { x: 0, y: 1, z: 0, slope: 0 };
+    }
+    const dvx = wx - villX, dvz = wz - villZ;
+    const villInner = Math.max(0.0, villFlatR - hStep);
+    if (dvx * dvx + dvz * dvz <= villInner * villInner) {
+      if (outObj) { outObj.x = 0; outObj.y = 1; outObj.z = 0; outObj.slope = 0; return outObj; }
+      return { x: 0, y: 1, z: 0, slope: 0 };
+    }
+    if (
+      wx >= sr.minX + hStep && wx <= sr.maxX - hStep &&
+      wz >= sr.minZ + hStep && wz <= sr.maxZ - hStep
+    ) {
+      if (outObj) { outObj.x = 0; outObj.y = 1; outObj.z = 0; outObj.slope = 0; return outObj; }
+      return { x: 0, y: 1, z: 0, slope: 0 };
     }
 
-    if (outObj) { outObj.x = nx; outObj.y = ny; outObj.z = nz; outObj.slope = slMacro; return outObj; }
-    return { x: nx, y: ny, z: nz, slope: slMacro };
+    const inv2Step = 0.5 / hStep;
+    const gx = (getTerrainHeightAt(wx + hStep, wz) - getTerrainHeightAt(wx - hStep, wz)) * inv2Step;
+    const gz = (getTerrainHeightAt(wx, wz + hStep) - getTerrainHeightAt(wx, wz - hStep)) * inv2Step;
+    const sl2 = gx * gx + gz * gz;
+    const sl = Math.sqrt(sl2);
+    const invL = 1.0 / Math.sqrt(sl2 + 1.0);
+    const nx = -gx * invL;
+    const ny = invL;
+    const nz = -gz * invL;
+    if (outObj) { outObj.x = nx; outObj.y = ny; outObj.z = nz; outObj.slope = sl; return outObj; }
+    return { x: nx, y: ny, z: nz, slope: sl };
   }
 
-  function getMacroNormalAt(wx, wz) {
+  function getMacroNormalAt(wx, wz, step = 3.2) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return { x: 0, y: 1, z: 0, slope: 0 };
+    const hStep = Number.isFinite(step) && step > 0.5 ? step : 3.2;
+
+    // Exact flat normals inside Compound, Suginosato Village, and NULL EREA airship base
+    const dcx = wx - compX, dcz = wz - compZ;
+    const dComp2 = dcx * dcx + dcz * dcz;
+    if (dComp2 <= compFlatR2) return { x: 0, y: 1, z: 0, slope: 0 };
+    const dvx = wx - villX, dvz = wz - villZ;
+    const dVill2 = dvx * dvx + dvz * dvz;
+    if (dVill2 <= villFlatR2) return { x: 0, y: 1, z: 0, slope: 0 };
+    if (isInsideSouthRect(wx, wz, -0.5)) return { x: 0, y: 1, z: 0, slope: 0 };
+
+    // Near settlement blend collars, southRect blend, or river/ford channels, evaluate exact local macro gradient
+    const rv = evalMainRiver(wz);
+    const dxRiv = wx > rv.x ? wx - rv.x : rv.x - wx;
+    if (
+      dComp2 < (compBlendR + hStep + 20.0) * (compBlendR + hStep + 20.0) ||
+      dVill2 < (villBlendR + hStep + 20.0) * (villBlendR + hStep + 20.0) ||
+      dxRiv < rv.halfWidth + 68.0 ||
+      (wz > sr.minZ - sr.blend - 10.0 && wx > sr.minX - sr.blend - 10.0 && wx < sr.maxX + sr.blend + 10.0)
+    ) {
+      return getNormalAt(wx, wz, hStep);
+    }
+
     let u = (wx - minX) * scaleToGridX;
     let v = (wz - minZ) * scaleToGridZ;
     if (u < 0.0) u = 0.0; else if (u > maxU) u = maxU;
@@ -1575,23 +1691,26 @@ export function buildTerrenoGeomorphology() {
    * Fast survey-grade geomorphological & 24-biome telemetry for the TERRENO 8.0 2D map HUD (< 0.01 ms).
    */
   function getGeoTelemetryAt(wx, wz) {
-    const y = getTerrainHeightAt(wx, wz);
+    const safeX = Number.isFinite(wx) ? wx : compX;
+    const safeZ = Number.isFinite(wz) ? wz : compZ;
+    const y = getTerrainHeightAt(safeX, safeZ);
     const asl = Math.round(TERRENO_WORLD.baseElevationASL + y);
-    let ix = ((wx - minX) * scaleToGridX + 0.5) | 0;
-    let iz = ((wz - minZ) * scaleToGridZ + 0.5) | 0;
+    let ix = ((safeX - minX) * scaleToGridX + 0.5) | 0;
+    let iz = ((safeZ - minZ) * scaleToGridZ + 0.5) | 0;
     if (ix < 0) ix = 0; else if (ix >= W) ix = W - 1;
     if (iz < 0) iz = 0; else if (iz >= H) iz = H - 1;
     const idx = iz * W + ix;
     const o4 = idx << 2;
-    const sl = slopeArr[idx];
+    const nLocal = getMacroNormalAt(safeX, safeZ, 3.0);
+    const sl = nLocal.slope;
     const slopeDeg = Math.round((Math.atan(sl) * 180) / Math.PI);
     const natW = basinWaterY[idx];
-    const rv = evalMainRiver(wz);
+    const rv = evalMainRiver(safeZ);
     let waterDepthM = 0;
     let inRiver = false;
     if (natW > y + 0.05) {
       waterDepthM = Math.round(natW - y);
-    } else if (Math.abs(wx - rv.x) < rv.halfWidth * 1.05 && rv.waterY > y + 0.05) {
+    } else if (Math.abs(safeX - rv.x) < rv.halfWidth * 1.05 && rv.waterY > y + 0.05) {
       waterDepthM = Math.max(1, Math.round(rv.waterY - y));
       inRiver = true;
     }
@@ -1604,7 +1723,7 @@ export function buildTerrenoGeomorphology() {
     if (waterDepthM > 0) lithoJp = natW > y + 0.05 ? '自然湖盆' : '清流河床';
     else if (asl >= 3400 && slopeDeg < 52) lithoJp = '極高氷河・青氷セラック';
     else if (asl >= 2780 && slopeDeg < 48) lithoJp = '万年雪・氷雪圏';
-    else if (asl <= -1350) lithoJp = lVol >= 75 ? '深淵熱水・黒曜玄武岩' : '深淵岩塩・裂谷堆積岩';
+    else if (asl <= -540) lithoJp = lVol >= 75 ? '深淵熱水・黒曜玄武岩' : '深淵岩塩・裂谷堆積岩';
     else if (lVol >= 90 && lVol >= lLim && lVol >= lOch) lithoJp = slopeDeg > 28 ? '柱状玄武岩' : '溶岩玄武岩';
     else if (lLim >= 90 && lLim >= lOch) lithoJp = '石灰岩カルスト';
     else if (lOch >= 90) lithoJp = lLim >= 70 ? '硫気・石灰華' : '凝灰岩・赤色砂岩';
@@ -1612,7 +1731,7 @@ export function buildTerrenoGeomorphology() {
     else if (slopeDeg >= 36) lithoJp = '花崗岩断崖';
     else if (slopeDeg >= 24 && asl > 900) lithoJp = '高山崖錐ガレ場';
 
-    const rw = evalRegionWeights(wx, wz);
+    const rw = evalRegionWeights(safeX, safeZ);
     const biome = evalBiomeAt(
       asl,
       sl,
@@ -1622,7 +1741,7 @@ export function buildTerrenoGeomorphology() {
       inRiver,
     );
 
-    const lfHit = queryLandformAt(wx, wz, 0);
+    const lfHit = queryLandformAt(safeX, safeZ, 0);
     const lf = lfHit && lfHit.landform ? lfHit.landform : null;
     return {
       asl,
@@ -1655,6 +1774,16 @@ export function buildTerrenoGeomorphology() {
     segCount: 0,
     queryDist() { return NO_ROAD_HIT; },
   };
+
+  function dispose() {
+    geoTexture.dispose();
+    horizonTexture.dispose();
+    normalTexture.dispose();
+    soilEcoTexture.dispose();
+    lithoTexture.dispose();
+    subTexture.dispose();
+    microNoiseTexture.dispose();
+  }
 
   return {
     W, H,
@@ -1711,5 +1840,6 @@ export function buildTerrenoGeomorphology() {
     sampleGeoBilinear,
     getBiomeInfoAt,
     getGeoTelemetryAt,
+    dispose,
   };
 }

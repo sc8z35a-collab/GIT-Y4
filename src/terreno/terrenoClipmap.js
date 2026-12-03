@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TERRENO_WORLD, SUBTERRANEAN_PORTALS } from './terrenoConfig.js';
+import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, NATURAL_FORDS } from './terrenoConfig.js';
 import { fastNoiseLUT } from './terrenoGeologyEngine.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
@@ -26,6 +26,7 @@ const CLIPMAP_HALF = 16;
 const CLIPMAP_LEVELS = 12; // 0.75m underfoot -> ~48 km horizon + distant mountain skirt
 
 function clamp01(v) {
+  if (!Number.isFinite(v)) return 0;
   return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 
@@ -115,13 +116,14 @@ function createSeamlessPbrTextureFast(kind) {
 }
 
 /**
- * Build ONE quadrant of a clipmap ring (qx ∈ {-1, +1}, qz ∈ {-1, +1}) so Three.js can
- * hardware frustum-cull off-screen terrain quadrants (cutting rendered terrain triangles by 55%–75%!).
+ * Build a zero-overlap watertight clipmap ring geometry.
+ * Hollow rings omit the exact [-half/2, +half/2 + 1) square (17×17 cells) so inner ring L-1
+ * plus a parity-aligned 1-cell L-trim partition [-half/2, +half/2 + 1) with ZERO coplanar Z-fighting
+ * and ZERO cracks!
  */
 function buildClipmapRingGeometry(half, solid) {
-  // Watertight overlap hollow core [-6, +7): covers both parity offsets {0, +step} with 1-cell margin & 0 cracks!
-  const holeMin = -(half >> 1) + 2;
-  const holeMax = (half >> 1) - 1;
+  const holeMin = -(half >> 1);
+  const holeMax = (half >> 1) + 1;
 
   const positions = [];
   const indices = [];
@@ -156,10 +158,47 @@ function buildClipmapRingGeometry(half, solid) {
   return geo;
 }
 
+/**
+ * Build the 1-cell parity-aligned L-shaped interior trim (pure translation -> 100% CCW FrontSide winding):
+ *   - Vertical strip (position.y = 1): gx ∈ [0, 1], gz ∈ [-half/2, +half/2 + 1] (shifted by aTrimShift.xy)
+ *   - Horizontal strip (position.y = 2): gx ∈ [-half/2, +half/2], gz ∈ [0, 1] (shifted by aTrimShift.zw)
+ */
+function buildClipmapTrimGeometry(half) {
+  const innerHalf = half >> 1;
+  const positions = [];
+  const indices = [];
+
+  const pushQuad = (x0, z0, x1, z1, stripId) => {
+    const base = positions.length / 3;
+    positions.push(
+      x0, stripId, z0,
+      x1, stripId, z0,
+      x0, stripId, z1,
+      x1, stripId, z1,
+    );
+    indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  };
+
+  // Vertical 1-cell strip (17 cells when half=16)
+  for (let gz = -innerHalf; gz <= innerHalf; gz++) {
+    pushQuad(0, gz, 1, gz + 1, 1.0);
+  }
+  // Horizontal 1-cell strip (16 cells when half=16)
+  for (let gx = -innerHalf; gx < innerHalf; gx++) {
+    pushQuad(gx, 0, gx + 1, 1, 2.0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
 const TERRAIN_VERTEX_SHADER = /* glsl */ `
 precision highp float;
 
-attribute vec4 aRingData; // xy = ringOriginXZ, z = gridStep, w = morphEnable
+attribute vec4 aRingData;  // xy = ringOriginXZ, z = gridStep, w = morphEnable
+attribute vec4 aTrimShift; // xy = vertical L-trim offset, zw = horizontal L-trim offset
 
 uniform sampler2D uGeoMap;
 uniform sampler2D uNormalMap;
@@ -169,16 +208,20 @@ uniform vec2 uWorldMin;
 uniform vec2 uWorldMax;
 uniform vec2 uWorldSize;
 uniform vec2 uAtlasSize;
+uniform vec2 uEcoAtlasSize;
 uniform float uHalfExtent;
 uniform vec2 uCompoundCenter;
 uniform float uCompoundFlatR;
+uniform float uCompoundBlendR;
 uniform float uCompoundGroundY;
 uniform vec2 uVillageCenter;
 uniform float uVillageFlatR;
+uniform float uVillageBlendR;
 uniform float uVillageGroundY;
 uniform vec4 uSouthRect;
 uniform float uSouthRectY;
 uniform float uSouthRectBlend;
+uniform vec2 uFords[8]; // x = z, y = halfLen
 
 varying vec3 vWorldPos;
 varying vec4 vGeo;
@@ -193,6 +236,40 @@ varying float vCanopyLift;
 // 1:1 BIT-IDENTICAL to CPU sampleSharedMicroLut!
 float sampleMicroLut(vec2 p) {
   return texture2D(uMicroNoiseTex, (p + 0.5) / 256.0).r;
+}
+
+float quinticSmoothstep(float e0, float e1, float x) {
+  float t = clamp((x - e0) / max(abs(e1 - e0), 1e-6), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// 1:1 BIT-IDENTICAL to CPU evalMainRiver(z) in terrenoConfig.js!
+vec4 evalMainRiverGLSL(float z) {
+  float t = clamp((z - uWorldMin.y) / uWorldSize.y, 0.0, 1.0);
+  float rx = 340.0
+    + sin(z * 0.00016 + 0.18) * 2800.0
+    + sin(z * 0.00042 - 0.55) * 950.0
+    + cos(z * 0.00009 + 0.35) * 1150.0
+    - 1205.0 * exp(-((z * z) / (2600.0 * 2600.0)));
+  float bedY = 22.0 * (1.0 - t) - 24.0 * t - 4.2;
+  float halfWidth = 18.0 + 38.0 * pow(max(t, 1e-6), 0.92) + sin(z * 0.00085) * 5.0;
+  float waterDepth = 2.1 + 2.4 * t;
+  return vec4(rx, bedY, bedY + waterDepth, halfWidth);
+}
+
+float evalFordFactorGLSL(float z) {
+  float best = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float hl = uFords[i].y;
+    if (hl > 0.5) {
+      float dz = abs(z - uFords[i].x);
+      if (dz < hl * 2.2) {
+        float w = 1.0 - quinticSmoothstep(hl * 0.55, hl * 2.2, dz);
+        best = max(best, w);
+      }
+    }
+  }
+  return best;
 }
 
 // 1:1 BIT-IDENTICAL to CPU evalSharedCliffAndStrataRelief (TERRENO 8.0 Zero-Sqrt C-Infinity Smooth)!
@@ -244,8 +321,11 @@ vec4 sampleGeoBilinear(vec2 xz) {
 }
 
 void main() {
-  // 1. Crack-Free Outer 22% Odd-Vertex Horizontal Geomorphing (Single-Material Instanced GeoClipmap!)
+  // 1. Crack-Free Outer 22% Odd-Vertex Horizontal Geomorphing + L-Trim Parity Alignment!
   vec2 g = position.xz;
+  if (position.y > 0.5) {
+    g += (position.y < 1.5) ? aTrimShift.xy : aTrimShift.zw;
+  }
   float edgeFrac = max(abs(g.x), abs(g.y)) / uHalfExtent;
   float morph = smoothstep(0.76, 0.995, edgeFrac) * aRingData.w;
   vec2 odd = abs(mod(g, 2.0));
@@ -253,24 +333,48 @@ void main() {
 
   vec2 xz = aRingData.xy + gMorphed * aRingData.z;
   vec2 atlasUv = clamp((((xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize, 0.0005, 0.9995);
+  vec2 ecoUv = clamp((((xz - uWorldMin) / uWorldSize) * (uEcoAtlasSize - 1.0) + 0.5) / uEcoAtlasSize, 0.001, 0.999);
 
-  // 2. Sample Geomorphology + Pre-Baked Macro Slope + 1:1 Sharp Cliff-Fracture Displacement!
+  // 2. Sample Geomorphology + Pre-Baked Macro Slope + 1:1 Analytical River/Ford/Settlement Parity!
   vec4 geo = sampleGeoBilinear(xz);
   vec4 nrmPack = texture2D(uNormalMap, atlasUv);
   float macroSlope = nrmPack.b / 0.45;
-  float y = geo.r + evalSharedCliffAndStrataRelief(xz, macroSlope, geo.a, geo.r);
 
-  // Settlement flat locks
   float dComp = length(xz - uCompoundCenter);
   float dVill = length(xz - uVillageCenter);
-  if (dComp <= uCompoundFlatR - 2.0) {
-    y = uCompoundGroundY;
-  } else if (dVill <= uVillageFlatR - 2.0) {
-    y = uVillageGroundY;
-  } else {
-    float sW = evalSouthRectWeight(xz);
-    if (sW > 0.0001) y = mix(y, uSouthRectY, sW);
+  float compW = dComp < uCompoundBlendR ? (1.0 - quinticSmoothstep(uCompoundFlatR, uCompoundBlendR, dComp)) : 0.0;
+  float villW = dVill < uVillageBlendR ? (1.0 - quinticSmoothstep(uVillageFlatR, uVillageBlendR, dVill)) : 0.0;
+  float southW = evalSouthRectWeight(xz);
+
+  // Analytical sub-grid Kurosugi River & 8 Natural Fords carve (1:1 parity with CPU getTerrainHeightAt!)
+  vec4 rv = evalMainRiverGLSL(xz.y);
+  float dxRiv = abs(xz.x - rv.x);
+  float rivCarveOuter = rv.w + 52.0;
+  float rivW = 0.0;
+  float rivSup = 0.0;
+  float targetRivY = 0.0;
+  if (dxRiv < rivCarveOuter) {
+    float fordW = evalFordFactorGLSL(xz.y);
+    float effBed = rv.y + fordW * max(0.0, (rv.z - 0.42) - rv.y);
+    float bankBenchY = rv.z + 2.15;
+    if (dxRiv <= rv.w * 0.78) {
+      targetRivY = effBed;
+    } else if (dxRiv <= rv.w + 16.0) {
+      float bankT = quinticSmoothstep(rv.w * 0.78, rv.w + 16.0, dxRiv);
+      targetRivY = mix(effBed, bankBenchY, bankT);
+    } else {
+      targetRivY = bankBenchY + (dxRiv - (rv.w + 16.0)) * 0.08;
+    }
+    rivW = 1.0 - quinticSmoothstep(rv.w + 14.0, rivCarveOuter, dxRiv);
+    rivSup = 1.0 - quinticSmoothstep(rv.w * 0.75, rv.w + 24.0, dxRiv);
   }
+
+  float sup = max(max(geo.a, max(compW, villW)), max(southW, rivSup));
+  float y = geo.r + evalSharedCliffAndStrataRelief(xz, macroSlope, sup, geo.r);
+  if (rivW > 0.0) y = mix(y, targetRivY, rivW);
+  if (compW > 0.0) y = mix(y, uCompoundGroundY, compW);
+  if (villW > 0.0) y = mix(y, uVillageGroundY, villW);
+  if (southW > 0.0) y = mix(y, uSouthRectY, southW);
 
   // 3. Majestic Distant Mountain Horizon Skirt beyond 60 km × 60 km world rim
   vec2 over = max(vec2(0.0), max(uWorldMin - xz, xz - uWorldMax));
@@ -284,9 +388,10 @@ void main() {
 
   // 4. PLUSH VOLUMETRIC DISTANT MOUNTAIN CANOPY SILHOUETTE LIFT (> 260m):
   //    Lifts forested ridges by actual mature tree-crown height (+14..+24m) with pillowy
-  //    treetop billows so mountain horizons look softly plush & mossy-dense instead of bald!
+  //    treetop billows, strictly suppressed over settlements, NULL EREA & Kurosugi River!
   float camDist = length(vec3(xz.x, y, xz.y) - cameraPosition);
-  float canopyDens = texture2D(uHorizonMap, atlasUv).a * (1.0 - smoothstep(0.0, 1400.0, outDist) * 0.35);
+  float canopyClear = (1.0 - max(compW, villW)) * (1.0 - southW) * (1.0 - rivSup);
+  float canopyDens = texture2D(uHorizonMap, ecoUv).a * canopyClear * (1.0 - smoothstep(0.0, 1400.0, outDist) * 0.35);
   float farCanopyDist = smoothstep(240.0, 620.0, camDist);
   float billow = sampleMicroLut(xz * 0.032) * 0.65 + sampleMicroLut(xz * 0.085) * 0.35;
   float canopyLift = farCanopyDist * canopyDens * (10.0 + billow * 16.0);
@@ -323,6 +428,7 @@ uniform sampler2D uTexMeadow;
 uniform vec2 uWorldMin;
 uniform vec2 uWorldSize;
 uniform vec2 uAtlasSize;
+uniform vec2 uEcoAtlasSize;
 uniform vec2 uCompoundCenter;
 uniform vec2 uVillageCenter;
 uniform float uBaseElevationASL;
@@ -385,11 +491,13 @@ ${TERRENO_ATMO_FUNCTIONS_GLSL}
 
 void main() {
   float dist = vCamDist;
-  // 0. Exact Basement, NULL EREA Silo & Natural Subterranean (-1,500m) Portal Cutouts (gated by distance!)
+  // 0. Exact Basement, NULL EREA Silo & Natural Subterranean (-1,900m) Portal Cutouts (synced to 420m visibility!)
   if (dist < 280.0) {
     if (vWorldPos.x > -0.16 && vWorldPos.x < 5.16 && vWorldPos.z > -0.16 && vWorldPos.z < 10.16) discard;
     if (vWorldPos.x > -10.02 && vWorldPos.x < 10.02 && vWorldPos.z > 29888.98 && vWorldPos.z < 29931.02) discard;
     if (vWorldPos.x > -26.22 && vWorldPos.x < -23.78 && vWorldPos.z > 29908.78 && vWorldPos.z < 29911.22) discard;
+  }
+  if (dist < 420.0) {
     for (int pi = 0; pi < 6; pi++) {
       vec4 sp = uSubPortals[pi];
       if (sp.w > 0.5) {
@@ -400,15 +508,17 @@ void main() {
   }
 
   vec2 xz = vWorldPos.xz;
-  vec3 V = normalize(cameraPosition - vWorldPos);
-  vec3 sunDir = normalize(uSunDir);
+  vec3 toCam = cameraPosition - vWorldPos;
+  vec3 V = toCam / max(length(toCam), 1e-4);
+  vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
 
-  // 1. SINGLE-FETCH PRE-BAKED NORMAL + SLOPE + CURVATURE ATLAS
+  // 1. SINGLE-FETCH PRE-BAKED NORMAL + SLOPE + CURVATURE ATLAS (512² normal/litho, 256² horizon/eco)
   vec2 atlasUv = clamp((((xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize, 0.0005, 0.9995);
+  vec2 ecoUv = clamp((((xz - uWorldMin) / uWorldSize) * (uEcoAtlasSize - 1.0) + 0.5) / uEcoAtlasSize, 0.001, 0.999);
   vec4 nrmPack = texture2D(uNormalMap, atlasUv);
-  vec4 horz = texture2D(uHorizonMap, atlasUv);
+  vec4 horz = texture2D(uHorizonMap, ecoUv);
   vec4 litho = texture2D(uLithoMap, atlasUv);
-  vec4 eco = texture2D(uSoilEcoMap, atlasUv);
+  vec4 eco = texture2D(uSoilEcoMap, ecoUv);
 
   vec2 nXZ = nrmPack.rg * 2.0 - 1.0;
   float nY = sqrt(max(0.01, 1.0 - dot(nXZ, nXZ)));
@@ -457,16 +567,16 @@ void main() {
   }
 
   // Rich curvature-driven forest floor: damp mossy humus in gullies vs warm needle-duff/meadow on sunlit spurs!
-  float gullyHumus = smoothstep(0.52, 0.36, curv);
+  float gullyHumus = 1.0 - smoothstep(0.36, 0.52, curv);
   vec3 humusCol = texForestRgb * vec3(0.54, 0.66, 0.42);
   vec3 spurMeadow = texMeadowRgb * vec3(0.80, 0.88, 0.50);
   vec3 albedo = mix(texForestRgb * vec3(0.70, 0.82, 0.54), spurMeadow, smoothstep(0.45, 0.85, macroVar) * (1.0 - wetness * 0.65) * 0.44);
   albedo = mix(albedo, humusCol, gullyHumus * 0.48);
 
   // Sunken Cloud-Fern Ravines (-640m..-100m) -> Deep Abyssal Brine/Obsidian Floor (-800m..-560m)!
-  float cloudFernBelt = smoothstep(40.0, -340.0, asl) * (1.0 - smoothstep(-580.0, -740.0, asl));
+  float cloudFernBelt = (1.0 - smoothstep(-340.0, 40.0, asl)) * smoothstep(-740.0, -580.0, asl);
   albedo = mix(albedo, albedo * vec3(0.56, 0.82, 0.72), cloudFernBelt * 0.56);
-  float abyssalFloor = smoothstep(-560.0, -760.0, asl);
+  float abyssalFloor = 1.0 - smoothstep(-760.0, -560.0, asl);
   if (abyssalFloor > 0.01) {
     vec3 colObsidianFloor = texGravelRgb * vec3(0.14, 0.16, 0.21);
     vec3 colBrineSalt = texGravelRgb * vec3(0.52, 0.62, 0.64) * (0.85 + 0.25 * micFast.g);
@@ -498,7 +608,7 @@ void main() {
   }
 
   // Automatic Alpine Talus / Scree Boulder Aprons (ガレ場) at concave foot of steep cliffs!
-  float talusMask = smoothstep(0.50, 0.36, curv) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(820.0, 1480.0, asl);
+  float talusMask = (1.0 - smoothstep(0.36, 0.50, curv)) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(820.0, 1480.0, asl);
   if (talusMask > 0.01) {
     float screeSpeck = 0.72 + 0.52 * micFast.b;
     vec3 colTalus = texGravelRgb * vec3(0.50, 0.48, 0.46) * screeSpeck;
@@ -518,7 +628,7 @@ void main() {
   float bareRockMask = smoothstep(
     0.56,
     0.80,
-    slopeRad + smoothstep(0.34, 0.08, soilDepth) * 0.45 + smoothstep(2260.0, 2740.0, asl) * 0.30 + smoothstep(-580.0, -760.0, asl) * 0.36
+    slopeRad + (1.0 - smoothstep(0.08, 0.34, soilDepth)) * 0.45 + smoothstep(2260.0, 2740.0, asl) * 0.30 + (1.0 - smoothstep(-760.0, -580.0, asl)) * 0.36
   );
   float wetSeep = 0.0;
   if (bareRockMask > 0.01) {
@@ -606,7 +716,7 @@ void main() {
     vec3 standCol = mix(colDeepCedar, colBunaBeech, smoothstep(0.36, 0.64, standCohort));
     standCol = mix(standCol, colRedPine, smoothstep(0.68, 0.88, standCohort) * (1.0 - wetness * 0.7));
     standCol = mix(standCol, colWarmBroad, smoothstep(0.68, 0.88, climTemp) * 0.60);
-    standCol = mix(standCol, colCloudFern, smoothstep(-100.0, -450.0, asl) * 0.85);
+    standCol = mix(standCol, colCloudFern, (1.0 - smoothstep(-450.0, -100.0, asl)) * 0.85);
     standCol = mix(standCol, colSubalpine, smoothstep(1520.0, 2050.0, asl));
     standCol = mix(standCol, colHaimatsu, smoothstep(2080.0, 2380.0, asl));
 
@@ -646,7 +756,9 @@ void main() {
   float specStr = (0.02 + 0.08 * bareRockMask + 0.28 * wetShore + 0.34 * wetSeep + 0.16 * snowMask + 0.32 * uWeatherWetness * (1.0 - snowMask)) * (1.0 - plushWrap * 0.92);
   float spec = 0.0;
   if (specStr > 0.015 && NdotL > 0.01) {
-    vec3 H = normalize(sunDir + V);
+    vec3 hSum = sunDir + V;
+    float hLen = length(hSum);
+    vec3 H = hLen > 1e-4 ? (hSum / hLen) : N;
     float sp = max(0.0, dot(N, H));
     float sp2 = sp * sp;
     float sp4 = sp2 * sp2;
@@ -710,25 +822,29 @@ float cloudFbmFast(vec2 p) {
 }
 
 void main() {
-  vec3 dir = normalize(vRayDir);
-  vec3 sunDir = normalize(uSunDir);
+  vec3 dir = vRayDir / max(length(vRayDir), 1e-4);
+  vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
 
   float elev = clamp(dir.y, 0.0, 1.0);
-  vec3 sky = mix(uSkyZenith, uSkyHorizon, pow(1.0 - elev, 2.8));
+  float horizonBlend = elev < 0.9999 ? pow(max(1.0 - elev, 1e-4), 2.8) : 0.0;
+  vec3 sky = mix(uSkyZenith, uSkyHorizon, horizonBlend);
   if (dir.y < 0.0) {
-    sky = mix(uSkyHorizon, uAerialFogColor, smoothstep(0.0, -0.22, dir.y));
+    sky = mix(uSkyHorizon, uAerialFogColor, 1.0 - smoothstep(-0.22, 0.0, dir.y));
   }
 
   float cosSun = max(0.0, dot(dir, sunDir));
-  sky += uSkyGlow * (pow(cosSun, 4.5) * 0.44 + pow(cosSun, 36.0) * 0.72) * uMieStrength
-       + uSunColor * smoothstep(0.9988, 0.9995, cosSun) * 2.6;
+  if (cosSun > 1e-4) {
+    sky += uSkyGlow * (pow(cosSun, 4.5) * 0.44 + pow(cosSun, 36.0) * 0.72) * uMieStrength
+         + uSunColor * smoothstep(0.9988, 0.9995, cosSun) * 2.6;
+  }
 
   // Delicate starfield during clear nights / aurora skies
   if (uStarIntensity > 0.05 && dir.y > 0.04) {
     vec2 starUv = dir.xz / (dir.y + 0.35) * 95.0;
     float sVal = fastCloudNoise(starUv);
     float twinkle = 0.65 + 0.35 * sin(uTime * 2.4 + starUv.x * 12.0);
-    float star = pow(smoothstep(0.92, 0.995, sVal), 3.0) * smoothstep(0.04, 0.25, dir.y) * uStarIntensity * twinkle;
+    float sSt = smoothstep(0.92, 0.995, sVal);
+    float star = sSt * sSt * sSt * smoothstep(0.04, 0.25, dir.y) * uStarIntensity * twinkle;
     sky += vec3(0.86, 0.92, 1.0) * star * 1.45;
   }
 
@@ -737,7 +853,7 @@ void main() {
     vec2 cloudUV = dir.xz / (dir.y + 0.18) * 1.35 + vec2(uTime * 0.0022, uTime * 0.0010);
     float cBase = cloudFbmFast(cloudUV);
     float density = smoothstep(0.56, 0.86, cBase);
-    float mask = density * smoothstep(0.03, 0.20, dir.y) * smoothstep(0.98, 0.50, dir.y);
+    float mask = density * smoothstep(0.03, 0.20, dir.y) * (1.0 - smoothstep(0.50, 0.98, dir.y));
     if (mask > 0.005) {
       vec3 cLit = mix(vec3(0.94, 0.96, 1.0), uSkyGlow * 1.15, 0.45) * (0.30 + 0.78 * uCloudBrightness);
       sky = mix(sky, mix(uSkyHorizon, cLit, smoothstep(0.03, 0.25, dir.y)), clamp(mask * 0.32, 0.0, 0.35));
@@ -759,19 +875,32 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
   const texGravel = createSeamlessPbrTextureFast('gravel');
   const texMeadow = createSeamlessPbrTextureFast('meadow');
 
-  // 1 Solid Center Ring (L0) + 1 Instanced Hollow Ring Mesh (L1..L11) sharing ONE ShaderMaterial -> ONLY 2 DRAW CALLS!
+  // 1 Solid Center Ring (L0) + 1 Instanced Hollow Ring Mesh (L1..L11) + 1 Parity L-Trim (L1..L11) -> ZERO Z-fighting!
   const solidRingGeo = buildClipmapRingGeometry(CLIPMAP_HALF, true);
   const hollowRingGeo = buildClipmapRingGeometry(CLIPMAP_HALF, false);
+  const trimRingGeo = buildClipmapTrimGeometry(CLIPMAP_HALF);
 
   const solidRingData = new Float32Array(4);
+  const solidTrimData = new Float32Array(4);
   const hollowRingData = new Float32Array((CLIPMAP_LEVELS - 1) * 4);
+  const hollowTrimData = new Float32Array((CLIPMAP_LEVELS - 1) * 4);
+  const trimShiftData = new Float32Array((CLIPMAP_LEVELS - 1) * 4);
+
   const solidRingAttr = new THREE.InstancedBufferAttribute(solidRingData, 4);
   solidRingAttr.setUsage(THREE.DynamicDrawUsage);
   solidRingGeo.setAttribute('aRingData', solidRingAttr);
+  solidRingGeo.setAttribute('aTrimShift', new THREE.InstancedBufferAttribute(solidTrimData, 4));
 
   const hollowRingAttr = new THREE.InstancedBufferAttribute(hollowRingData, 4);
   hollowRingAttr.setUsage(THREE.DynamicDrawUsage);
   hollowRingGeo.setAttribute('aRingData', hollowRingAttr);
+  hollowRingGeo.setAttribute('aTrimShift', new THREE.InstancedBufferAttribute(hollowTrimData, 4));
+
+  const trimShiftAttr = new THREE.InstancedBufferAttribute(trimShiftData, 4);
+  trimShiftAttr.setUsage(THREE.DynamicDrawUsage);
+  // Share hollowRingAttr directly on trimRingGeo so origins & steps stay 1:1 synced!
+  trimRingGeo.setAttribute('aRingData', hollowRingAttr);
+  trimRingGeo.setAttribute('aTrimShift', trimShiftAttr);
 
   // Pack subterranean natural portal cutouts (up to 6)
   const subPortalsUniform = [];
@@ -779,6 +908,14 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     const p = SUBTERRANEAN_PORTALS[i];
     if (p) subPortalsUniform.push(new THREE.Vector4(p.x, p.z, p.radius * 0.92, 1.0));
     else subPortalsUniform.push(new THREE.Vector4(0, 0, 0, 0));
+  }
+
+  // Pack 8 Natural Fords for 1:1 CPU/GPU river-bed & ford vertex height parity
+  const fordsUniform = [];
+  for (let i = 0; i < 8; i++) {
+    const f = NATURAL_FORDS[i];
+    if (f) fordsUniform.push(new THREE.Vector2(f.z, f.halfLen));
+    else fordsUniform.push(new THREE.Vector2(0, 0));
   }
 
   const sr = TERRENO_WORLD.southRect;
@@ -798,11 +935,14 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     uWorldMax: { value: new THREE.Vector2(TERRENO_WORLD.maxX, TERRENO_WORLD.maxZ) },
     uWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
     uAtlasSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
+    uEcoAtlasSize: { value: new THREE.Vector2(geomorph.ecoW || 256, geomorph.ecoH || 256) },
     uCompoundCenter: { value: new THREE.Vector2(TERRENO_WORLD.compoundCenterX, TERRENO_WORLD.compoundCenterZ) },
     uCompoundFlatR: { value: TERRENO_WORLD.compoundFlatRadius },
+    uCompoundBlendR: { value: TERRENO_WORLD.compoundBlendRadius },
     uCompoundGroundY: { value: TERRENO_WORLD.compoundGroundY },
     uVillageCenter: { value: new THREE.Vector2(TERRENO_WORLD.villageCenterX, TERRENO_WORLD.villageCenterZ) },
     uVillageFlatR: { value: TERRENO_WORLD.villageFlatRadius },
+    uVillageBlendR: { value: TERRENO_WORLD.villageBlendRadius },
     uVillageGroundY: { value: TERRENO_WORLD.villageGroundY },
     uBaseElevationASL: { value: TERRENO_WORLD.baseElevationASL },
     uSouthRect: { value: new THREE.Vector4(sr.minX, sr.maxX, sr.minZ, sr.maxZ) },
@@ -810,6 +950,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     uSouthRectBlend: { value: sr.blend },
     uHalfExtent: { value: CLIPMAP_HALF },
     uSubPortals: { value: subPortalsUniform },
+    uFords: { value: fordsUniform },
   };
 
   const clipDefines = geomorph.hasFloatLinear ? { USE_HW_FLOAT_LINEAR: 1 } : {};
@@ -841,6 +982,16 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
   hollowMesh.updateMatrix();
   hollowMesh.name = 'TERRENO_Clipmap_Rings_L1_L11';
   group.add(hollowMesh);
+
+  const trimMesh = new THREE.InstancedMesh(trimRingGeo, sharedTerrainMat, CLIPMAP_LEVELS - 1);
+  for (let k = 0; k < CLIPMAP_LEVELS - 1; k++) trimMesh.setMatrixAt(k, idMat);
+  trimMesh.instanceMatrix.needsUpdate = true;
+  trimMesh.frustumCulled = false;
+  trimMesh.renderOrder = 1;
+  trimMesh.matrixAutoUpdate = false;
+  trimMesh.updateMatrix();
+  trimMesh.name = 'TERRENO_Clipmap_LTrim_L1_L11';
+  group.add(trimMesh);
 
   const rings = [];
   for (let L = 0; L < CLIPMAP_LEVELS; L++) {
@@ -889,7 +1040,10 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     });
   }
 
+  const innerHalf = CLIPMAP_HALF >> 1;
+
   function update(cameraPos) {
+    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
     const cx = cameraPos.x;
     const cz = cameraPos.z;
     let solidDirty = false;
@@ -914,8 +1068,43 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
         }
       }
     }
+
+    if (solidDirty || hollowDirty) {
+      for (let L = 1; L < CLIPMAP_LEVELS; L++) {
+        const inner = rings[L - 1];
+        const outer = rings[L];
+        const sx = Math.round((inner.originX - outer.originX) / outer.step) > 0 ? 1 : 0;
+        const sz = Math.round((inner.originZ - outer.originZ) / outer.step) > 0 ? 1 : 0;
+        const o4 = (L - 1) * 4;
+        // Vertical 1-cell strip sits on +innerHalf (when sx=0) or -innerHalf (when sx=1)
+        trimShiftData[o4] = sx === 0 ? innerHalf : -innerHalf;
+        trimShiftData[o4 + 1] = 0.0;
+        // Horizontal 1-cell strip aligns with inner X span (0 or +1) and opposite Z edge (+innerHalf or -innerHalf)
+        trimShiftData[o4 + 2] = sx === 0 ? 0.0 : 1.0;
+        trimShiftData[o4 + 3] = sz === 0 ? innerHalf : -innerHalf;
+      }
+      trimShiftAttr.needsUpdate = true;
+    }
+
     if (solidDirty) solidRingAttr.needsUpdate = true;
     if (hollowDirty) hollowRingAttr.needsUpdate = true;
+  }
+
+  function dispose() {
+    texForest.dispose();
+    texRock.dispose();
+    texGravel.dispose();
+    texMeadow.dispose();
+    solidRingGeo.dispose();
+    hollowRingGeo.dispose();
+    trimRingGeo.dispose();
+    skyGeo.dispose();
+    sharedTerrainMat.dispose();
+    skyMat.dispose();
+    solidMesh.dispose();
+    hollowMesh.dispose();
+    trimMesh.dispose();
+    group.clear();
   }
 
   return {
@@ -924,5 +1113,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     skyDome,
     setSurfaceSuper,
     update,
+    dispose,
   };
 }
+

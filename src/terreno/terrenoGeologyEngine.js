@@ -207,15 +207,15 @@ export const GEOLOGY_PROCESS_CATALOG_160 = [
   { index: 90,  id: 'karst_blind_valley',        kind: 'karst_blind_valley',        category: 'karst',        isNewV5: false, isNewV6: true,  nameJp: '盲谷（伏流吸い込み渓谷）',         shortJp: 'カルスト盲谷', hasWaterfall: true },
   { index: 91,  id: 'karst_limestone_pavement',  kind: 'karst_limestone_pavement',  category: 'karst',        isNewV5: false, isNewV6: true,  nameJp: 'カレンフェルト・石灰岩亀裂原',     shortJp: 'カレンフェルト' },
   { index: 92,  id: 'rockfall_megablock_apron',  kind: 'rockfall_megablock_apron',  category: 'erosion',      isNewV5: false, isNewV6: true,  nameJp: '大規模山体崩壊・岩屑なだれ原',     shortJp: '山体崩壊原' },
-  // Deep Subterranean (-50m .. -1,500m) Natural Geological Processes (93..100)
-  { index: 93,  id: 'sub_karst_cenote_hall',     kind: 'sub_karst_cenote_hall',     category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地下カルスト大鍾乳ホール',         shortJp: '地下鍾乳洞',   subDepthRange: [-50, -350] },
-  { index: 94,  id: 'sub_phreatic_river_gorge',  kind: 'sub_phreatic_river_gorge',  category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地底河川大渓谷（地下流水路）',     shortJp: '地底河川峡',   subDepthRange: [-150, -520] },
-  { index: 95,  id: 'sub_basalt_lava_tube',      kind: 'sub_basalt_lava_tube',      category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '巨大玄武岩溶岩トンネル網',         shortJp: '巨大溶岩洞',   subDepthRange: [-200, -720] },
-  { index: 96,  id: 'sub_tectonic_breccia_rift', kind: 'sub_tectonic_breccia_rift', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '断層破砕帯・地底大裂罅',           shortJp: '地底断層裂罅', subDepthRange: [-400, -1020] },
-  { index: 97,  id: 'sub_calcite_gour_gallery',  kind: 'sub_calcite_gour_gallery',  category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地底石灰華リムストーン回廊',       shortJp: '地底石灰華廊', subDepthRange: [-300, -850] },
-  { index: 98,  id: 'sub_mineral_crystal_vault', kind: 'sub_mineral_crystal_vault', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '深部熱水鉱脈・結晶大空洞',         shortJp: '深部結晶空洞', subDepthRange: [-800, -1320] },
-  { index: 99,  id: 'sub_geothermal_steam_vent', kind: 'sub_geothermal_steam_vent', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '深部地熱蒸気チムニー空洞',         shortJp: '深部地熱空洞', subDepthRange: [-950, -1420], hasHotSpring: true },
-  { index: 100, id: 'sub_abyssal_magma_chasm',   kind: 'sub_abyssal_magma_chasm',   category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '最深-1,500m アビサル地殻裂谷',     shortJp: '最深アビサル', subDepthRange: [-1200, -1500] },
+  // Deep Subterranean (-801m .. -1,900m) Natural Geological Processes (93..100)
+  { index: 93,  id: 'sub_karst_cenote_hall',     kind: 'sub_karst_cenote_hall',     category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地下カルスト大鍾乳ホール',         shortJp: '地下鍾乳洞',   subDepthRange: [-801, -980] },
+  { index: 94,  id: 'sub_phreatic_river_gorge',  kind: 'sub_phreatic_river_gorge',  category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地底河川大渓谷（地下流水路）',     shortJp: '地底河川峡',   subDepthRange: [-840, -1120] },
+  { index: 95,  id: 'sub_basalt_lava_tube',      kind: 'sub_basalt_lava_tube',      category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '巨大玄武岩溶岩トンネル網',         shortJp: '巨大溶岩洞',   subDepthRange: [-920, -1260] },
+  { index: 96,  id: 'sub_tectonic_breccia_rift', kind: 'sub_tectonic_breccia_rift', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '断層破砕帯・地底大裂罅',           shortJp: '地底断層裂罅', subDepthRange: [-1020, -1420] },
+  { index: 97,  id: 'sub_calcite_gour_gallery',  kind: 'sub_calcite_gour_gallery',  category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '地底石灰華リムストーン回廊',       shortJp: '地底石灰華廊', subDepthRange: [-860, -1180] },
+  { index: 98,  id: 'sub_mineral_crystal_vault', kind: 'sub_mineral_crystal_vault', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '深部熱水鉱脈・結晶大空洞',         shortJp: '深部結晶空洞', subDepthRange: [-1120, -1540] },
+  { index: 99,  id: 'sub_geothermal_steam_vent', kind: 'sub_geothermal_steam_vent', category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '深部地熱蒸気チムニー空洞',         shortJp: '深部地熱空洞', subDepthRange: [-1260, -1680], hasHotSpring: true },
+  { index: 100, id: 'sub_abyssal_magma_chasm',   kind: 'sub_abyssal_magma_chasm',   category: 'subterranean', isNewV5: false, isNewV6: true,  nameJp: '最深-1,900m アビサル地殻裂谷',     shortJp: '最深アビサル', subDepthRange: [-1520, -1900] },
 
   // --- 101..160: V7 +60 BRAND-NEW WORLD-CLASS NATURAL GEOMORPHOLOGICAL PROCESSES! ---
   // Volcanic & Igneous (101..112)
@@ -279,11 +279,11 @@ export const GEOLOGY_PROCESS_CATALOG_160 = [
   { index: 154, id: 'string_bog_aapa_mire',        kind: 'string_bog_aapa_mire',        category: 'wetland',      isNewV7: true, nameJp: 'アアパ湿原・縞状泥炭池塘群',       shortJp: 'アアパ縞状湿原', hasBogPools: true },
   { index: 155, id: 'spring_travertine_cascade',   kind: 'spring_travertine_cascade',   category: 'karst',        isNewV7: true, nameJp: '湧水石灰華階段滝・段丘池',         shortJp: '石灰華階段池', hasWaterfall: true, hasHotSpring: true },
   { index: 156, id: 'coastal_drowned_ria_basin',   kind: 'coastal_drowned_ria_basin',   category: 'tectonic',     isNewV7: true, nameJp: '沈水リアス型複雑入り江盆地（深淵帯）', shortJp: '沈水リアス盆地', hasLake: true },
-  // Deep Subterranean (-280m .. -1,500m) (157..160)
-  { index: 157, id: 'sub_sunken_cenote_lake',      kind: 'sub_sunken_cenote_lake',      category: 'subterranean', isNewV7: true, nameJp: '地底透水セノーテ大地下湖（-280m）', shortJp: '地底セノーテ湖', subDepthRange: [-120, -340] },
-  { index: 158, id: 'sub_basalt_column_vault',     kind: 'sub_basalt_column_vault',     category: 'subterranean', isNewV7: true, nameJp: '地底柱状節理溶岩大聖堂（-640m）',   shortJp: '地底柱状溶岩堂', subDepthRange: [-380, -760] },
-  { index: 159, id: 'sub_quartz_geode_cavern',     kind: 'sub_quartz_geode_cavern',     category: 'subterranean', isNewV7: true, nameJp: '深部熱水石英ジオード大空洞（-1,120m）', shortJp: '深部石英大空洞', subDepthRange: [-860, -1240] },
-  { index: 160, id: 'sub_mantle_plume_rift',       kind: 'sub_mantle_plume_rift',       category: 'subterranean', isNewV7: true, nameJp: '深部-1,500m マントル熱水深淵裂谷', shortJp: '深淵熱水裂谷',   subDepthRange: [-1250, -1500], hasHotSpring: true },
+  // Deep Subterranean (-801m .. -1,900m) (157..160)
+  { index: 157, id: 'sub_sunken_cenote_lake',      kind: 'sub_sunken_cenote_lake',      category: 'subterranean', isNewV7: true, nameJp: '地底透水セノーテ大地下湖（-880m）', shortJp: '地底セノーテ湖', subDepthRange: [-810, -960] },
+  { index: 158, id: 'sub_basalt_column_vault',     kind: 'sub_basalt_column_vault',     category: 'subterranean', isNewV7: true, nameJp: '地底柱状節理溶岩大聖堂（-1,060m）', shortJp: '地底柱状溶岩堂', subDepthRange: [-940, -1240] },
+  { index: 159, id: 'sub_quartz_geode_cavern',     kind: 'sub_quartz_geode_cavern',     category: 'subterranean', isNewV7: true, nameJp: '深部熱水石英ジオード大空洞（-1,380m）', shortJp: '深部石英大空洞', subDepthRange: [-1180, -1560] },
+  { index: 160, id: 'sub_mantle_plume_rift',       kind: 'sub_mantle_plume_rift',       category: 'subterranean', isNewV7: true, nameJp: '深部-1,850m マントル熱水深淵裂谷', shortJp: '深淵熱水裂谷',   subDepthRange: [-1560, -1900], hasHotSpring: true },
 
   // --- 161..210: V8 +50 BRAND-NEW ULTRA-REALISTIC ALPINE 4,100m, ABYSSAL -2,000m, CANYON, VOLCANIC, KARST & -2,600m PROCESSES! ---
   // High-Alpine 3,000m..4,100m Glacial & Nival Spires (161..170)
@@ -870,6 +870,8 @@ export function runContinuousGeologyEngine({
   basinWaterY.fill(-1e6);
   const dominantKindId = new Uint8Array(N);
   const dominantStrength = new Float32Array(N);
+  const dominantSubKindId = new Uint8Array(N);
+  const dominantSubStrength = new Float32Array(N);
 
   // =========================================================================
   // PHASE A: FAST 256×256 CONTINUOUS GEOLOGICAL PROVINCES -> UPSAMPLED STRATA & LITHOLOGY
@@ -955,6 +957,7 @@ export function runContinuousGeologyEngine({
   );
   const emergentWaterBasins = [];
   const emergentVaporSites = [];
+  const waterCandidates = [];
 
   // Fast opCode mapping (hoisted once OUTSIDE the inner cell loop -> zero string comparisons per cell!)
   const OP_CLIFF = 1, OP_DOME = 2, OP_TRAPS = 3, OP_SPINE = 4, OP_SLOT = 5, OP_RIFT = 6,
@@ -1117,21 +1120,8 @@ export function runContinuousGeologyEngine({
     const nearVill = Math.abs(f.x - villX) < maxR + 160 && Math.abs(f.z - villZ) < maxR + 160;
     const nearNull = f.z + maxR > sr.minZ - 80 && f.x + maxR > sr.minX - 80 && f.x - maxR < sr.maxX + 80;
 
-    let basinTargetWaterY = -1e6;
-    if (f.hasLake) {
-      let minRim = 1e9;
-      for (let k = 0; k < 8; k++) {
-        const a = k * 0.78539816;
-        const rh = sampleGridTop(heights, W, H, minX, minZ, invWorldW, invWorldD, f.x + Math.cos(a) * rad * 0.72, f.z + Math.sin(a) * rad * 0.72);
-        if (rh < minRim) minRim = rh;
-      }
-      basinTargetWaterY = (baseH < minRim ? baseH : minRim) - (isCaldera ? 14.0 : 5.5);
-    } else if (f.hasBogPools) {
-      basinTargetWaterY = baseH - 2.2;
-    }
-
-    let waterCellCount = 0;
-    let waterMinX = 1e9, waterMaxX = -1e9, waterMinZ = 1e9, waterMaxZ = -1e9;
+    const isWaterFeature = Boolean(!f.isSubterranean && (f.hasLake || f.hasBogPools));
+    const candidateCells = isWaterFeature ? [] : null;
     const fx0 = f.x, fz0 = f.z, kIdx = f.kindIndex;
 
     for (let iz = iz0; iz <= iz1; iz++) {
@@ -1268,7 +1258,9 @@ export function runContinuousGeologyEngine({
             const ax = (rx < 0 ? -rx : rx) * 1.61;
             const u = ax < 1.0 ? ax : 1.0;
             const u4 = u * u * u * u;
-            dh = -(1.0 - u4) * (1.0 - rz * rz * 0.72) * (isUTrough ? 128.0 : 72.0) * str * env;
+            const troughCut = (1.0 - u4) * (1.0 - rz * rz * 0.72);
+            dh = -troughCut * (isUTrough ? 128.0 : 88.0) * str * env;
+            if (f.hasLake && troughCut > 0.28) setWater = true;
             break;
           }
           case OP_HORN: {
@@ -1287,7 +1279,7 @@ export function runContinuousGeologyEngine({
             } else if (isKettle) {
               bowl = Math.max(0.0, (0.52 - fastNoiseLUT(wx * 0.008 + seed, wz * 0.008)) * 2.2) * env;
             }
-            dh = -bowl * (f.hasLake ? 22.0 : 8.5) * str * env;
+            dh = -bowl * (f.hasLake ? 34.0 : 12.0) * str * env;
             addLithoTop(lithoRGBA, o4, 0.0, isPolje ? 0.65 * env : 0.0, 0.0, 0.88 * env);
             if (bowl > 0.14) setWater = true;
             break;
@@ -1327,8 +1319,10 @@ export function runContinuousGeologyEngine({
             const u = rx * 10.0;
             const drop = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
             const steps = isMultiFall ? (((drop * 3.5) | 0) * (1 / 3.5)) : drop;
-            dh = (steps - 0.5) * 76.0 * str * env - (1.0 / (1.0 + rClamped * rClamped * 8.0)) * 14.0;
+            const plungePool = (1.0 / (1.0 + rClamped * rClamped * 8.0)) * (f.hasLake ? 26.0 : 14.0);
+            dh = (steps - 0.5) * 76.0 * str * env - plungePool;
             addLithoTop(lithoRGBA, o4, 0.0, 0.15 * env, 0.0, 0.86 * env);
+            if (f.hasLake && rClamped < 0.44) setWater = true;
             break;
           }
           case OP_BRAIDED: {
@@ -1355,11 +1349,9 @@ export function runContinuousGeologyEngine({
             break;
           }
           case OP_SUB: {
-            dh = -(1.0 / (1.0 + rClamped * rClamped * 5.0)) * 14.0 * env + (nR - 0.5) * 8.0 * env;
-            if (isSubTherm) addLithoTop(lithoRGBA, o4, 0.45 * env, 0.0, 0.45 * env, 0.0);
-            else if (isSubLava) addLithoTop(lithoRGBA, o4, 0.65 * env, 0.0, 0.0, 0.0);
-            else addLithoTop(lithoRGBA, o4, 0.0, 0.55 * env, 0.0, 0.25 * env);
-            domWeight = env * 1.45;
+            // Strictly subterranean (-801m .. -1,900m): NEVER carve surface DEM or overwrite surface dominantKindId!
+            dh = 0.0;
+            domWeight = env * str;
             break;
           }
           // --- V7 +14 BRAND-NEW DISTINCT MORPHOLOGY OPERATORS ---
@@ -1478,10 +1470,13 @@ export function runContinuousGeologyEngine({
             break;
           }
           case OP_SINTER: {
-            // Concentric stepped geothermal travertine/silica rimstone cascade pools
+            // Concentric stepped geothermal travertine/silica rimstone cascade pools with enclosing rim wall
             const poolStep = (((1.0 - rClamped) * 6.0 + nF * 0.45) | 0) * (1 / 6.0);
-            dh = (poolStep * 48.0 - 12.0) * str * env;
+            const rimRing = 1.0 / (1.0 + (rClamped - 0.52) * (rClamped - 0.52) * 34.0);
+            const innerPool = 1.0 - smoothstep(0.0, 0.46, rClamped);
+            dh = (rimRing * 32.0 + poolStep * 14.0 - innerPool * 24.0) * str * env;
             addLithoTop(lithoRGBA, o4, 0.0, 0.92 * env, 0.52 * env, 0.45 * env);
+            if ((f.hasLake || f.hasBogPools) && innerPool > 0.16) setWater = true;
             break;
           }
           case OP_RIA_BASIN: {
@@ -1589,47 +1584,33 @@ export function runContinuousGeologyEngine({
           }
         }
 
-        if (dh !== 0.0) {
+        if (dh !== 0.0 && !f.isSubterranean) {
           const dxRiv = wx > rivX ? wx - rivX : rivX - wx;
           const rivKeep = isBraidedKeep ? 1.0 : smoothstep(rivHW + 14.0, rivHW + 85.0, dxRiv);
           heights[idx] += dh * protect * rivKeep;
         }
 
-        if (domWeight > dominantStrength[idx]) {
+        if (f.isSubterranean) {
+          if (domWeight > dominantSubStrength[idx]) {
+            dominantSubStrength[idx] = domWeight;
+            dominantSubKindId[idx] = kIdx;
+          }
+        } else if (domWeight > dominantStrength[idx]) {
           dominantStrength[idx] = domWeight;
           dominantKindId[idx] = kIdx;
         }
 
-        if (setWater && protect > 0.55 && basinTargetWaterY > -1e5) {
-          if (basinTargetWaterY > basinWaterY[idx]) basinWaterY[idx] = basinTargetWaterY;
-          if (heights[idx] < basinTargetWaterY) {
-            waterCellCount++;
-            if (wx < waterMinX) waterMinX = wx;
-            if (wx > waterMaxX) waterMaxX = wx;
-            if (wz < waterMinZ) waterMinZ = wz;
-            if (wz > waterMaxZ) waterMaxZ = wz;
-          }
+        if (setWater && candidateCells && protect > 0.55) {
+          candidateCells.push(idx);
         }
       }
     }
 
-    if ((f.hasLake || f.hasBogPools) && waterCellCount >= 4 && basinTargetWaterY > -1e5) {
-      emergentWaterBasins.push({
-        id: `${f.id}_${fi}`,
-        kindIndex: f.kindIndex,
-        kind: f.kind,
-        nameJp: f.nameJp,
-        shortJp: f.shortJp,
-        cx: (waterMinX + waterMaxX) * 0.5,
-        cz: (waterMinZ + waterMaxZ) * 0.5,
-        spanX: Math.max(140, (waterMaxX - waterMinX) + 180),
-        spanZ: Math.max(140, (waterMaxZ - waterMinZ) + 180),
-        waterY: basinTargetWaterY,
-        lakeKind: f.lakeKind || (f.hasBogPools ? 'bog' : 'lake'),
-      });
+    if (candidateCells && candidateCells.length >= 2) {
+      waterCandidates.push({ f, fi, cells: candidateCells });
     }
 
-    if (f.hasHotSpring) {
+    if (f.hasHotSpring && !f.isSubterranean) {
       emergentVaporSites.push({
         id: `${f.id}_${fi}`,
         kindIndex: f.kindIndex,
@@ -1641,15 +1622,20 @@ export function runContinuousGeologyEngine({
     }
   }
 
-  // Ensure every single one of the 210 processes has active coverage (guarantee 210/210!)
+  // Ensure every single one of the 210 processes has active coverage cleanly partitioned into surface vs subterranean!
   const TOTAL_PROCESSES = GEOLOGY_PROCESS_CATALOG_210.length;
   const processCellCounts = new Int32Array(TOTAL_PROCESSES + 1);
   for (let i = 0; i < N; i++) {
-    const k = dominantKindId[i];
-    if (k >= 1 && k <= TOTAL_PROCESSES) processCellCounts[k]++;
+    const ks = dominantKindId[i];
+    if (ks >= 1 && ks <= TOTAL_PROCESSES) processCellCounts[ks]++;
+    const kb = dominantSubKindId[i];
+    if (kb >= 1 && kb <= TOTAL_PROCESSES) processCellCounts[kb]++;
   }
   for (let k = 1; k <= TOTAL_PROCESSES; k++) {
     if (processCellCounts[k] === 0) {
+      const meta = GEOLOGY_BY_INDEX.get(k);
+      const isSubProc = Boolean(meta && meta.category === 'subterranean');
+      const targetGrid = isSubProc ? dominantSubKindId : dominantKindId;
       const fMatch = features.find((ff) => ff.kindIndex === k);
       const fx = fMatch ? fMatch.x : ((k * 3137) % 44000) - 22000;
       const fz = fMatch ? fMatch.z : ((k * 5297) % 44000) - 22000;
@@ -1657,7 +1643,12 @@ export function runContinuousGeologyEngine({
       const iz = Math.max(4, Math.min(H - 5, Math.round(((fz - minZ) / worldD) * (H - 1))));
       for (let dz = -3; dz <= 3; dz++) {
         for (let dx = -3; dx <= 3; dx++) {
-          dominantKindId[(iz + dz) * W + (ix + dx)] = k;
+          const cIdx = (iz + dz) * W + (ix + dx);
+          const prevK = targetGrid[cIdx];
+          if (prevK >= 1 && prevK <= TOTAL_PROCESSES && prevK !== k && processCellCounts[prevK] > 1) {
+            processCellCounts[prevK]--;
+          }
+          targetGrid[cIdx] = k;
           processCellCounts[k]++;
         }
       }
@@ -1720,14 +1711,16 @@ export function runContinuousGeologyEngine({
     }
   }
 
-  return {
+  const geoState = {
     catalog: GEOLOGY_PROCESS_CATALOG_210,
     features,
     emergentWaterBasins,
     emergentVaporSites,
+    waterCandidates,
     lithoRGBA,
     basinWaterY,
     dominantKindId,
+    dominantSubKindId,
     processCellCounts,
     activeProcessCount,
     featureOccurrenceCounts,
@@ -1735,4 +1728,125 @@ export function runContinuousGeologyEngine({
     subW: PW,
     subH: PH,
   };
+
+  // Compute initial spill-rim basins immediately so standalone callers get valid basins;
+  // terrenoGeomorphology.js re-invokes finalizeEmergentWaterBasins after Pass 3 erosion/clamping!
+  finalizeEmergentWaterBasins(geoState, heights, W, H);
+  return geoState;
+}
+
+/**
+ * Exact Post-Erosion / Post-Clamp Spill-Rim Basin Solver:
+ * Computes physically enclosed water surface heights strictly below each basin's lowest enclosing
+ * perimeter cell and strictly within surface elevation bounds [-800 m .. +4,000 m ASL], eliminating
+ * floating mid-air lake sheets and phantom submerged cells.
+ */
+export function finalizeEmergentWaterBasins(geologyState, heights, W, H) {
+  if (!geologyState || !geologyState.waterCandidates) return;
+  const { waterCandidates, basinWaterY, emergentWaterBasins } = geologyState;
+  const N = W * H;
+  basinWaterY.fill(-1e6);
+  emergentWaterBasins.length = 0;
+
+  const minX = TERRENO_WORLD.minX;
+  const minZ = TERRENO_WORLD.minZ;
+  const worldW = TERRENO_WORLD.width;
+  const worldD = TERRENO_WORLD.depth;
+  const invWm1 = 1.0 / (W - 1);
+  const invHm1 = 1.0 / (H - 1);
+  const cellX = worldW * invWm1;
+  const cellZ = worldD * invHm1;
+  const minLocalY = TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL;
+  const maxLocalY = TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL;
+
+  const stamp = new Uint32Array(N);
+  const dOff = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
+  let gen = 1;
+
+  for (let ci = 0; ci < waterCandidates.length; ci++) {
+    const { f, fi, cells } = waterCandidates[ci];
+    if (!cells || cells.length < 2) continue;
+
+    gen++;
+    let minFloor = 1e9;
+    for (let i = 0; i < cells.length; i++) {
+      const idx = cells[i];
+      stamp[idx] = gen;
+      const h = heights[idx];
+      if (h < minFloor) minFloor = h;
+    }
+
+    // Find lowest perimeter cell bordering this candidate basin (true hydrological spill rim)
+    let minSpillRim = 1e9;
+    let perimeterFound = false;
+    for (let i = 0; i < cells.length; i++) {
+      const idx = cells[i];
+      const ix = idx % W;
+      const iz = (idx - ix) / W;
+      if (ix <= 0 || ix >= W - 1 || iz <= 0 || iz >= H - 1) {
+        if (heights[idx] < minSpillRim) minSpillRim = heights[idx];
+        perimeterFound = true;
+        continue;
+      }
+      for (let d = 0; d < 8; d++) {
+        const ni = idx + dOff[d];
+        if (stamp[ni] !== gen) {
+          const nh = heights[ni];
+          if (nh < minSpillRim) minSpillRim = nh;
+          perimeterFound = true;
+        }
+      }
+    }
+    if (!perimeterFound) continue;
+
+    // Require genuine closed topographic depression below its lowest rim
+    const maxBasinDepth = minSpillRim - minFloor;
+    if (maxBasinDepth < 0.85) continue;
+
+    const fillFrac = f.hasBogPools ? 0.58 : 0.76;
+    const rawWaterY = Math.min(minSpillRim - 0.45, minFloor + maxBasinDepth * fillFrac);
+    const waterY = Math.max(minLocalY + 0.5, Math.min(maxLocalY - 1.0, rawWaterY));
+    if (waterY <= minFloor + 0.25 || waterY >= minSpillRim - 0.20) continue;
+
+    // Collect only strictly submerged cells (heights[idx] < waterY)
+    let wetCount = 0;
+    let waterMinX = 1e9, waterMaxX = -1e9, waterMinZ = 1e9, waterMaxZ = -1e9;
+    for (let i = 0; i < cells.length; i++) {
+      const idx = cells[i];
+      if (heights[idx] < waterY - 0.05) {
+        wetCount++;
+        const ix = idx % W;
+        const iz = (idx - ix) / W;
+        const wx = minX + ix * invWm1 * worldW;
+        const wz = minZ + iz * invHm1 * worldD;
+        if (wx < waterMinX) waterMinX = wx;
+        if (wx > waterMaxX) waterMaxX = wx;
+        if (wz < waterMinZ) waterMinZ = wz;
+        if (wz > waterMaxZ) waterMaxZ = wz;
+      }
+    }
+    if (wetCount < 2) continue;
+
+    // Stamp basinWaterY ONLY for verified enclosed wet cells
+    for (let i = 0; i < cells.length; i++) {
+      const idx = cells[i];
+      if (heights[idx] < waterY - 0.05 && waterY > basinWaterY[idx]) {
+        basinWaterY[idx] = waterY;
+      }
+    }
+
+    emergentWaterBasins.push({
+      id: `${f.id}_${fi}`,
+      kindIndex: f.kindIndex,
+      kind: f.kind,
+      nameJp: f.nameJp,
+      shortJp: f.shortJp,
+      cx: (waterMinX + waterMaxX) * 0.5,
+      cz: (waterMinZ + waterMaxZ) * 0.5,
+      spanX: Math.max(140, (waterMaxX - waterMinX) + cellX * 2.1),
+      spanZ: Math.max(140, (waterMaxZ - waterMinZ) + cellZ * 2.1),
+      waterY,
+      lakeKind: f.lakeKind || (f.hasBogPools ? 'bog' : 'lake'),
+    });
+  }
 }

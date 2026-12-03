@@ -33,17 +33,27 @@ export function createTerrenoBridges(geomorph) {
     return null;
   }
 
-  function queryFordAt(wx, wz) {
+  function queryFordAt(wx, wz, floodRise = 0.0) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return null;
     const fw = evalFordFactor(wz);
     if (fw <= 0.15) return null;
     const rv = evalMainRiver(wz);
+    const fRise = Number.isFinite(floodRise) ? Math.max(0.0, floodRise) : 0.0;
     const dx = Math.abs(wx - rv.x);
-    if (dx > rv.halfWidth + 24.0) return null;
+    if (dx > rv.halfWidth + 24.0 + fRise * 10.5) return null;
+    const waterSurfaceY = rv.waterY + fRise;
+    let approxDepth = 0.42 + (1.0 - fw) * 0.85 + fRise;
+    if (geomorph && typeof geomorph.getTerrainHeightAt === 'function') {
+      const groundY = geomorph.getTerrainHeightAt(wx, wz);
+      const actualDepth = waterSurfaceY - groundY;
+      if (actualDepth <= 0.02) return null;
+      approxDepth = actualDepth;
+    }
     return {
       inFord: true,
       factor: fw,
-      waterY: rv.waterY,
-      approxDepth: 0.42 + (1.0 - fw) * 0.85,
+      waterY: waterSurfaceY,
+      approxDepth,
     };
   }
 

@@ -59,11 +59,14 @@ export const TERRENO_WORLD = {
 };
 
 function clamp01(v) {
+  if (!Number.isFinite(v)) return 0.0;
   return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
 }
 
 function smoothstepQ(edge0, edge1, x) {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
+  const span = edge1 - edge0;
+  if (Math.abs(span) < 1e-12) return x >= edge1 ? 1.0 : 0.0;
+  const t = clamp01((x - edge0) / span);
   return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
@@ -319,9 +322,9 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.36,
     ridgeSharpness: 2.15,
     nodes: [
-      [ 16800,  -9600,  620, 2100],
-      [ 18200,  -2200,  840, 2350],
-      [ 17400,   6400,  720, 2250],
+      [ 16800,  -9600, 1080, 2200],
+      [ 18200,  -2200, 1520, 2450],
+      [ 17400,   6400, 1120, 2300],
     ],
   },
 ];
@@ -351,12 +354,12 @@ export const MOUNTAIN_PEAKS = [
   { id: 'pk_suigo_volc',    nameJp: '東水郷火山丘',     x:   9800, z:   1400, height: 1340, isAbyss: false },
   { id: 'pk_sw_hogback',    nameJp: '紅岩断崖嶺',       x:  -8400, z:   1200, height: 1360, isAbyss: false },
   { id: 'pk_minami_ridge',  nameJp: '南東裂谷外峰',     x:  16800, z:  25400, height: 1740, isAbyss: false },
-  { id: 'ab_minami_rift',   nameJp: '南西アビサル地溝底', x: -7400, z: 21400, height: -1120, isAbyss: true },
-  { id: 'ab_tobu_trench',   nameJp: '南東最深大裂谷',   x:  10600, z:  24800, height: -1100, isAbyss: true  },
-  { id: 'ab_seikei_chasm',  nameJp: '西渓カルスト深淵', x:  -9200, z:   7800, height:  -980, isAbyss: true  },
-  { id: 'ab_sw_gorge',      nameJp: '南西雲霧深峡',     x: -11400, z:  16800, height:  -940, isAbyss: true  },
-  { id: 'ab_east_graben',   nameJp: '東雲沈降深谷',     x:  18200, z:  -2200, height:  -880, isAbyss: true  },
-  { id: 'ab_se_rift_mid',   nameJp: '南央裂谷底',       x:   4800, z:  22800, height:  -960, isAbyss: true  },
+  { id: 'ab_minami_rift',   nameJp: '南西アビサル地溝底', x: -7400, z: 21400, height: -800, isAbyss: true },
+  { id: 'ab_tobu_trench',   nameJp: '南東最深大裂谷',   x:  10600, z:  24800, height: -780, isAbyss: true },
+  { id: 'ab_seikei_chasm',  nameJp: '西渓カルスト深淵', x:  -9200, z:   7800, height: -660, isAbyss: true },
+  { id: 'ab_sw_gorge',      nameJp: '南西雲霧深峡',     x: -11400, z:  16800, height: -620, isAbyss: true },
+  { id: 'ab_east_graben',   nameJp: '東雲沈降深谷',     x:  18200, z:  -2200, height: -560, isAbyss: true },
+  { id: 'ab_se_rift_mid',   nameJp: '南央裂谷底',       x:   4800, z:  22800, height: -640, isAbyss: true },
 ];
 
 /**

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TERRENO_WORLD, evalMainRiver } from './terrenoConfig.js';
+import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, evalMainRiver } from './terrenoConfig.js';
 import { isInsideSouthRect, evalClosestTributary } from './terrenoGeomorphology.js';
 import { isInsideVillageClearing, isInsideVillagePaving } from '../villageData.js';
 import {
@@ -454,12 +454,13 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
       float closeDetail = 1.0 + (sin(vUv.x * 680.0) * cos(vUv.y * 680.0)) * 0.045 * (1.0 - smoothstep(3.0, 18.0, vCamDist));
       vec3 albedo = texLinear * vColor * vAo * closeDetail;
 
-      vec3 N = normalize(vWorldNormal);
-      vec3 sunDir = normalize(uSunDir);
-      vec3 V = normalize(cameraPosition - vWorldPos);
+      vec3 N = vWorldNormal / max(length(vWorldNormal), 1e-4);
+      vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
+      vec3 toCam = cameraPosition - vWorldPos;
+      vec3 V = toCam / max(length(toCam), 1e-4);
 
       vec2 horizonUV = (((vWorldPos.xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize;
-      vec4 horz = texture2D(uHorizonMap, clamp(horizonUV, 0.0005, 0.9995));
+      vec4 horz = texture2D(uHorizonMap, clamp(horizonUV, 0.001, 0.999));
       float horizonSin = mix(horz.g, horz.r, uUseEastHorizon);
       float horizonShadow = mix(1.0, smoothstep(horizonSin - 0.045, horizonSin + 0.095, sunDir.y), uHorizonShadowBlend);
       float skyViewAO = horz.b;
@@ -473,8 +474,11 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
       vec3 direct = uSunColor * (uSunIntensity * ndl * horizonShadow * komorebi * 0.92);
 
       // Subtle waxy leaf cuticle specular highlight + warm sunlit leaf translucency
-      vec3 H = normalize(sunDir + V);
-      float leafSpec = pow(max(0.0, dot(N, H)), 18.0) * 0.14 * horizonShadow * komorebi;
+      vec3 hSum = sunDir + V;
+      float hLen = length(hSum);
+      vec3 H = hLen > 1e-4 ? (hSum / hLen) : N;
+      float ndh = max(0.0, dot(N, H));
+      float leafSpec = (ndh > 1e-4 ? pow(ndh, 18.0) : 0.0) * 0.14 * horizonShadow * komorebi;
       float bs = max(0.0, dot(-V, sunDir));
       float backScatter = (bs * bs * bs) * (0.35 + 0.65 * clamp(vAo, 0.2, 1.2));
       vec3 sssTint = mix(vec3(0.58, 0.90, 0.28), vec3(1.05, 0.58, 0.24), clamp((vColor.r - vColor.g) * 3.5, 0.0, 1.0));
@@ -502,7 +506,7 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
       uHorizonMap: { value: geomorph.horizonTexture },
       uWorldMin: { value: new THREE.Vector2(TERRENO_WORLD.minX, TERRENO_WORLD.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
-      uAtlasSize: { value: new THREE.Vector2(geomorph.horizonW || geomorph.W, geomorph.horizonH || geomorph.H) },
+      uAtlasSize: { value: new THREE.Vector2(geomorph.ecoW || geomorph.horizonW || geomorph.W, geomorph.ecoH || geomorph.horizonH || geomorph.H) },
       uSwayAmp: { value: swayAmp },
       uFlutterAmp: { value: flutterAmp },
       uIsMidImpostor: { value: isMidImpostor ? 1.0 : 0.0 },
@@ -530,6 +534,9 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     attribute float aBarkMode; // 0=Fluted Cedar/Beech, 1=White Birch, 2=Red Pine, 3=Bamboo, 4=Sakura
 
     uniform float uTime;
+    uniform vec3 uWeatherWind;
+    uniform vec3 uPlayerBubbleCenter;
+    uniform float uAnimBubbleHalf;
     uniform float uSwayAmp;
 
     varying vec3 vWorldPos;
@@ -547,12 +554,18 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     void main() {
       vec3 localPos = position;
       vec3 instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+      // Strict 6m × 6m × 6m player-bubble gate + exact wind phase parity with tree foliage!
       if (uSwayAmp > 0.0001) {
-        float hFactor = clamp(localPos.y, 0.0, 1.2);
-        float phase = instOrigin.x * 0.13 + instOrigin.z * 0.17 + uTime * 1.48;
-        float gust = sin(phase) * 0.65 + sin(phase * 2.25 + 1.4) * 0.35;
-        localPos.x += gust * uSwayAmp * hFactor * hFactor;
-        localPos.z += cos(phase * 0.82) * uSwayAmp * 0.65 * hFactor * hFactor;
+        vec3 dBub = abs(instOrigin - uPlayerBubbleCenter);
+        float in6mAnim = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
+        if (in6mAnim > 0.005) {
+          float hFactor = clamp(localPos.y, 0.0, 1.2);
+          float windMag = clamp(0.65 + uWeatherWind.y * 1.45, 0.65, 3.6);
+          float phase = instOrigin.x * 0.13 + instOrigin.z * 0.17 + uTime * (1.42 + uWeatherWind.y * 0.85);
+          float gust = sin(phase) * 0.65 + sin(phase * 2.25 + 1.4) * 0.35;
+          localPos.x += (gust * uSwayAmp * windMag + uWeatherWind.x * uSwayAmp * 0.06) * hFactor * hFactor * in6mAnim;
+          localPos.z += (cos(phase * 0.82) * uSwayAmp * 0.65 * windMag + uWeatherWind.z * uSwayAmp * 0.06) * hFactor * hFactor * in6mAnim;
+        }
       }
 
       vec4 wp = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
@@ -603,11 +616,11 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     ${TERRENO_ATMO_FUNCTIONS_GLSL}
 
     void main() {
-      vec3 N = normalize(vWorldNormal);
-      vec3 sunDir = normalize(uSunDir);
+      vec3 N = vWorldNormal / max(length(vWorldNormal), 1e-4);
+      vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
 
       vec2 horizonUV = (((vWorldPos.xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize;
-      vec4 horz = texture2D(uHorizonMap, clamp(horizonUV, 0.0005, 0.9995));
+      vec4 horz = texture2D(uHorizonMap, clamp(horizonUV, 0.001, 0.999));
       float horizonSin = mix(horz.g, horz.r, uUseEastHorizon);
       float horizonShadow = mix(1.0, smoothstep(horizonSin - 0.045, horizonSin + 0.095, sunDir.y), uHorizonShadowBlend);
       float skyViewAO = horz.b;
@@ -669,7 +682,7 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
       uHorizonMap: { value: geomorph.horizonTexture },
       uWorldMin: { value: new THREE.Vector2(TERRENO_WORLD.minX, TERRENO_WORLD.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
-      uAtlasSize: { value: new THREE.Vector2(geomorph.horizonW || geomorph.W, geomorph.horizonH || geomorph.H) },
+      uAtlasSize: { value: new THREE.Vector2(geomorph.ecoW || geomorph.horizonW || geomorph.W, geomorph.ecoH || geomorph.horizonH || geomorph.H) },
       uSwayAmp: { value: swayAmp },
       uIsRock: { value: isRock ? 1.0 : 0.0 },
     },
@@ -677,6 +690,17 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     fragmentShader: frag,
     side: THREE.FrontSide,
   });
+}
+
+function isInsideSubPortal(x, z, pad = 6.0) {
+  for (let i = 0; i < SUBTERRANEAN_PORTALS.length; i++) {
+    const p = SUBTERRANEAN_PORTALS[i];
+    const r = p.radius + pad;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
 }
 
 function isInsideCompoundClearing(x, z, extraMargin = 0.0) {
@@ -719,7 +743,12 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     pine: getPineBarkTexture(),
     bamboo: getBambooCulmTexture(),
   };
-  const realUniforms = realEngine?.uniforms || createFallbackRealUniforms();
+  let fallbackTrailTex = null;
+  const realUniforms = realEngine?.uniforms || (() => {
+    const fb = createFallbackRealUniforms();
+    fallbackTrailTex = fb.uRealTrailTex.value;
+    return fb;
+  })();
 
   // Build all 6 sculpted deep-rooted botanical archetypes + 0.1 mm exact 16-slice Trunk LUTs!
   const archetypes = buildForestArchetypes();
@@ -740,8 +769,13 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     swayAmp: 0.0, flutterAmp: 0.0, isMidImpostor: true, sssStrength: 0.24, enableRealPhysics: false,
   });
 
-  function makeFoliageInstanced(geo, mat, cap, name) {
+  const ownedGeos = [];
+  const ownedMeshes = [];
+  const ownedMats = [matUnifiedBark, matUnifiedRock, matTreeFoliage, matUnderstory, matGroundCover, matPlushMid];
+
+  function makeFoliageInstanced(geo, mat, cap, name, disposeSrc = true) {
     const g = geo.clone();
+    if (disposeSrc) geo.dispose();
     const uvAttr = attachInstanceAttr(g, 'aUvRect', 4, cap, [0, 0, 0.25, 0.25]);
     const metaAttr = attachInstanceAttr(g, 'aTreeMeta', 4, cap, [1.0, 0.65, 0.62, 0.0]);
     const im = new THREE.InstancedMesh(g, mat, cap);
@@ -752,11 +786,14 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let i = 0; i < cap; i++) im.setColorAt(i, c);
     im.instanceColor.needsUpdate = true;
     group.add(im);
+    ownedGeos.push(g);
+    ownedMeshes.push(im);
     return { mesh: im, uvAttr, metaAttr, cap };
   }
 
-  function makeSolidInstanced(geo, mat, cap, name) {
+  function makeSolidInstanced(geo, mat, cap, name, disposeSrc = true) {
     const g = geo.clone();
+    if (disposeSrc) geo.dispose();
     const barkAttr = attachInstanceAttr(g, 'aBarkMode', 1, cap, [0.0]);
     const im = new THREE.InstancedMesh(g, mat, cap);
     im.count = 0;
@@ -766,16 +803,18 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let i = 0; i < cap; i++) im.setColorAt(i, c);
     im.instanceColor.needsUpdate = true;
     group.add(im);
+    ownedGeos.push(g);
+    ownedMeshes.push(im);
     return { mesh: im, barkAttr, cap };
   }
 
-  // 6 Mega-Batched Tree Archetypes (12 draw calls total for ALL 28 Japanese tree species!)
-  const ARCH_CAPS = [520, 440, 320, 260, 140, 140];
+  // 6 Mega-Batched Tree Archetypes with headroom for dense single-species stands (ZERO missing tree canopies!)
+  const ARCH_CAPS = [900, 820, 640, 720, 360, 420];
   const ARCH_NAMES = ['ConiferSpire', 'BroadleafDome', 'MultiStem', 'SculpturalPine', 'PendulousCurtain', 'BambooGrove'];
   const archMeshes = archetypes.map((arch, i) => ({
     arch,
-    trunk: makeSolidInstanced(arch.trunkGeo, matUnifiedBark, ARCH_CAPS[i], `ECO_v6_Trunk_${ARCH_NAMES[i]}`),
-    leaf: makeFoliageInstanced(arch.foliageGeo, matTreeFoliage, ARCH_CAPS[i], `ECO_v6_Leaf_${ARCH_NAMES[i]}`),
+    trunk: makeSolidInstanced(arch.trunkGeo, matUnifiedBark, ARCH_CAPS[i], `ECO_v6_Trunk_${ARCH_NAMES[i]}`, true),
+    leaf: makeFoliageInstanced(arch.foliageGeo, matTreeFoliage, ARCH_CAPS[i], `ECO_v6_Leaf_${ARCH_NAMES[i]}`, true),
   }));
 
   // 1 Combined Understory (Shrubs + Wood-Ferns), 1 Combined Ground (Grass + Kumazasa), 1 Boulder, 1 Log, 1 Plush Mid Canopy
@@ -785,11 +824,22 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const CAP_LOG = 80;
   const CAP_MID_CLOUD = 3000;
 
-  const imUnderstory = makeFoliageInstanced(buildUnderstoryRosetteGeo(), matUnderstory, CAP_UNDERSTORY, 'ECO_v6_Understory_ShrubFern');
-  const imGround = makeFoliageInstanced(buildGroundClumpUnitGeo(), matGroundCover, CAP_GROUND, 'ECO_v6_Ground_GrassSasa');
-  const imBoulder = makeSolidInstanced(buildBoulderGeo(), matUnifiedRock, CAP_BOULDER, 'ECO_v6_Mossy_Boulders');
-  const imLog = makeSolidInstanced(buildNurseLogGeo(), matUnifiedRock, CAP_LOG, 'ECO_v6_Nurse_Logs');
-  const imMidCloud = makeFoliageInstanced(buildPlushCanopyCloudGeo(), matPlushMid, CAP_MID_CLOUD, 'ECO_v6_Plush_Mountain_Canopy');
+  const imUnderstory = makeFoliageInstanced(buildUnderstoryRosetteGeo(), matUnderstory, CAP_UNDERSTORY, 'ECO_v6_Understory_ShrubFern', true);
+  const imGround = makeFoliageInstanced(buildGroundClumpUnitGeo(), matGroundCover, CAP_GROUND, 'ECO_v6_Ground_GrassSasa', true);
+  const imBoulder = makeSolidInstanced(buildBoulderGeo(), matUnifiedRock, CAP_BOULDER, 'ECO_v6_Mossy_Boulders', true);
+  const imLog = makeSolidInstanced(buildNurseLogGeo(), matUnifiedRock, CAP_LOG, 'ECO_v6_Nurse_Logs', true);
+  const imMidCloud = makeFoliageInstanced(buildPlushCanopyCloudGeo(), matPlushMid, CAP_MID_CLOUD, 'ECO_v6_Plush_Mountain_Canopy', true);
+
+  // Pre-sorted center-outward near-tile offsets so closest trees ALWAYS get priority if any cap is ever approached!
+  const NEAR_TILE_OFFSETS = [];
+  for (let dtz = -NEAR_TILE_RADIUS; dtz <= NEAR_TILE_RADIUS; dtz++) {
+    for (let dtx = -NEAR_TILE_RADIUS; dtx <= NEAR_TILE_RADIUS; dtx++) {
+      const r2 = dtx * dtx + dtz * dtz;
+      if (r2 > NEAR_TILE_RADIUS * NEAR_TILE_RADIUS + 2) continue;
+      NEAR_TILE_OFFSETS.push({ dtx, dtz, r2 });
+    }
+  }
+  NEAR_TILE_OFFSETS.sort((a, b) => a.r2 - b.r2);
 
   // Scratch Matrix4 builder (zero-alloc during tile generation)
   const dummyObj = new THREE.Object3D();
@@ -803,6 +853,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const MAX_MID_CACHE = 560;
 
   let lastNearTx = 999999, lastNearTz = 999999;
+  let lastColTx = 999999, lastColTz = 999999;
   let lastGroundTx = 999999, lastGroundTz = 999999;
   let lastMidTx = 999999, lastMidTz = 999999;
   let localColliders = [];
@@ -860,7 +911,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const wx = tileX0 + rng() * NEAR_TILE_SIZE;
       const wz = tileZ0 + rng() * NEAR_TILE_SIZE;
       if (wx < TERRENO_WORLD.minX + 16 || wx > TERRENO_WORLD.maxX - 16 || wz < TERRENO_WORLD.minZ + 16 || wz > TERRENO_WORLD.maxZ - 16) continue;
-      if (isInsideCompoundClearing(wx, wz, 1.2) || isInsideSouthRect(wx, wz, 3.0)) continue;
+      if (isInsideCompoundClearing(wx, wz, 1.2) || isInsideSouthRect(wx, wz, 3.0) || isInsideSubPortal(wx, wz, 8.0)) continue;
       if (geomorph.isNaturallyBarrenOrSubmerged && geomorph.isNaturallyBarrenOrSubmerged(wx, wz)) continue;
 
       const rv = evalMainRiver(wz);
@@ -934,6 +985,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const me = dummyObj.matrix.elements;
       for (let m = 0; m < 16; m++) bucket.mat.push(me[m]);
 
+      const localIdx = bucket.count;
       const vCol = rng();
       const fc = spec.colorFn(vCol);
       const tc = spec.trunkColorFn(vCol);
@@ -962,6 +1014,8 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
         leanDirZ,
         trunkLut: archObj.trunkLut,
         kind: 'tree',
+        archId: spec.arch,
+        localIdx,
       });
     }
 
@@ -969,15 +1023,19 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let u = 0; u < 62; u++) {
       const wx = tileX0 + rng() * NEAR_TILE_SIZE;
       const wz = tileZ0 + rng() * NEAR_TILE_SIZE;
-      if (isInsideCompoundPaving(wx, wz) || isInsideSouthRect(wx, wz, 2.0)) continue;
+      if (isInsideCompoundPaving(wx, wz) || isInsideSouthRect(wx, wz, 2.0) || isInsideSubPortal(wx, wz, 6.0)) continue;
       if (geomorph.isNaturallyBarrenOrSubmerged && geomorph.isNaturallyBarrenOrSubmerged(wx, wz)) continue;
       const eco = getSoilEco(wx, wz);
       if (eco.soilDepth < 0.24) continue;
       const rv = evalMainRiver(wz);
+      const distMainRiv = Math.abs(wx - rv.x);
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
       if (elevASL > 2150 || elevASL < -1250) continue;
-      if (Math.abs(wx - rv.x) < rv.halfWidth * 1.14 || y < rv.waterY + 0.30) continue;
+      // Only check river water elevation when actually near Kurosugi River (fixes global lowland wipeout!)
+      if (distMainRiv < rv.halfWidth * 1.14 || (distMainRiv < rv.halfWidth + 10.0 && y < rv.waterY + 0.30)) continue;
+      const trib = evalClosestTributary(wx, wz);
+      if (trib && trib.dist < trib.width * 0.50 + 1.5) continue;
       const nrm = geomorph.getNormalAt(wx, wz, 1.5);
       if (nrm.slope > 0.62) continue;
 
@@ -1012,38 +1070,46 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let b = 0; b < 24; b++) {
       const wx = tileX0 + rng() * NEAR_TILE_SIZE;
       const wz = tileZ0 + rng() * NEAR_TILE_SIZE;
-      if (isInsideCompoundClearing(wx, wz, 1.8) || isInsideSouthRect(wx, wz, 3.0)) continue;
-      if (geomorph.getNaturalWaterYAt && geomorph.getNaturalWaterYAt(wx, wz) > getGroundY(wx, wz) - 0.1) continue;
+      if (isInsideCompoundClearing(wx, wz, 1.8) || isInsideSouthRect(wx, wz, 3.0) || isInsideSubPortal(wx, wz, 7.0)) continue;
+      const y = getGroundY(wx, wz);
+      if (geomorph.getNaturalWaterYAt && geomorph.getNaturalWaterYAt(wx, wz) > y - 0.1) continue;
+
+      const rv = evalMainRiver(wz);
+      const distRiv = Math.abs(wx - rv.x);
+      // Reject boulders inside active Kurosugi River & tributary channels (prevents blocking river fords!)
+      if (distRiv < rv.halfWidth * 0.95) continue;
+      const trib = evalClosestTributary(wx, wz);
+      if (trib && trib.dist < trib.halfWidth * 0.95) continue;
 
       const nrm = geomorph.getNormalAt(wx, wz, 2.2);
       if (nrm.slope > 0.56) continue;
-      const rv = evalMainRiver(wz);
-      const distRiv = Math.abs(wx - rv.x);
-      const nearWater = distRiv > rv.halfWidth * 0.85 && distRiv < rv.halfWidth * 1.55 + 14.0;
+      const nearWater = distRiv >= rv.halfWidth * 0.95 && distRiv < rv.halfWidth * 1.55 + 14.0;
       if (!nearWater && nrm.slope < 0.28 && rng() > 0.28) continue;
 
-      const y = getGroundY(wx, wz);
       const rScale = nearWater ? (1.0 + rng() * 1.8) : (0.68 + rng() * 1.35);
       const scaleY = rScale * (0.60 + rng() * 0.38);
       const scaleZ = rScale * (0.82 + rng() * 0.34);
       const rotY = rng() * Math.PI * 2;
       const bv = 0.088 + rng() * 0.045;
 
-      dummyObj.position.set(wx, y - rScale * 0.48, wz);
+      // Embed proportionally to boulder vertical height (buildBoulderGeo apex ≈ +0.59*scaleY) so rocks visibly protrude!
+      const embed = scaleY * 0.24;
+      dummyObj.position.set(wx, y - embed, wz);
       dummyObj.rotation.set((rng() - 0.5) * 0.22, rotY, (rng() - 0.5) * 0.22);
       dummyObj.scale.set(rScale, scaleY, scaleZ);
       dummyObj.updateMatrix();
       const me = dummyObj.matrix.elements;
       for (let m = 0; m < 16; m++) empty.boulders.mat.push(me[m]);
       empty.boulders.col.push(bv, bv * 1.03, bv * 1.06);
+      const localIdx = empty.boulders.count;
       empty.boulders.count++;
 
-      const protrudeH = 0.90 * scaleY - rScale * 0.48;
-      if (protrudeH > 0.22) {
+      const protrudeH = 0.59 * scaleY - embed;
+      if (protrudeH > 0.16) {
         const rx = 1.10 * rScale * 0.88;
         const rz = 0.92 * scaleZ * 0.88;
         empty.colliders.push({
-          x: wx, z: wz, r: Math.max(rx, rz), rx, rz, yaw: rotY, kind: 'boulder', height: protrudeH,
+          x: wx, z: wz, r: Math.max(rx, rz), rx, rz, yaw: rotY, kind: 'boulder', height: protrudeH, localIdx,
         });
       }
     }
@@ -1052,11 +1118,14 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let l = 0; l < 4; l++) {
       const wx = tileX0 + rng() * NEAR_TILE_SIZE;
       const wz = tileZ0 + rng() * NEAR_TILE_SIZE;
-      if (isInsideCompoundClearing(wx, wz, 3.0) || isInsideSouthRect(wx, wz, 4.0)) continue;
+      if (isInsideCompoundClearing(wx, wz, 3.0) || isInsideSouthRect(wx, wz, 4.0) || isInsideSubPortal(wx, wz, 8.0)) continue;
+      if (geomorph.isNaturallyBarrenOrSubmerged && geomorph.isNaturallyBarrenOrSubmerged(wx, wz)) continue;
       const eco = getSoilEco(wx, wz);
       if (eco.soilDepth < 0.32) continue;
       const rv = evalMainRiver(wz);
       if (Math.abs(wx - rv.x) < rv.halfWidth * 1.4 + 6.0) continue;
+      const trib = evalClosestTributary(wx, wz);
+      if (trib && trib.dist < trib.width * 0.55 + 4.0) continue;
       const y = getGroundY(wx, wz);
       if (TERRENO_WORLD.baseElevationASL + y > 1550) continue;
       const nrm = geomorph.getNormalAt(wx, wz, 2.0);
@@ -1072,6 +1141,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const me = dummyObj.matrix.elements;
       for (let m = 0; m < 16; m++) empty.logs.mat.push(me[m]);
       empty.logs.col.push(lv, lv * 0.72, lv * 0.48);
+      const localIdx = empty.logs.count;
       empty.logs.count++;
 
       const halfLen = 2.04 * sc;
@@ -1080,7 +1150,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
         x: wx, z: wz,
         ax: wx - cosY * halfLen, az: wz + sinY * halfLen,
         bx: wx + cosY * halfLen, bz: wz - sinY * halfLen,
-        r: sc * 0.27, kind: 'log', height: sc * 0.42,
+        r: sc * 0.27, kind: 'log', height: sc * 0.42, localIdx,
       });
     }
 
@@ -1133,16 +1203,20 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     for (let i = 0; i < 220; i++) {
       const wx = tileX0 + rng() * GROUND_TILE_SIZE;
       const wz = tileZ0 + rng() * GROUND_TILE_SIZE;
-      if (isInsideCompoundPaving(wx, wz) || isInsideSouthRect(wx, wz, 1.5)) continue;
+      if (isInsideCompoundPaving(wx, wz) || isInsideSouthRect(wx, wz, 1.5) || isInsideSubPortal(wx, wz, 5.0)) continue;
       if (geomorph.isNaturallyBarrenOrSubmerged && geomorph.isNaturallyBarrenOrSubmerged(wx, wz)) continue;
       const eco = getSoilEco(wx, wz);
       if (eco.soilDepth < 0.22) continue;
 
       const rv = evalMainRiver(wz);
+      const distMainRiv = Math.abs(wx - rv.x);
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
       if (elevASL > 2380 || elevASL < -1250) continue;
-      if (Math.abs(wx - rv.x) < rv.halfWidth * 1.12 || y < rv.waterY + 0.16) continue;
+      // Only gate water elevation inside the river corridor (fixes global lowland grass wipeout!)
+      if (distMainRiv < rv.halfWidth * 1.12 || (distMainRiv < rv.halfWidth + 8.0 && y < rv.waterY + 0.16)) continue;
+      const trib = evalClosestTributary(wx, wz);
+      if (trib && trib.dist < trib.width * 0.48 + 1.0) continue;
       const nrm = geomorph.getNormalAt(wx, wz, 1.2);
       if (nrm.slope > 0.60) continue;
 
@@ -1206,14 +1280,11 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     }
 
     const rng = makeTileRng(mx, mz, 4461);
-    // 14 generously-sized overlapping plush pillowy canopy cloud clusters per 160m×160m tile!
-    // Each cluster is 40m–68m wide -> >100% velvety overlapping forest cover on wooded mountains,
-    // while bare rock cliffs (`soilDepth < 0.22`) and alpine summits (`> 2,520m`) stay crisply exposed!
     for (let k = 0; k < 14; k++) {
       const wx = tileX0 + rng() * MID_TILE_SIZE;
       const wz = tileZ0 + rng() * MID_TILE_SIZE;
       if (wx < TERRENO_WORLD.minX + 16 || wx > TERRENO_WORLD.maxX - 16 || wz < TERRENO_WORLD.minZ + 16 || wz > TERRENO_WORLD.maxZ - 16) continue;
-      if (isInsideCompoundClearing(wx, wz, 4.0) || isInsideSouthRect(wx, wz, 6.0)) continue;
+      if (isInsideCompoundClearing(wx, wz, 4.0) || isInsideSouthRect(wx, wz, 6.0) || isInsideSubPortal(wx, wz, 16.0)) continue;
       if (geomorph.isNaturallyBarrenOrSubmerged && geomorph.isNaturallyBarrenOrSubmerged(wx, wz)) continue;
 
       const eco = getSoilEco(wx, wz);
@@ -1235,7 +1306,6 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
       const alpineShrink = elevASL > 2020 ? Math.max(0.42, 1.0 - (elevASL - 2020) / 560.0) : 1.0;
       const h = (24.0 + rng() * 20.0) * alpineShrink;
-      // Wide lush pillowy canopy dome cluster!
       const wS = (38.0 + rng() * 30.0) * alpineShrink;
       const yBase = y - Math.max(3.5, nrm.slope * wS * 0.42);
 
@@ -1270,72 +1340,84 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   // ============================================================================
   function rebuildNearForest(centerTx, centerTz) {
     const aCounts = new Uint32Array(ARCHETYPE_COUNT);
+    const tileArchTakes = new Uint32Array(ARCHETYPE_COUNT);
     let nUnder = 0, nShrub = 0, nFern = 0, nBould = 0, nLog = 0;
     const newColliders = [];
     const spCounts = new Uint32Array(ALL_TREE_SPECIES_28.length);
 
-    for (let dtz = -NEAR_TILE_RADIUS; dtz <= NEAR_TILE_RADIUS; dtz++) {
-      for (let dtx = -NEAR_TILE_RADIUS; dtx <= NEAR_TILE_RADIUS; dtx++) {
-        // Circular trim of far 4 corners (saves 16% triangles with zero visual loss!)
-        if (dtx * dtx + dtz * dtz > NEAR_TILE_RADIUS * NEAR_TILE_RADIUS + 2) continue;
-        const tx = centerTx + dtx, tz = centerTz + dtz;
-        const tile = getOrBuildNearTile(tx, tz);
-        const isDetail = Math.abs(dtx) <= DETAIL_TILE_RADIUS && Math.abs(dtz) <= DETAIL_TILE_RADIUS;
+    // Stream center-outward so nearest tiles ALWAYS populate first and colliders stay 1:1 with rendered instances!
+    for (let oi = 0; oi < NEAR_TILE_OFFSETS.length; oi++) {
+      const { dtx, dtz } = NEAR_TILE_OFFSETS[oi];
+      const tx = centerTx + dtx, tz = centerTz + dtz;
+      const tile = getOrBuildNearTile(tx, tz);
+      const isDetail = Math.abs(dtx) <= DETAIL_TILE_RADIUS && Math.abs(dtz) <= DETAIL_TILE_RADIUS;
 
-        // 1. Bulk-copy cached tree instances per archetype!
-        for (let a = 0; a < ARCHETYPE_COUNT; a++) {
-          const src = tile.arch[a];
-          if (src.count === 0) continue;
-          const dst = archMeshes[a];
-          const cur = aCounts[a];
-          const take = Math.min(src.count, dst.trunk.cap - cur);
-          if (take <= 0) continue;
+      // 1. Bulk-copy cached tree instances per archetype!
+      for (let a = 0; a < ARCHETYPE_COUNT; a++) {
+        const src = tile.arch[a];
+        if (src.count === 0) { tileArchTakes[a] = 0; continue; }
+        const dst = archMeshes[a];
+        const cur = aCounts[a];
+        const take = Math.min(src.count, dst.trunk.cap - cur);
+        tileArchTakes[a] = take;
+        if (take <= 0) continue;
 
-          dst.trunk.mesh.instanceMatrix.array.set(take === src.count ? src.mat : src.mat.subarray(0, take * 16), cur * 16);
-          dst.leaf.mesh.instanceMatrix.array.set(take === src.count ? src.mat : src.mat.subarray(0, take * 16), cur * 16);
-          dst.trunk.mesh.instanceColor.array.set(take === src.count ? src.tCol : src.tCol.subarray(0, take * 3), cur * 3);
-          dst.leaf.mesh.instanceColor.array.set(take === src.count ? src.fCol : src.fCol.subarray(0, take * 3), cur * 3);
-          dst.leaf.uvAttr.array.set(take === src.count ? src.uv : src.uv.subarray(0, take * 4), cur * 4);
-          dst.leaf.metaAttr.array.set(take === src.count ? src.meta : src.meta.subarray(0, take * 4), cur * 4);
-          dst.trunk.barkAttr.array.set(take === src.count ? src.bark : src.bark.subarray(0, take), cur);
-          for (let k = 0; k < take; k++) spCounts[src.spIds[k]]++;
-          aCounts[a] = cur + take;
-        }
+        dst.trunk.mesh.instanceMatrix.array.set(take === src.count ? src.mat : src.mat.subarray(0, take * 16), cur * 16);
+        dst.leaf.mesh.instanceMatrix.array.set(take === src.count ? src.mat : src.mat.subarray(0, take * 16), cur * 16);
+        dst.trunk.mesh.instanceColor.array.set(take === src.count ? src.tCol : src.tCol.subarray(0, take * 3), cur * 3);
+        dst.leaf.mesh.instanceColor.array.set(take === src.count ? src.fCol : src.fCol.subarray(0, take * 3), cur * 3);
+        dst.leaf.uvAttr.array.set(take === src.count ? src.uv : src.uv.subarray(0, take * 4), cur * 4);
+        dst.leaf.metaAttr.array.set(take === src.count ? src.meta : src.meta.subarray(0, take * 4), cur * 4);
+        dst.trunk.barkAttr.array.set(take === src.count ? src.bark : src.bark.subarray(0, take), cur);
+        for (let k = 0; k < take; k++) spCounts[src.spIds[k]]++;
+        aCounts[a] = cur + take;
+      }
 
-        if (!isDetail) continue;
+      if (!isDetail) continue;
 
-        // 2. Bulk-copy understory shrubs & ferns (detail radius only!)
-        if (tile.under.count > 0) {
-          const take = Math.min(tile.under.count, CAP_UNDERSTORY - nUnder);
-          if (take > 0) {
-            imUnderstory.mesh.instanceMatrix.array.set(take === tile.under.count ? tile.under.mat : tile.under.mat.subarray(0, take * 16), nUnder * 16);
-            imUnderstory.mesh.instanceColor.array.set(take === tile.under.count ? tile.under.col : tile.under.col.subarray(0, take * 3), nUnder * 3);
-            imUnderstory.uvAttr.array.set(take === tile.under.count ? tile.under.uv : tile.under.uv.subarray(0, take * 4), nUnder * 4);
-            imUnderstory.metaAttr.array.set(take === tile.under.count ? tile.under.meta : tile.under.meta.subarray(0, take * 4), nUnder * 4);
-            nUnder += take;
-            nShrub += tile.under.nShrub;
-            nFern += tile.under.nFern;
-          }
+      // 2. Bulk-copy understory shrubs & ferns (detail radius only!)
+      if (tile.under.count > 0) {
+        const take = Math.min(tile.under.count, CAP_UNDERSTORY - nUnder);
+        if (take > 0) {
+          imUnderstory.mesh.instanceMatrix.array.set(take === tile.under.count ? tile.under.mat : tile.under.mat.subarray(0, take * 16), nUnder * 16);
+          imUnderstory.mesh.instanceColor.array.set(take === tile.under.count ? tile.under.col : tile.under.col.subarray(0, take * 3), nUnder * 3);
+          imUnderstory.uvAttr.array.set(take === tile.under.count ? tile.under.uv : tile.under.uv.subarray(0, take * 4), nUnder * 4);
+          imUnderstory.metaAttr.array.set(take === tile.under.count ? tile.under.meta : tile.under.meta.subarray(0, take * 4), nUnder * 4);
+          nUnder += take;
+          nShrub += tile.under.nShrub;
+          nFern += tile.under.nFern;
         }
-        // 3. Bulk-copy boulders & nurse logs
-        if (tile.boulders.count > 0) {
-          const take = Math.min(tile.boulders.count, CAP_BOULDER - nBould);
-          if (take > 0) {
-            imBoulder.mesh.instanceMatrix.array.set(take === tile.boulders.count ? tile.boulders.mat : tile.boulders.mat.subarray(0, take * 16), nBould * 16);
-            imBoulder.mesh.instanceColor.array.set(take === tile.boulders.count ? tile.boulders.col : tile.boulders.col.subarray(0, take * 3), nBould * 3);
-            nBould += take;
-          }
+      }
+      // 3. Bulk-copy boulders & nurse logs
+      let bouldTake = 0;
+      if (tile.boulders.count > 0) {
+        bouldTake = Math.min(tile.boulders.count, CAP_BOULDER - nBould);
+        if (bouldTake > 0) {
+          imBoulder.mesh.instanceMatrix.array.set(bouldTake === tile.boulders.count ? tile.boulders.mat : tile.boulders.mat.subarray(0, bouldTake * 16), nBould * 16);
+          imBoulder.mesh.instanceColor.array.set(bouldTake === tile.boulders.count ? tile.boulders.col : tile.boulders.col.subarray(0, bouldTake * 3), nBould * 3);
+          nBould += bouldTake;
         }
-        if (tile.logs.count > 0) {
-          const take = Math.min(tile.logs.count, CAP_LOG - nLog);
-          if (take > 0) {
-            imLog.mesh.instanceMatrix.array.set(take === tile.logs.count ? tile.logs.mat : tile.logs.mat.subarray(0, take * 16), nLog * 16);
-            imLog.mesh.instanceColor.array.set(take === tile.logs.count ? tile.logs.col : tile.logs.col.subarray(0, take * 3), nLog * 3);
-            nLog += take;
-          }
+      }
+      let logTake = 0;
+      if (tile.logs.count > 0) {
+        logTake = Math.min(tile.logs.count, CAP_LOG - nLog);
+        if (logTake > 0) {
+          imLog.mesh.instanceMatrix.array.set(logTake === tile.logs.count ? tile.logs.mat : tile.logs.mat.subarray(0, logTake * 16), nLog * 16);
+          imLog.mesh.instanceColor.array.set(logTake === tile.logs.count ? tile.logs.col : tile.logs.col.subarray(0, logTake * 3), nLog * 3);
+          nLog += logTake;
         }
-        // 4. Append exact 0.1mm trunk/boulder/log colliders (ZERO shrub/leaf colliders!)
-        for (let k = 0; k < tile.colliders.length; k++) newColliders.push(tile.colliders[k]);
+      }
+      // 4. Append exact 0.1mm colliders ONLY for rendered instances (ZERO phantom invisible walls!)
+      for (let k = 0; k < tile.colliders.length; k++) {
+        const col = tile.colliders[k];
+        if (col.kind === 'tree') {
+          if (col.localIdx >= tileArchTakes[col.archId]) continue;
+        } else if (col.kind === 'boulder') {
+          if (col.localIdx >= bouldTake) continue;
+        } else if (col.kind === 'log') {
+          if (col.localIdx >= logTake) continue;
+        }
+        newColliders.push(col);
       }
     }
 
@@ -1372,6 +1454,8 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     if (nLog > 0) { imLog.mesh.instanceMatrix.needsUpdate = true; imLog.mesh.instanceColor.needsUpdate = true; }
 
     localColliders = newColliders;
+    lastColTx = centerTx;
+    lastColTz = centerTz;
 
     // Update telemetry stats
     stats.totalTreesVisible = totalVisible;
@@ -1456,6 +1540,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   }
 
   function update(cameraPos) {
+    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
     const ntx = Math.floor(cameraPos.x / NEAR_TILE_SIZE);
     const ntz = Math.floor(cameraPos.z / NEAR_TILE_SIZE);
     if (ntx !== lastNearTx || ntz !== lastNearTz) {
@@ -1481,15 +1566,10 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     }
   }
 
-  function getCollidersNear(wx, wz) {
-    const ntx = Math.floor(wx / NEAR_TILE_SIZE);
-    const ntz = Math.floor(wz / NEAR_TILE_SIZE);
-    if (Math.abs(ntx - lastNearTx) <= DETAIL_TILE_RADIUS && Math.abs(ntz - lastNearTz) <= DETAIL_TILE_RADIUS) {
-      return localColliders;
-    }
+  function buildCollidersForTileCenter(ntx, ntz) {
     const cols = [];
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -DETAIL_TILE_RADIUS; dz <= DETAIL_TILE_RADIUS; dz++) {
+      for (let dx = -DETAIL_TILE_RADIUS; dx <= DETAIL_TILE_RADIUS; dx++) {
         const tile = getOrBuildNearTile(ntx + dx, ntz + dz);
         for (let i = 0; i < tile.colliders.length; i++) cols.push(tile.colliders[i]);
       }
@@ -1497,8 +1577,27 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     return cols;
   }
 
+  function getCollidersNear(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return localColliders;
+    const ntx = Math.floor(wx / NEAR_TILE_SIZE);
+    const ntz = Math.floor(wz / NEAR_TILE_SIZE);
+    // Only reuse cached 3×3 localColliders when exact center tile matches (eliminates outer-seam blindspot!)
+    if (ntx === lastColTx && ntz === lastColTz) {
+      return localColliders;
+    }
+    return buildCollidersForTileCenter(ntx, ntz);
+  }
+
   function ensureCollidersAt(wx, wz) {
-    return getCollidersNear(wx, wz);
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return localColliders;
+    const ntx = Math.floor(wx / NEAR_TILE_SIZE);
+    const ntz = Math.floor(wz / NEAR_TILE_SIZE);
+    if (ntx !== lastColTx || ntz !== lastColTz) {
+      localColliders = buildCollidersForTileCenter(ntx, ntz);
+      lastColTx = ntx;
+      lastColTz = ntz;
+    }
+    return localColliders;
   }
 
   function setSurfaceSuper(enabled, maxAniso = 8) {
@@ -1516,6 +1615,18 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     return { ...stats };
   }
 
+  function dispose() {
+    for (let i = 0; i < ownedMeshes.length; i++) ownedMeshes[i].dispose();
+    for (let i = 0; i < ownedGeos.length; i++) ownedGeos[i].dispose();
+    for (let i = 0; i < ownedMats.length; i++) ownedMats[i].dispose();
+    if (fallbackTrailTex) { fallbackTrailTex.dispose(); fallbackTrailTex = null; }
+    nearTileCache.clear();
+    groundTileCache.clear();
+    midTileCache.clear();
+    localColliders = [];
+    group.clear();
+  }
+
   return {
     group,
     update,
@@ -1524,6 +1635,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     setSurfaceSuper,
     getLocalColliders,
     getStats,
+    dispose,
     archetypes,
   };
 }

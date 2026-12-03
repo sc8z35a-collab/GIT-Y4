@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TERRENO_WORLD, evalMainRiver } from './terrenoConfig.js';
+import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, evalMainRiver } from './terrenoConfig.js';
 import { evalClosestTributary, isInsideSouthRect } from './terrenoGeomorphology.js';
 import { isInsideVillageClearing } from '../villageData.js';
 import {
@@ -221,11 +221,12 @@ function buildWildlifeGeo() {
     0.45, -1.0, 1.00,
   ];
   const indices = [
-    0, 3, 1,  0, 2, 3,  0, 1, 4,  0, 4, 2,
-    5, 1, 3,  5, 3, 2,  5, 4, 1,  5, 2, 4,
-    5, 6, 7,  5, 7, 6,
-    8, 10, 9, 8, 9, 10,
-    11, 12, 13, 11, 13, 12,
+    // Outward-facing CCW body faces + single-sided (DoubleSide material) tail & wings (NO duplicate reversed tris cancelling normals to 0!)
+    0, 1, 3,  0, 3, 2,  0, 4, 1,  0, 2, 4,
+    5, 3, 1,  5, 2, 3,  5, 1, 4,  5, 4, 2,
+    5, 6, 7,
+    8, 10, 9,
+    11, 12, 13,
   ];
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -363,10 +364,10 @@ void main() {
   float phase = aInstColA.a * 6.283185;
   float yaw = aInstScaleYaw.w;
 
-  // STRICT 6m × 6m × 6m PLAYER-BUBBLE DYNAMIC ANIMATION GATE!
+  // STRICT 6m PLAYER-BUBBLE DYNAMIC ANIMATION GATE (XZ column for overhead soaring eagles; scale AMPLITUDE, never uTime!)
   vec3 dBub = abs(anchor - uPlayerBubbleCenter);
-  float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
-  float animT = uTime * in6m;
+  float bubDist = mode >= 2.5 ? max(dBub.x, dBub.z) : max(max(dBub.x, dBub.y), dBub.z);
+  float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, bubDist);
 
   vec3 lp = position;
   vec3 offset = vec3(0.0);
@@ -374,37 +375,46 @@ void main() {
   if (mode < 0.5) {
     // Mode 0: Swimming River / Lake Fish — sinusoidal tail-beat & gentle current weave!
     lp.x *= 0.42; // Slim pectoral fins for fish
-    float swim = sin(animT * 6.8 + phase - aPartMeta.x * 3.8);
-    lp.x += swim * 0.14 * aPartMeta.x * aPartMeta.x * in6m;
-    offset.x = sin(animT * 0.65 + phase) * 0.48 * in6m;
-    offset.z = cos(animT * 0.52 + phase) * 0.55 * in6m;
-    offset.y = sin(animT * 1.1 + phase) * 0.08 * in6m;
+    if (in6m > 0.005) {
+      float swim = sin(uTime * 6.8 + phase - aPartMeta.x * 3.8);
+      lp.x += swim * 0.14 * aPartMeta.x * aPartMeta.x * in6m;
+      offset.x = sin(uTime * 0.65 + phase) * 0.48 * in6m;
+      offset.z = cos(uTime * 0.52 + phase) * 0.55 * in6m;
+      offset.y = sin(uTime * 1.1 + phase) * 0.08 * in6m;
+    }
   } else if (mode < 1.5) {
     // Mode 1: Graceful Gliding Lake Swan / Waterfowl
     lp.y *= 1.15;
     if (aPartMeta.x < 0.2) { lp.y += 0.38; lp.z += 0.14; } // Curved swan neck!
     lp.x *= 0.58;
-    float orbit = animT * 0.22 + phase;
-    offset.x = cos(orbit) * 1.45 * in6m;
-    offset.z = sin(orbit) * 1.15 * in6m;
-    offset.y = sin(animT * 2.1 + phase) * 0.03 * in6m;
-    yaw += -orbit * in6m;
+    if (in6m > 0.005) {
+      float orbit = uTime * 0.22 + phase;
+      offset.x = cos(orbit) * 1.45 * in6m;
+      offset.z = sin(orbit) * 1.15 * in6m;
+      offset.y = sin(uTime * 2.1 + phase) * 0.03 * in6m;
+      // Bounded shortest-arc heading offset (prevents multi-revolution spin at bubble edge!)
+      yaw += atan(-sin(orbit), cos(orbit)) * in6m;
+    }
   } else if (mode < 2.5) {
     // Mode 2: Fluttering Dragonflies, Woodland Butterflies & Glowing Fireflies
-    float flap = sin(animT * 22.0 + phase);
-    lp.y += abs(aPartMeta.y) * flap * 0.42 * in6m;
-    offset.x = sin(animT * 1.35 + phase) * 0.85 * in6m;
-    offset.y = sin(animT * 2.10 + phase * 1.7) * 0.42 * in6m;
-    offset.z = cos(animT * 1.15 + phase * 0.8) * 0.85 * in6m;
+    if (in6m > 0.005) {
+      float flap = sin(uTime * 22.0 + phase);
+      lp.y += abs(aPartMeta.y) * flap * 0.42 * in6m;
+      offset.x = sin(uTime * 1.35 + phase) * 0.85 * in6m;
+      offset.y = sin(uTime * 2.10 + phase * 1.7) * 0.42 * in6m;
+      offset.z = cos(uTime * 1.15 + phase * 0.8) * 0.85 * in6m;
+    }
   } else {
     // Mode 3: Soaring Alpine Eagles & Meadow Larks
     lp.x *= 2.4; // Wide soaring wingspan!
-    float wingSlow = sin(animT * 2.8 + phase);
-    lp.y += abs(aPartMeta.y) * wingSlow * 0.24 * in6m;
-    float soar = animT * 0.28 + phase;
-    offset.x = cos(soar) * 1.90 * in6m;
-    offset.z = sin(soar) * 1.90 * in6m;
-    yaw += -soar * in6m;
+    if (in6m > 0.005) {
+      float wingSlow = sin(uTime * 2.8 + phase);
+      lp.y += abs(aPartMeta.y) * wingSlow * 0.24 * in6m;
+      float soar = uTime * 0.28 + phase;
+      offset.x = cos(soar) * 1.90 * in6m;
+      offset.z = sin(soar) * 1.90 * in6m;
+      yaw += atan(-sin(soar), cos(soar)) * in6m;
+    }
   }
 
   lp *= aInstScaleYaw.xyz;
@@ -412,11 +422,12 @@ void main() {
   vec3 rotP = vec3(lp.x * cy + lp.z * sy, lp.y, -lp.x * sy + lp.z * cy);
   vec3 wp = anchor + offset + rotP;
 
-  vec3 n0 = normalize(vec3(normal.x * cy + normal.z * sy, normal.y, -normal.x * sy + normal.z * cy));
+  vec3 nRaw = vec3(normal.x * cy + normal.z * sy, normal.y, -normal.x * sy + normal.z * cy);
+  vec3 n0 = nRaw / max(length(nRaw), 1e-4);
   vWorldPos = wp;
   vWorldNormal = n0;
   vCol = mix(aInstColA.rgb, aInstColB.rgb, aPartMeta.z);
-  vEmissive = aInstColB.a * (0.55 + 0.45 * sin(animT * 3.2 + phase));
+  vEmissive = aInstColB.a * (0.55 + 0.45 * sin(uTime * 3.2 + phase) * in6m);
 
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   #ifdef USE_LOGDEPTHBUF
@@ -457,10 +468,9 @@ void main() {
   float yaw = aInstScaleYaw.w;
   float h = aPartMeta.x;
 
-  // STRICT 6m × 6m × 6m PLAYER-BUBBLE DYNAMIC ANIMATION GATE!
+  // STRICT 6m × 6m × 6m PLAYER-BUBBLE DYNAMIC ANIMATION GATE (amplitude gated, never uTime*in6m!)
   vec3 dBub = abs(anchor - uPlayerBubbleCenter);
   float in6m = 1.0 - smoothstep(uAnimBubbleHalf - 0.35, uAnimBubbleHalf, max(max(dBub.x, dBub.y), dBub.z));
-  float animT = uTime * in6m;
 
   vec3 lp = position;
 
@@ -471,10 +481,12 @@ void main() {
     if (aInstScaleYaw.z > aInstScaleYaw.x * 1.35) {
       lp.y *= 0.22;
       lp.z = lp.z * 0.45 + h * 1.05;
-      float streamWave = sin(animT * 3.4 + phase - h * 4.2) * 0.24 * h * in6m;
-      lp.x += streamWave;
-    } else {
-      float sway = sin(animT * (2.2 + uWeatherWind.y) + phase) * 0.08 * h * h * in6m;
+      if (in6m > 0.005) {
+        float streamWave = sin(uTime * 3.4 + phase - h * 4.2) * 0.24 * h * in6m;
+        lp.x += streamWave;
+      }
+    } else if (in6m > 0.005) {
+      float sway = sin(uTime * (2.2 + uWeatherWind.y) + phase) * 0.08 * h * h * in6m;
       lp.x += sway;
     }
   } else if (mode < 1.5) {
@@ -489,17 +501,21 @@ void main() {
         lp.y *= 0.06;
         lp.xz *= 1.58;
       }
-      lp.y += sin(animT * 1.8 + phase) * 0.025 * in6m;
+      if (in6m > 0.005) lp.y += sin(uTime * 1.8 + phase) * 0.025 * in6m;
     } else {
       lp.xz *= mix(0.42, 0.88, h);
-      float sway = sin(animT * (2.6 + uWeatherWind.y * 1.4) + phase) * (0.14 + uWeatherWind.y * 0.14) * h * h * in6m;
-      lp.x += sway;
+      if (in6m > 0.005) {
+        float sway = sin(uTime * (2.6 + uWeatherWind.y * 1.4) + phase) * (0.14 + uWeatherWind.y * 0.14) * h * h * in6m;
+        lp.x += sway;
+      }
     }
   } else if (mode < 2.5) {
     // Mode 2: Tall Reeds / Cattails / Giant Tree-Fern / Bamboo Grass
-    float sway = sin(animT * (2.0 + uWeatherWind.y * 1.2) + phase) * (0.12 + uWeatherWind.y * 0.12) * h * h * in6m;
-    lp.x += sway;
-    lp.z += cos(animT * 1.7 + phase) * 0.07 * h * h * in6m;
+    if (in6m > 0.005) {
+      float sway = sin(uTime * (2.0 + uWeatherWind.y * 1.2) + phase) * (0.12 + uWeatherWind.y * 0.12) * h * h * in6m;
+      lp.x += sway;
+      lp.z += cos(uTime * 1.7 + phase) * 0.07 * h * h * in6m;
+    }
   } else if (mode < 3.5) {
     // Mode 3: Velvety Cushion Moss / Marimo Sphere / Dwarf Pine Mat
     lp.y = sin(h * 1.5707) * 0.65;
@@ -530,7 +546,8 @@ void main() {
     }
   }
 
-  vec3 n0 = normalize(vec3(normal.x * cy + normal.z * sy, max(0.25, normal.y), -normal.x * sy + normal.z * cy));
+  vec3 nRaw = vec3(normal.x * cy + normal.z * sy, max(0.25, normal.y), -normal.x * sy + normal.z * cy);
+  vec3 n0 = nRaw / max(length(nRaw), 1e-4);
   vWorldPos = wp;
   vWorldNormal = n0;
   // Lush botanical foliage stays deep organic green along stems/leaves; blossom crown & sunlit tips showcase petal/plume hue!
@@ -541,7 +558,7 @@ void main() {
     baseC = mix(baseC, vec3(0.84, 0.89, 0.96), uWeatherSnowAccum * smoothstep(0.4, 0.95, h) * 0.62);
   }
   vCol = baseC;
-  vEmissive = aInstColB.a * (0.75 + 0.25 * sin(animT * 2.2 + phase));
+  vEmissive = aInstColB.a * (0.75 + 0.25 * sin(uTime * 2.2 + phase) * in6m);
 
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   #ifdef USE_LOGDEPTHBUF
@@ -591,7 +608,8 @@ void main() {
   float cy = cos(yaw), sy = sin(yaw);
   vec3 rotP = vec3(lp.x * cy + lp.z * sy, lp.y, -lp.x * sy + lp.z * cy);
   vec3 wp = anchor + rotP;
-  vec3 n0 = normalize(vec3(normal.x * cy + normal.z * sy, normal.y, -normal.x * sy + normal.z * cy));
+  vec3 nRaw = vec3(normal.x * cy + normal.z * sy, normal.y, -normal.x * sy + normal.z * cy);
+  vec3 n0 = nRaw / max(length(nRaw), 1e-4);
 
   vWorldPos = wp;
   vWorldNormal = n0;
@@ -624,8 +642,9 @@ varying float vEmissive;
 ${TERRENO_ATMO_FUNCTIONS_GLSL}
 
 void main() {
-  vec3 N = normalize(gl_FrontFacing ? vWorldNormal : -vWorldNormal);
-  vec3 sunDir = normalize(uSunDir);
+  vec3 nBase = gl_FrontFacing ? vWorldNormal : -vWorldNormal;
+  vec3 N = nBase / max(length(nBase), 1e-4);
+  vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
   float ndl = max(0.0, (dot(N, sunDir) + 0.32) / 1.32);
   vec3 direct = uSunColor * (uSunIntensity * ndl * 0.88);
   vec3 ambient = mix(uHemiGroundColor, uHemiSkyColor, N.y * 0.5 + 0.5) * (uHemiIntensity * 0.94);
@@ -650,6 +669,17 @@ function makeEcoRng(tx, tz, salt) {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296.0;
   };
+}
+
+function isInsideSubPortalEco(wx, wz, pad = 8.0) {
+  for (let i = 0; i < SUBTERRANEAN_PORTALS.length; i++) {
+    const p = SUBTERRANEAN_PORTALS[i];
+    const r = p.radius + pad;
+    const dx = wx - p.x;
+    const dz = wz - p.z;
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
 }
 
 function createSuperBatchMesh(baseGeo, mat, maxCount, name) {
@@ -704,10 +734,15 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
   });
 
-  const wildlifeBatch = createSuperBatchMesh(wildlifeGeo, makeMat(ECO_WILDLIFE_VERT, true), 380, 'ECO_Wildlife_Batch');
-  const aquaticBatch  = createSuperBatchMesh(floraGeo,    makeMat(ECO_FLORA_VERT, true),    900, 'ECO_AquaticFlora_Batch');
-  const floraBatch    = createSuperBatchMesh(floraGeo,    makeMat(ECO_FLORA_VERT, true),   1400, 'ECO_BiomeFlora_Batch');
-  const geoBatch      = createSuperBatchMesh(microGeo,    makeMat(ECO_GEO_VERT, false),     460, 'ECO_BiomeGeo_Batch');
+  // Share ONE flora ShaderMaterial across both aquaticBatch and floraBatch (saves a duplicate WebGL program!)
+  const wildlifeMat = makeMat(ECO_WILDLIFE_VERT, true);
+  const floraMat = makeMat(ECO_FLORA_VERT, true);
+  const geoMat = makeMat(ECO_GEO_VERT, false);
+
+  const wildlifeBatch = createSuperBatchMesh(wildlifeGeo, wildlifeMat, 380, 'ECO_Wildlife_Batch');
+  const aquaticBatch  = createSuperBatchMesh(floraGeo,    floraMat,    900, 'ECO_AquaticFlora_Batch');
+  const floraBatch    = createSuperBatchMesh(floraGeo,    floraMat,   1400, 'ECO_BiomeFlora_Batch');
+  const geoBatch      = createSuperBatchMesh(microGeo,    geoMat,      460, 'ECO_BiomeGeo_Batch');
 
   group.add(wildlifeBatch.mesh);
   group.add(aquaticBatch.mesh);
@@ -766,15 +801,16 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       const wz = oz + rng() * TILE_SIZE;
       if (wx < TERRENO_WORLD.minX + 30 || wx > TERRENO_WORLD.maxX - 30 || wz < TERRENO_WORLD.minZ + 30 || wz > TERRENO_WORLD.maxZ - 30) continue;
       if (Math.hypot(wx - compX, wz - compZ) < 28.0) continue;
-      if (isInsideVillageClearing(wx, wz, 2.0) || isInsideSouthRect(wx, wz, 14.0)) continue;
+      if (isInsideVillageClearing(wx, wz, 2.0) || isInsideSouthRect(wx, wz, 14.0) || isInsideSubPortalEco(wx, wz, 8.0)) continue;
 
       const groundY = geomorph.getTerrainHeightAt(wx, wz);
       const rv = evalMainRiver(wz);
       const dxRiv = Math.abs(wx - rv.x);
       const trib = evalClosestTributary(wx, wz);
-      const inMainRiver = dxRiv < rv.halfWidth * 1.15 && groundY < rv.waterY + 1.2;
+      // Require truly submerged riverbed (groundY < waterY - 0.05) and real trib.halfWidth (was trib.halfW -> undefined!)
+      const inMainRiver = dxRiv < rv.halfWidth * 1.15 && groundY < rv.waterY - 0.05;
       const onRiverBank = !inMainRiver && dxRiv < rv.halfWidth + 24.0;
-      const inTributary = !inMainRiver && trib && trib.dist < trib.halfW * 0.95;
+      const inTributary = !inMainRiver && trib && trib.idx >= 0 && trib.dist < trib.halfWidth * 0.95;
 
       // A. RIVER ECOSYSTEM (20 species: 7 fish + 13 algae/mokuzu/aquatic plants!)
       if (inMainRiver || inTributary) {
@@ -793,9 +829,16 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
           // Drifting algae/mokuzu (藻屑), water crowfoot (バイカモ), floating duckweed, moss, driftwood, or cobbles!
           const plSp = RIVER_PLANTS[(rng() * RIVER_PLANTS.length) | 0];
           let py = groundY + 0.04;
-          if (plSp.mode === 1) py = wY + 0.01;
-          else if (plSp.mode === 0) py = Math.max(groundY + 0.06, wY - 0.06 - rng() * 0.18); // Streaming algae/mokuzu & baikamo!
-          else if (plSp.mode === 2) py = Math.max(groundY, wY - 0.16);
+          if (plSp.batch === 'geo') {
+            // Anchor heavy river cobbles & sunken driftwood strictly to the riverbed (NEVER float at water surface!)
+            py = groundY - 0.06;
+          } else if (plSp.mode === 1) {
+            py = wY + 0.01;
+          } else if (plSp.mode === 0) {
+            py = Math.max(groundY + 0.06, wY - 0.06 - rng() * 0.18);
+          } else if (plSp.mode === 2) {
+            py = Math.max(groundY, wY - 0.16);
+          }
           pushItem(plSp, wx, py, wz, plSp.mode === 0 ? 0.0 : rng() * Math.PI * 2, 1.25);
         }
         continue;
@@ -820,23 +863,29 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
             let py = lake.waterY + 0.05;
             let sMul = 1.25;
             if (wSp.mode === 0) {
-              py = Math.max(groundY + 0.12, lake.waterY - 0.14 - rng() * 0.35); // Wakasagi / Himemasu near sunlit surface
+              py = Math.max(groundY + 0.12, lake.waterY - 0.14 - rng() * 0.35);
               sMul = 1.38;
             } else if (wSp.mode === 1) {
-              py = lake.waterY + 0.08; // Graceful gliding white swans!
+              py = lake.waterY + 0.08;
               sMul = 1.35;
             } else if (wSp.mode === 2) {
-              py = lake.waterY + (wSp.id === 'lake_amenbo' ? 0.03 : 0.45 + rng() * 0.9); // Pond skater / Dragonfly
+              py = lake.waterY + (wSp.id === 'lake_amenbo' ? 0.03 : 0.45 + rng() * 0.9);
               sMul = 1.20;
             }
             pushItem(wSp, wx, py, wz, rng() * Math.PI * 2, sMul);
           } else {
             const lSp = LAKE_PLANTS_GEO[(rng() * LAKE_PLANTS_GEO.length) | 0];
             let py = groundY;
-            if (lSp.mode === 1) py = lake.waterY + 0.03; // Floating water lilies, water chestnut, peat mats
-            else if (lSp.mode === 2) py = depth < 1.2 ? groundY : lake.waterY - 0.22; // Cattails / Giant lotus
-            else if (lSp.mode === 0) py = Math.max(groundY + 0.08, lake.waterY - 0.22); // Submerged hornwort / pondweed
-            else if (lSp.batch === 'geo' && lSp.id === 'lake_sunken_stump') py = groundY - 0.2;
+            if (lSp.batch === 'geo') {
+              // Anchor lakebed travertine, mussels & sunken stumps strictly to lakebed groundY (ZERO floating rocks!)
+              py = lSp.id === 'lake_sunken_stump' ? (groundY - 0.2) : (groundY - 0.04);
+            } else if (lSp.mode === 1) {
+              py = lake.waterY + 0.03; // Floating water lilies, water chestnut, peat mats
+            } else if (lSp.mode === 2) {
+              py = depth < 1.2 ? groundY : lake.waterY - 0.22; // Cattails / Giant lotus
+            } else if (lSp.mode === 0) {
+              py = Math.max(groundY + 0.08, lake.waterY - 0.22); // Submerged hornwort / pondweed
+            }
             pushItem(lSp, wx, py, wz, rng() * Math.PI * 2, 1.28);
           }
           continue;
@@ -851,8 +900,9 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       }
 
       // C. ALL 24 BIOME-SPECIALIZED FLORA, FAUNA & MICRO-FORMATIONS (64 types!)
+      // Read flat bInfo.biomeId (geomorph.getBiomeInfoAt returns { biomeId, biomeJp, ... }, NOT bInfo.biome.id!)
       const bInfo = geomorph.getBiomeInfoAt(wx, wz);
-      const biomeId = bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
+      const biomeId = bInfo?.biomeId || bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
       const specList = BIOME_SPECIES_MAP.get(biomeId) || BIOME_SPECIES_MAP.get('kurosugi_oldgrowth_valley');
       if (!specList || specList.length === 0) continue;
 
@@ -935,7 +985,7 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
   let activeCounts = { wildlife: 0, aquatic: 0, flora: 0, geo: 0 };
 
   function update(cameraPos) {
-    if (!cameraPos) return;
+    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
     const tx = Math.floor(cameraPos.x / TILE_SIZE);
     const tz = Math.floor(cameraPos.z / TILE_SIZE);
     if (tx === lastTx && tz === lastTz) return;
@@ -964,17 +1014,22 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
   }
 
   function getActiveEcosystemAt(wx, wz) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) {
+      return { nearRiver: false, nearLake: false, biomeId: 'kurosugi_oldgrowth_valley', biomeNameJp: '', riverSpecies: [], lakeSpecies: [], biomeSpecies: [] };
+    }
     const rv = evalMainRiver(wz);
-    const nearRiver = Math.abs(wx - rv.x) < rv.halfWidth + 40.0;
+    const trib = evalClosestTributary(wx, wz);
+    const nearRiver = Math.abs(wx - rv.x) < rv.halfWidth + 40.0
+      || Boolean(trib && trib.idx >= 0 && trib.dist < trib.halfWidth + 32.0);
     const lake = findLakeAt(wx, wz);
     const bInfo = geomorph.getBiomeInfoAt ? geomorph.getBiomeInfoAt(wx, wz) : null;
-    const biomeId = bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
+    const biomeId = bInfo?.biomeId || bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
     const specList = BIOME_SPECIES_MAP.get(biomeId) || [];
     return {
       nearRiver,
       nearLake: Boolean(lake),
       biomeId,
-      biomeNameJp: bInfo?.biome?.nameJp || '',
+      biomeNameJp: bInfo?.biomeJp || bInfo?.biome?.nameJp || '',
       riverSpecies: nearRiver ? RIVER_ECOSYSTEM_20.map((s) => s.nameJp) : [],
       lakeSpecies: lake ? LAKE_ECOSYSTEM_16.map((s) => s.nameJp) : [],
       biomeSpecies: specList.map((s) => s.nameJp),
@@ -994,6 +1049,21 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     };
   }
 
+  function dispose() {
+    wildlifeBatch.geo.dispose();
+    aquaticBatch.geo.dispose();
+    floraBatch.geo.dispose();
+    geoBatch.geo.dispose();
+    wildlifeGeo.dispose();
+    floraGeo.dispose();
+    microGeo.dispose();
+    wildlifeMat.dispose();
+    floraMat.dispose();
+    geoMat.dispose();
+    tileCache.clear();
+    group.clear();
+  }
+
   return {
     group,
     catalog: ECOSYSTEM_CATALOG_100,
@@ -1001,6 +1071,7 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     lakeCatalog: LAKE_ECOSYSTEM_16,
     biomeCatalog: BIOME_SPECIALIST_CATALOG_64,
     update,
+    dispose,
     getActiveEcosystemAt,
     getStats,
   };
