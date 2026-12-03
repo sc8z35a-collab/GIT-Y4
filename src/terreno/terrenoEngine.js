@@ -92,13 +92,25 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   subterranean.update(initPos);
   weather.update(initPos, 0.016, 0.0);
 
+  // Bridge thunder callbacks registered on storm to weather's natural thunderstorm bolts as well
+  if (storm && typeof storm.setThunderCallback === 'function' && weather && typeof weather.setThunderCallback === 'function') {
+    const origStormThunder = storm.setThunderCallback.bind(storm);
+    storm.setThunderCallback = (cb) => {
+      origStormThunder(cb);
+      weather.setThunderCallback(cb);
+    };
+  }
+
   let map2dInstance = null;
   let prevElapsed = 0;
+  const _mergedLocalColliders = [];
+  const _mergedNearColliders = [];
 
   function setTimeOfDay(presetId) {
     if (!ATMOSPHERE_PRESETS[presetId]) return ATMOSPHERE_PRESETS[currentTodId];
     currentTodId = presetId;
     const p = applyAtmospherePresetToUniforms(atmoUniforms, presetId);
+    if (storm && storm.captureBaseAtmosphere) storm.captureBaseAtmosphere();
     if (weather && weather.captureBaseAtmosphere) weather.captureBaseAtmosphere();
     return p;
   }
@@ -121,9 +133,11 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   }
 
   function update(cameraPos, elapsed, flashlightState = null, realPhysState = null) {
-    const dt = Math.max(0.001, Math.min(0.05, elapsed - prevElapsed));
-    prevElapsed = elapsed;
-    atmoUniforms.uTime.value = elapsed;
+    // Guard against teleport/reset calls passing elapsed=0 so shaders & weather never rewind!
+    const safeElapsed = (Number.isFinite(elapsed) && elapsed > 0) ? elapsed : prevElapsed;
+    const dt = Math.max(0.001, Math.min(0.05, safeElapsed - prevElapsed));
+    prevElapsed = safeElapsed;
+    atmoUniforms.uTime.value = safeElapsed;
 
     // Update strict 6m × 6m × 6m Player Dynamic Animation Bubble center every frame!
     if (realPhysState) {
@@ -148,12 +162,12 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       realEngine.update(dt, realPhysState);
     }
 
-    storm.update(cameraPos, dt, elapsed);
-    weather.update(cameraPos, dt, elapsed);
+    storm.update(cameraPos, dt, safeElapsed);
+    weather.update(cameraPos, dt, safeElapsed);
 
     if (!root.visible) return;
 
-    // Deep subterranean optimization: when > 45m underground inside natural caverns, hide surface clipmap/forest/clouds!
+    // Deep subterranean optimization: when underground inside natural caverns, hide surface clipmap/forest/clouds/storm!
     const deepSub = subterranean.isDeepUnderground && subterranean.isDeepUnderground(cameraPos);
     clipmap.group.visible = !deepSub;
     forest.group.visible = !deepSub;
@@ -161,6 +175,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     water.group.visible = !deepSub;
     naturalLocations.group.visible = !deepSub;
     weather.group.visible = !deepSub;
+    if (deepSub) storm.group.visible = false;
 
     if (!deepSub) {
       clipmap.update(cameraPos);
@@ -172,8 +187,30 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   }
 
   function getHeightAtWithLandslides(wx, wz) {
-    const h = geomorph.getTerrainHeightAt(wx, wz);
+    const h = geomorph.getHeightAt(wx, wz);
     return storm.hasActiveLandslides() ? (h + storm.getLandslideHeightAddAt(wx, wz)) : h;
+  }
+
+  function getLocalCollidersWithLandslides() {
+    const base = forest.getLocalColliders();
+    if (!storm.hasActiveLandslides()) return base;
+    const lsCols = storm.getActiveLandslideColliders();
+    if (!lsCols || lsCols.length === 0) return base;
+    _mergedLocalColliders.length = 0;
+    for (let i = 0; i < base.length; i++) _mergedLocalColliders.push(base[i]);
+    for (let i = 0; i < lsCols.length; i++) _mergedLocalColliders.push(lsCols[i]);
+    return _mergedLocalColliders;
+  }
+
+  function getCollidersNearWithLandslides(wx, wz) {
+    const base = forest.getCollidersNear(wx, wz);
+    if (!storm.hasActiveLandslides()) return base;
+    const lsCols = storm.getActiveLandslideColliders();
+    if (!lsCols || lsCols.length === 0) return base;
+    _mergedNearColliders.length = 0;
+    for (let i = 0; i < base.length; i++) _mergedNearColliders.push(base[i]);
+    for (let i = 0; i < lsCols.length; i++) _mergedNearColliders.push(lsCols[i]);
+    return _mergedNearColliders;
   }
 
   function getOrCreateMap2D(callbacks) {
@@ -181,6 +218,22 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       map2dInstance = createTerrenoMap2D(geomorph, callbacks, renderer, forest, ecosystems, weather);
     }
     return map2dInstance;
+  }
+
+  function dispose() {
+    clipmap.dispose?.();
+    water.dispose?.();
+    naturalLocations.dispose?.();
+    forest.dispose?.();
+    ecosystems.dispose?.();
+    subterranean.dispose?.();
+    storm.dispose?.();
+    weather.dispose?.();
+    geomorph.dispose?.();
+    map2dInstance?.dispose?.();
+    map2dInstance = null;
+    scene.remove(root);
+    root.clear();
   }
 
   function getStats() {
@@ -217,7 +270,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       stormIntensity: Math.round(storm.getIntensity() * 100) / 100,
       floodRiseM: Math.round(storm.getFloodRise() * 10) / 10,
       forest: fStats,
-      localColliderCount: forest.getLocalColliders().length,
+      localColliderCount: getLocalCollidersWithLandslides().length,
     };
   }
 
@@ -247,7 +300,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     queryLandformAt: geomorph.queryLandformAt,
     getClosestWaterfallDist: geomorph.getClosestWaterfallDist,
     getHeightAt: getHeightAtWithLandslides,
-    getRawHeightAt: geomorph.getHeightAt,
+    getRawHeightAt: geomorph.getTerrainHeightAt,
     getTerrainHeightAt: geomorph.getTerrainHeightAt,
     getNormalAt: geomorph.getNormalAt,
     getMacroNormalAt: geomorph.getMacroNormalAt,
@@ -258,8 +311,8 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     setWeather: weather.setWeather,
     cycleWeather: weather.cycleWeather,
     getWeatherState: weather.getState,
-    getLocalColliders: forest.getLocalColliders,
-    getCollidersNear: forest.getCollidersNear,
+    getLocalColliders: getLocalCollidersWithLandslides,
+    getCollidersNear: getCollidersNearWithLandslides,
     ensureCollidersAt: forest.ensureCollidersAt,
     setSurfaceSuper,
     setTimeOfDay,
@@ -267,6 +320,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     getTimeOfDay,
     setVisible,
     update,
+    dispose,
     getOrCreateMap2D,
     getStats,
   };

@@ -428,7 +428,7 @@ void main() {
   float layer = aCloudAnchor.w;
   float seed = aCloudShape.z;
   vLayer = layer;
-  vSeed = seed;
+  vSeed = fract(seed * 13.7 + aCloudAnchor.x * 0.00037 + aCloudAnchor.z * 0.00053 + aCloudShape.w * 0.31);
   vLobeBias = aCloudShape.w;
 
   // Domain wraps seamlessly around camera in 3D world space -> clouds truly float at real altitudes forever!
@@ -491,7 +491,8 @@ void main() {
   vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   // Blend slight world-up alignment for broad flat cumulus bases & cirrus sheets so looking from above feels 3D!
   vec3 worldUp = vec3(0.0, 1.0, 0.0);
-  vec3 billboardUp = normalize(mix(camUp, worldUp, layer < 0.5 || layer > 3.5 ? 0.18 : 0.34));
+  vec3 rawUp = mix(camUp, worldUp, layer < 0.5 || layer > 3.5 ? 0.18 : 0.34);
+  vec3 billboardUp = length(rawUp) > 1e-4 ? normalize(rawUp) : worldUp;
 
   float growth = 0.72 + 0.46 * uCloudCoverage + (layer > 2.5 && layer < 3.5 ? uStormTower * 0.42 : 0.0);
   float rx = aCloudShape.x * growth;
@@ -582,14 +583,15 @@ void main() {
   float billow = smoothstep(0.24, 0.76, billowRaw * 0.84 + wispRaw * 0.16);
   float radialDrop = smoothstep(0.0, 1.0, r);
   float density = billow - radialDrop * radialDrop * (vLayer > 3.5 ? 1.15 : 1.08);
-  float eroded = smoothstep(0.05, 0.52, density) * smoothstep(1.0, 0.78, r);
+  float eroded = smoothstep(0.05, 0.52, density) * (1.0 - smoothstep(0.78, 1.0, r));
   float layerAlpha = vLayer < 0.5 ? 0.52 : (vLayer > 3.5 ? 0.34 : 0.90);
   float alpha = eroded * layerAlpha * vVisFade;
   if (alpha < 0.014) discard;
 
   // Physical Beer-Lambert Powder + Dual-Lobe Henyey-Greenstein Silver Lining!
-  vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  vec3 sunDir = normalize(uSunDir);
+  vec3 rawView = vWorldPos - cameraPosition;
+  vec3 viewDir = length(rawView) > 1e-4 ? normalize(rawView) : vec3(0.0, 0.0, -1.0);
+  vec3 sunDir = length(uSunDir) > 1e-4 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
   float cosTheta = dot(viewDir, sunDir);
   float hgFwd = (1.0 - 0.66 * 0.66) / pow(max(0.08, 1.0 + 0.66 * 0.66 - 2.0 * 0.66 * cosTheta), 1.5) * 0.16;
   float hgBack = (1.0 - 0.24 * 0.24) / pow(max(0.12, 1.0 + 0.24 * 0.24 + 2.0 * 0.24 * cosTheta), 1.5) * 0.25;
@@ -604,7 +606,7 @@ void main() {
   float scatter = clamp(mix(beer, beer * powder * 2.15, 0.48) * phase, 0.0, 1.55);
 
   // Silver-lining translucent rim along thin sunlit cloud wisps
-  float silverRim = smoothstep(0.05, 0.44, eroded) * (1.0 - smoothstep(0.38, 0.86, eroded)) * pow(max(0.0, cosTheta), 3.2) * (1.0 - uCloudDarkness * 0.48);
+  float silverRim = smoothstep(0.05, 0.44, eroded) * (1.0 - smoothstep(0.38, 0.86, eroded)) * pow(max(1e-4, cosTheta), 3.2) * (1.0 - uCloudDarkness * 0.48);
 
   // Color synthesis synced to time-of-day (night/dawn/day/dusk) + storm darkening + dust haze + internal lightning!
   vec3 shadowBase = mix(uSkyZenith * 0.68 + uAerialFogColor * 0.34, vec3(0.09, 0.12, 0.17), uCloudDarkness * 0.82);
@@ -641,17 +643,19 @@ void main() {
 const PRECIP_VERT = /* glsl */ `
 precision highp float;
 
-attribute vec3 aSeed;   // [0..1]^3 wrap coords
+attribute vec4 aSeed;   // xyz = [0..1]^3 spatial wrap coords, w = independent [0..1] density/phase seed
 attribute vec2 aQuad;   // [-1..+1, 0..1]
 
 uniform vec3 uCamPos;
 uniform float uTime;
-uniform vec3 uWind;          // xz = wind velocity (m/s), y = gust
+uniform vec3 uWind;              // xz = wind velocity (m/s), y = gust
+uniform vec2 uPrecipWindOffset;  // CPU-integrated wind displacement (wrapped mod 600m)
 uniform float uRainRate;
 uniform float uSnowRate;
 uniform float uHailRate;
 uniform float uDustRate;
-uniform float uFreezingLocalY; // Local Y above which rain physically freezes into swirling snow!
+uniform float uFreezingLocalY;   // Local Y above which rain physically freezes into swirling snow!
+uniform float uSuppressLiquidRain;
 uniform float uLightning;
 
 varying vec2 vQuad;
@@ -676,16 +680,16 @@ void main() {
     return;
   }
 
-  // Determine particle physical phase using local altitude & active weather rates!
+  // Determine particle physical phase using independent aSeed.w & active weather rates!
   float mode = 0.0;
   float activeStrength = uRainRate;
-  if (uDustRate > 0.15) {
+  if (uDustRate > 0.015 && uDustRate >= uSnowRate && uDustRate >= uHailRate && uDustRate >= uRainRate) {
     mode = 3.0;
     activeStrength = uDustRate;
-  } else if (uHailRate > 0.35 && aSeed.z < uHailRate * 0.78) {
+  } else if (uHailRate > 0.015 && aSeed.w < clamp(uHailRate / max(0.015, uHailRate + uRainRate + uSnowRate), 0.15, 0.82)) {
     mode = 2.0;
     activeStrength = uHailRate;
-  } else if (uSnowRate > 0.08) {
+  } else if (uSnowRate > 0.015 && uSnowRate >= uRainRate) {
     mode = 1.0;
     activeStrength = uSnowRate;
   }
@@ -693,30 +697,17 @@ void main() {
   // TERRENO 9.0 Ultra-Lightweight Strict 6m × 6m × 6m Dynamic Precipitation Bubble around player!
   vec3 box = vec3(6.0, 6.0, 6.0);
   float fallSpeed = 23.0 + aSeed.x * 8.0;
+  float windScale = 1.0;
   vec2 driftXZ = uWind.xz;
 
-  // Check if camera/particle altitude is above freezing level -> rain automatically becomes alpine snow!
-  if (mode < 0.5 && (uCamPos.y + (aSeed.y - 0.5) * box.y) > uFreezingLocalY) {
+  // Check if particle altitude is above freezing level -> rain automatically becomes alpine snow!
+  float partApproxY = uCamPos.y + (aSeed.y - 0.5) * box.y;
+  if (mode < 0.5 && partApproxY > uFreezingLocalY) {
     mode = 1.0;
     activeStrength = max(uRainRate, uSnowRate);
   }
-
-  if (mode > 0.5 && mode < 1.5) {
-    // Swirling buoyant 3D snowflakes!
-    fallSpeed = 2.1 + aSeed.x * 1.5;
-    driftXZ = uWind.xz * 0.48 + vec2(sin(uTime * 1.4 + aSeed.z * 25.0), cos(uTime * 1.2 + aSeed.x * 21.0)) * 1.65;
-  } else if (mode > 1.5 && mode < 2.5) {
-    // Fast-falling icy hail pellets!
-    fallSpeed = 30.0 + aSeed.x * 7.0;
-    driftXZ = uWind.xz * 0.85;
-  } else if (mode > 2.5) {
-    // Wind-driven horizontal desert ochre sand & dust motes!
-    fallSpeed = 0.65 + aSeed.x * 0.55;
-    driftXZ = uWind.xz * 0.95;
-  }
-
-  // Thin out particle count proportionally to intensity so light drizzle stays delicate & authentic
-  if (aSeed.z > clamp(activeStrength * 0.85, 0.0, 1.0)) {
+  // Avoid double-drawing liquid rain below freezing level while storm's own rain mesh is active
+  if (mode < 0.5 && uSuppressLiquidRain > 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vAlpha = 0.0;
     vMode = mode;
@@ -728,16 +719,54 @@ void main() {
     return;
   }
 
+  if (mode > 0.5 && mode < 1.5) {
+    // Swirling buoyant 3D snowflakes!
+    fallSpeed = 2.1 + aSeed.x * 1.5;
+    windScale = 0.48;
+    driftXZ = uWind.xz * windScale;
+  } else if (mode > 1.5 && mode < 2.5) {
+    // Fast-falling icy hail pellets!
+    fallSpeed = 30.0 + aSeed.x * 7.0;
+    windScale = 0.85;
+    driftXZ = uWind.xz * windScale;
+  } else if (mode > 2.5) {
+    // Wind-driven horizontal desert ochre sand & dust motes!
+    fallSpeed = 0.65 + aSeed.x * 0.55;
+    windScale = 0.95;
+    driftXZ = uWind.xz * windScale;
+  }
+
+  // Thin out particle count uniformly in 3D using independent aSeed.w (uncorrelated with Z position!)
+  if (aSeed.w > clamp(activeStrength * 0.92, 0.0, 1.0)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vAlpha = 0.0;
+    vMode = mode;
+    vQuad = aQuad;
+    #ifdef USE_LOGDEPTHBUF
+      vFragDepth = 1.0 + gl_Position.w;
+      vIsPerspective = float( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
+    #endif
+    return;
+  }
+
+  vec2 windDisp = uPrecipWindOffset * windScale;
+  if (mode > 0.5 && mode < 1.5) {
+    // Bounded sinusoidal snowflake flutter (never multiplied by uTime!)
+    windDisp += vec2(sin(uTime * 1.4 + aSeed.w * 25.0), cos(uTime * 1.2 + aSeed.x * 21.0)) * 0.42;
+  }
   vec3 worldOffset = vec3(
-    fract(aSeed.x + (driftXZ.x * uTime) / box.x - uCamPos.x / box.x) - 0.5,
-    fract(aSeed.y - (fallSpeed * uTime) / box.y - uCamPos.y / box.y) - 0.5,
-    fract(aSeed.z + (driftXZ.y * uTime) / box.z - uCamPos.z / box.z) - 0.5
+    fract(aSeed.x + windDisp.x / box.x - uCamPos.x / box.x) - 0.5,
+    fract(aSeed.y - mod(fallSpeed * uTime, box.y) / box.y - uCamPos.y / box.y) - 0.5,
+    fract(aSeed.z + windDisp.y / box.z - uCamPos.z / box.z) - 0.5
   ) * box;
 
   vec3 basePos = uCamPos + worldOffset;
-  vec3 toCam = normalize(uCamPos - basePos);
-  vec3 vel = normalize(vec3(driftXZ.x, -fallSpeed, driftXZ.y));
-  vec3 right = normalize(cross(vel, toCam));
+  vec3 rawToCam = uCamPos - basePos;
+  vec3 toCam = length(rawToCam) > 1e-4 ? normalize(rawToCam) : vec3(0.0, 0.0, 1.0);
+  vec3 rawVel = vec3(driftXZ.x, -fallSpeed, driftXZ.y);
+  vec3 vel = length(rawVel) > 1e-4 ? normalize(rawVel) : vec3(0.0, -1.0, 0.0);
+  vec3 rawRight = cross(vel, toCam);
+  vec3 right = length(rawRight) > 1e-4 ? normalize(rawRight) : vec3(1.0, 0.0, 0.0);
   vec3 upAxis = vel;
 
   float pW = 0.008;
@@ -804,17 +833,17 @@ void main() {
   } else if (vMode < 1.5) {
     // Soft luminous 3D snowflake crystal
     if (r2 > 1.0) discard;
-    shape = pow(1.0 - r2, 1.6);
+    shape = pow(max(1e-4, 1.0 - r2), 1.6);
     col = mix(vec3(0.84, 0.90, 0.98), vec3(1.0, 1.0, 1.0), 0.55 + 0.45 * uCloudBrightness);
   } else if (vMode < 2.5) {
     // Hard gleaming ice hail pellet
     if (r2 > 1.0) discard;
-    shape = smoothstep(1.0, 0.25, r2);
+    shape = 1.0 - smoothstep(0.25, 1.0, r2);
     col = vec3(0.88, 0.95, 1.0);
   } else {
     // Soft ochre desert sand/dust mote
     if (r2 > 1.0) discard;
-    shape = pow(1.0 - r2, 2.2);
+    shape = pow(max(1e-4, 1.0 - r2), 2.2);
     col = vec3(0.82, 0.64, 0.42) * (0.45 + 0.55 * uCloudBrightness);
   }
 
@@ -822,6 +851,8 @@ void main() {
   if (a < 0.01) discard;
   gl_FragColor = vec4(col, a);
   #include <logdepthbuf_fragment>
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -862,7 +893,7 @@ varying vec3 vWorldPos;
 vec3 spectralColor(float t) {
   // Smooth physical 7-band rainbow spectrum (violet -> indigo -> blue -> cyan -> green -> yellow -> red)
   vec3 c = vec3(
-    smoothstep(0.45, 0.85, t) + smoothstep(0.18, 0.0, t) * 0.35,
+    smoothstep(0.45, 0.85, t) + (1.0 - smoothstep(0.0, 0.18, t)) * 0.35,
     sin(clamp(t, 0.0, 1.0) * 3.14159265),
     1.0 - smoothstep(0.28, 0.72, t)
   );
@@ -872,16 +903,18 @@ vec3 spectralColor(float t) {
 void main() {
   if (uRainbowStrength > 0.02) {
     // Primary + faint secondary double spectral rainbow arch!
-    float arcFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-    float band1 = smoothstep(0.18, 0.34, vUv.y) * smoothstep(0.68, 0.50, vUv.y);
+    float arcFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+    float band1 = smoothstep(0.18, 0.34, vUv.y) * (1.0 - smoothstep(0.50, 0.68, vUv.y));
     float t1 = clamp((vUv.y - 0.22) / 0.42, 0.0, 1.0);
-    float band2 = smoothstep(0.74, 0.82, vUv.y) * smoothstep(0.98, 0.89, vUv.y) * 0.32;
+    float band2 = smoothstep(0.74, 0.82, vUv.y) * (1.0 - smoothstep(0.89, 0.98, vUv.y)) * 0.32;
     float t2 = 1.0 - clamp((vUv.y - 0.74) / 0.24, 0.0, 1.0);
     vec3 col = spectralColor(t1) * band1 + spectralColor(t2) * band2;
     float a = (band1 * 0.42 + band2 * 0.28) * arcFade * uRainbowStrength;
     if (a < 0.008) discard;
     gl_FragColor = vec4(col, a);
     #include <logdepthbuf_fragment>
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
     return;
   }
 
@@ -893,11 +926,11 @@ void main() {
     float fold2 = sin(u * 34.0 - uTime * 0.52 + fold1 * 2.1);
     float fold3 = sin(u * 78.0 + uTime * 0.85 + fold2 * 1.3);
     float rayStripes = clamp(0.45 + 0.28 * fold1 + 0.20 * fold2 + 0.14 * fold3, 0.0, 1.0);
-    rayStripes = pow(rayStripes, 1.45);
+    rayStripes = pow(max(1e-4, rayStripes), 1.45);
     // Crisp luminous lower aurora ionization rim fading gracefully upward into violet ionosphere!
     float lowerEdge = v + 0.08 * fold1;
-    float vertProfile = smoothstep(0.02, 0.22, lowerEdge) * pow(clamp(1.0 - lowerEdge, 0.0, 1.0), 1.05);
-    float edgeFade = smoothstep(0.0, 0.14, u) * smoothstep(1.0, 0.86, u);
+    float vertProfile = smoothstep(0.02, 0.22, lowerEdge) * pow(max(1e-4, clamp(1.0 - lowerEdge, 0.0, 1.0)), 1.05);
+    float edgeFade = smoothstep(0.0, 0.14, u) * (1.0 - smoothstep(0.86, 1.0, u));
 
     vec3 colLow  = vec3(0.08, 1.00, 0.56); // Oxygen 557.7 nm luminous emerald green
     vec3 colMid  = vec3(0.12, 0.84, 0.98); // High cyan-turquoise transition
@@ -909,6 +942,8 @@ void main() {
     if (a < 0.01) discard;
     gl_FragColor = vec4(col * 1.75, a);
     #include <logdepthbuf_fragment>
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
     return;
   }
 
@@ -953,7 +988,7 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     for (let k = 0; k < 4; k++) {
       const ang = (k / 4) * Math.PI * 2 + seed * 5.0;
       const dist = (0.2 + rng() * 0.8) * 520.0;
-      pushLobe(cx + Math.cos(ang) * dist, cy + (rng() - 0.5) * 65.0, cz + Math.sin(ang) * dist, 0.0, 560 + rng() * 380, 130 + rng() * 90, seed + k * 0.013, (rng() - 0.5) * 0.6);
+      pushLobe(cx + Math.cos(ang) * dist, cy + (rng() - 0.5) * 65.0, cz + Math.sin(ang) * dist, 0.0, 560 + rng() * 380, 130 + rng() * 90, seed, (rng() - 0.5) * 0.6);
     }
   }
 
@@ -968,16 +1003,16 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     for (let k = 0; k < 4; k++) {
       const ang = (k / 4) * Math.PI * 2 + seed * 6.28;
       const d = (240 + rng() * 260) * scale;
-      pushLobe(cx + Math.cos(ang) * d, cy - 35.0 * scale, cz + Math.sin(ang) * d, 1.0, (440 + rng() * 220) * scale, (210 + rng() * 95) * scale, seed + k * 0.007, -0.65);
+      pushLobe(cx + Math.cos(ang) * d, cy - 35.0 * scale, cz + Math.sin(ang) * d, 1.0, (440 + rng() * 220) * scale, (210 + rng() * 95) * scale, seed, -0.65);
     }
     // 3 billowy mid-body lobes
     for (let k = 0; k < 3; k++) {
       const ang = (k / 3) * Math.PI * 2 + seed * 3.1 + 0.5;
       const d = (120 + rng() * 170) * scale;
-      pushLobe(cx + Math.cos(ang) * d, cy + (95 + rng() * 90) * scale, cz + Math.sin(ang) * d, 1.0, (380 + rng() * 190) * scale, (240 + rng() * 110) * scale, seed + (k + 4) * 0.007, 0.25);
+      pushLobe(cx + Math.cos(ang) * d, cy + (95 + rng() * 90) * scale, cz + Math.sin(ang) * d, 1.0, (380 + rng() * 190) * scale, (240 + rng() * 110) * scale, seed, 0.25);
     }
     // 1 luminous cauliflower crown turret
-    pushLobe(cx + (rng() - 0.5) * 140 * scale, cy + (210 + rng() * 120) * scale, cz + (rng() - 0.5) * 140 * scale, 1.0, (310 + rng() * 150) * scale, (250 + rng() * 120) * scale, seed + 0.06, 0.95);
+    pushLobe(cx + (rng() - 0.5) * 140 * scale, cy + (210 + rng() * 120) * scale, cz + (rng() - 0.5) * 140 * scale, 1.0, (310 + rng() * 150) * scale, (250 + rng() * 120) * scale, seed, 0.95);
   }
 
   // Layer 2: Orographic Lenticular & Summit Cap Clouds (12 clusters × 5 lobes = 60 lobes at y = 2,450..3,600m local!)
@@ -989,7 +1024,7 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     for (let k = 0; k < 5; k++) {
       const ang = (k / 5) * Math.PI * 2 + seed * 4.0;
       const d = k === 0 ? 0 : (280 + rng() * 260);
-      pushLobe(cx + Math.cos(ang) * d, cy + (k === 0 ? 75 : -20 + rng() * 45), cz + Math.sin(ang) * d, 2.0, 620 + rng() * 340, 155 + rng() * 85, seed + k * 0.01, k === 0 ? 0.85 : -0.2);
+      pushLobe(cx + Math.cos(ang) * d, cy + (k === 0 ? 75 : -20 + rng() * 45), cz + Math.sin(ang) * d, 2.0, 620 + rng() * 340, 155 + rng() * 85, seed, k === 0 ? 0.85 : -0.2);
     }
   }
 
@@ -1010,7 +1045,7 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
         3.0,
         (hFrac > 0.7 ? 780 : 540) + rng() * 240,
         (hFrac > 0.7 ? 260 : 380) + rng() * 140,
-        seed + k * 0.011,
+        seed,
         hFrac * 2.0 - 1.0,
       );
     }
@@ -1065,14 +1100,14 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
   mesh.name = 'TERRENO_Floating3DVolumetricClouds';
   mesh.frustumCulled = false;
   mesh.renderOrder = 14;
-  return { mesh, mat };
+  return { mesh, mat, geo: instGeo, quadGeo };
 }
 
 function buildPrecipitationVolume(atmoUniforms, count = 3000) {
   const verts = count * 4;
   const tris = count * 2;
   const positions = new Float32Array(verts * 3);
-  const seeds = new Float32Array(verts * 3);
+  const seeds = new Float32Array(verts * 4);
   const quads = new Float32Array(verts * 2);
   const indices = new Uint32Array(tris * 3);
 
@@ -1083,13 +1118,14 @@ function buildPrecipitationVolume(atmoUniforms, count = 3000) {
   };
   const corners = [[-1, 0], [1, 0], [1, 1], [-1, 1]];
   for (let i = 0; i < count; i++) {
-    const sx = rng(), sy = rng(), sz = rng();
+    const sx = rng(), sy = rng(), sz = rng(), sw = rng();
     const v0 = i * 4;
     for (let k = 0; k < 4; k++) {
       const vi = v0 + k;
-      seeds[vi * 3] = sx;
-      seeds[vi * 3 + 1] = sy;
-      seeds[vi * 3 + 2] = sz;
+      seeds[vi * 4] = sx;
+      seeds[vi * 4 + 1] = sy;
+      seeds[vi * 4 + 2] = sz;
+      seeds[vi * 4 + 3] = sw;
       quads[vi * 2] = corners[k][0];
       quads[vi * 2 + 1] = corners[k][1];
     }
@@ -1104,7 +1140,7 @@ function buildPrecipitationVolume(atmoUniforms, count = 3000) {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
   geo.setAttribute('aQuad', new THREE.BufferAttribute(quads, 2));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
 
@@ -1115,11 +1151,13 @@ function buildPrecipitationVolume(atmoUniforms, count = 3000) {
       uCamPos: { value: new THREE.Vector3() },
       uTime: atmoUniforms.uTime,
       uWind: atmoUniforms.uWeatherWind,
+      uPrecipWindOffset: { value: new THREE.Vector2(0, 0) },
       uRainRate: { value: 0.0 },
       uSnowRate: { value: 0.0 },
       uHailRate: { value: 0.0 },
       uDustRate: { value: 0.0 },
       uFreezingLocalY: { value: 2630.0 },
+      uSuppressLiquidRain: { value: 0.0 },
       uLightning: atmoUniforms.uWeatherLightning,
       uSunColor: atmoUniforms.uSunColor,
       uCloudBrightness: atmoUniforms.uCloudBrightness,
@@ -1134,7 +1172,7 @@ function buildPrecipitationVolume(atmoUniforms, count = 3000) {
   mesh.frustumCulled = false;
   mesh.visible = false;
   mesh.renderOrder = 24;
-  return { mesh, mat };
+  return { mesh, mat, geo };
 }
 
 function buildSkyPhenomenaMesh(microNoiseTexture, atmoUniforms) {
@@ -1192,7 +1230,7 @@ function buildSkyPhenomenaMesh(microNoiseTexture, atmoUniforms) {
   mesh.frustumCulled = false;
   mesh.visible = false;
   mesh.renderOrder = 15;
-  return { mesh, mat };
+  return { mesh, mat, geo };
 }
 
 export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
@@ -1283,14 +1321,12 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
 
   let windOffsetX = 0.0;
   let windOffsetZ = 0.0;
+  let precipWindOffX = 0.0;
+  let precipWindOffZ = 0.0;
   const _tmpCol = new THREE.Color();
+  const _dustCol = new THREE.Color(0.74, 0.54, 0.34);
 
-  function setWeather(id, instant = false) {
-    if (id === 'auto') {
-      autoCycle = true;
-      autoCycleTimer = 120.0;
-      return getState(0);
-    }
+  function applyWeatherPreset(id, instant = false) {
     const p = WEATHER_BY_ID.get(id);
     if (!p) return getState(0);
     currentId = p.id;
@@ -1308,7 +1344,7 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
       state.sunMult = p.sunMult;
       state.hemiMult = p.hemiMult;
       state.windSpeedMs = p.windSpeedMs;
-      state.windDirRad = (p.windDirDeg * Math.PI) / 180.0;
+      state.windDirRad = ((p.windDirDeg % 360 + 360) % 360) * Math.PI / 180.0;
       state.seaLevelTempC = p.seaLevelTempC;
       state.freezingLevelM = p.freezingLevelM;
       state.pressureHpa = p.pressureHpa;
@@ -1331,11 +1367,22 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     return getState(0);
   }
 
+  function setWeather(id, instant = false) {
+    if (id === 'auto') {
+      autoCycle = true;
+      autoCycleTimer = 120.0;
+      return getState(0);
+    }
+    if (!WEATHER_BY_ID.has(id)) return getState(0);
+    autoCycle = false;
+    return applyWeatherPreset(id, instant);
+  }
+
   function cycleWeather(instant = false) {
     const idx = WEATHER_TYPES.findIndex((w) => w.id === currentId);
     const next = WEATHER_TYPES[(idx + 1) % WEATHER_TYPES.length];
     autoCycle = false;
-    return setWeather(next.id, instant);
+    return applyWeatherPreset(next.id, instant);
   }
 
   function setAutoCycle(enabled) {
@@ -1371,18 +1418,21 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
   let autoStep = 1;
 
   function update(cameraPos, dt, elapsed) {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
+    const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
+
     if (autoCycle) {
-      autoCycleTimer -= dt;
+      autoCycleTimer -= safeDt;
       if (autoCycleTimer <= 0) {
         autoStep = (autoStep + 1) % AUTO_SEQUENCE.length;
-        setWeather(AUTO_SEQUENCE[autoStep], false);
+        applyWeatherPreset(AUTO_SEQUENCE[autoStep], false);
         autoCycleTimer = 140.0 + Math.random() * 90.0;
       }
     }
 
     const p = targetPreset;
-    const k = Math.min(1.0, dt * 0.45);
-    const kSlow = Math.min(1.0, dt * 0.22);
+    const k = Math.min(1.0, safeDt * 0.45);
+    const kSlow = Math.min(1.0, safeDt * 0.22);
 
     state.cloudCoverage += (p.cloudCoverage - state.cloudCoverage) * k;
     state.cloudDarkness += (p.cloudDarkness - state.cloudDarkness) * k;
@@ -1398,6 +1448,7 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     state.windSpeedMs += (p.windSpeedMs - state.windSpeedMs) * k;
     const targetDir = (p.windDirDeg * Math.PI) / 180.0;
     state.windDirRad += Math.atan2(Math.sin(targetDir - state.windDirRad), Math.cos(targetDir - state.windDirRad)) * k;
+    state.windDirRad = ((state.windDirRad % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     state.seaLevelTempC += (p.seaLevelTempC - state.seaLevelTempC) * kSlow;
     state.freezingLevelM += (p.freezingLevelM - state.freezingLevelM) * kSlow;
     state.pressureHpa += (p.pressureHpa - state.pressureHpa) * kSlow;
@@ -1412,21 +1463,26 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     state.skyTintB += (p.skyTint[2] - state.skyTintB) * k;
 
     // Gusting real wind vector (drifts 3D clouds, bends forest canopy, slants rain/snow!)
-    const gust = 1.0 + Math.sin(elapsed * 0.72) * 0.24 + Math.cos(elapsed * 1.85) * 0.14;
+    const gust = 1.0 + Math.sin(safeElapsed * 0.72) * 0.24 + Math.cos(safeElapsed * 1.85) * 0.14;
     const wx = Math.cos(state.windDirRad) * state.windSpeedMs * gust;
     const wz = Math.sin(state.windDirRad) * state.windSpeedMs * gust;
-    windOffsetX += wx * dt * 2.8;
-    windOffsetZ += wz * dt * 2.8;
+    windOffsetX += wx * safeDt * 2.8;
+    windOffsetZ += wz * safeDt * 2.8;
+    // Integrate precipitation wind offset incrementally (modulo 600m is an exact integer period for all 4 wind scales!)
+    precipWindOffX = ((precipWindOffX + wx * safeDt) % 600.0 + 600.0) % 600.0;
+    precipWindOffZ = ((precipWindOffZ + wz * safeDt) % 600.0 + 600.0) % 600.0;
 
-    // Lightning cadence during active thunderstorms / hail squalls
-    if (state.lightningRate > 0.05 && cameraPos) {
-      state.nextBoltSec -= dt;
+    const stormActive = Boolean(storm && storm.getIntensity() > 0.02);
+
+    // Lightning cadence during non-storm hail/squalls (avoid duplicate bolts while storm system runs its own lightning)
+    if (state.lightningRate > 0.05 && !stormActive && cameraPos) {
+      state.nextBoltSec -= safeDt;
       if (state.nextBoltSec <= 0) {
         triggerLightning(cameraPos);
         state.nextBoltSec = (3.0 + Math.random() * 6.5) / Math.max(0.25, state.lightningRate);
       }
     }
-    state.lightningFlash = Math.max(0.0, state.lightningFlash - dt * 4.5);
+    state.lightningFlash = Math.max(0.0, state.lightningFlash - safeDt * 4.5);
     if (state.lightningFlash > 0.06) {
       boltLine.visible = true;
       boltMat.opacity = state.lightningFlash * 0.95;
@@ -1444,7 +1500,6 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     atmoUniforms.uWeatherDust.value = state.dustRate;
 
     // Modulate shared atmosphere smoothly (only when storm isn't overriding directly)
-    const stormActive = storm && storm.getIntensity() > 0.02;
     if (!stormActive) {
       const lBoost = state.lightningFlash * 2.1;
       atmoUniforms.uSunIntensity.value = baseAtmo.sunIntensity * state.sunMult + lBoost;
@@ -1459,10 +1514,9 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
       atmoUniforms.uValleyFogColor.value.copy(baseAtmo.valleyFogColor).multiply(_tmpCol);
       atmoUniforms.uAerialFogColor.value.copy(baseAtmo.aerialFogColor).multiply(_tmpCol);
       if (state.dustRate > 0.05) {
-        const dustCol = new THREE.Color(0.74, 0.54, 0.34);
-        atmoUniforms.uValleyFogColor.value.lerp(dustCol, state.dustRate * 0.58);
-        atmoUniforms.uAerialFogColor.value.lerp(dustCol, state.dustRate * 0.55);
-        atmoUniforms.uSkyHorizon.value.lerp(dustCol, state.dustRate * 0.45);
+        atmoUniforms.uValleyFogColor.value.lerp(_dustCol, state.dustRate * 0.58);
+        atmoUniforms.uAerialFogColor.value.lerp(_dustCol, state.dustRate * 0.55);
+        atmoUniforms.uSkyHorizon.value.lerp(_dustCol, state.dustRate * 0.45);
       }
     }
 
@@ -1472,17 +1526,21 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     clouds.mat.uniforms.uValleyMist.value = state.valleyMist;
     clouds.mat.uniforms.uCloudDarkness.value = state.cloudDarkness;
 
-    // Update GPU Precipitation Volume (avoid double-drawing rain when storm's own rain mesh is active!)
-    const effRain = stormActive ? 0.0 : state.rainRate;
+    // Update GPU Precipitation Volume (preserve alpine freezing-level snow even during active storm!)
+    const freezingLocalY = state.freezingLevelM - TERRENO_WORLD.baseElevationASL;
+    const aboveFreezeZone = Boolean(cameraPos && (cameraPos.y + 3.0) > freezingLocalY);
+    const effRain = (!stormActive || aboveFreezeZone) ? state.rainRate : 0.0;
     const anyPrecip = effRain > 0.015 || state.snowRate > 0.015 || state.hailRate > 0.015 || state.dustRate > 0.015;
     precip.mesh.visible = anyPrecip;
     if (anyPrecip && cameraPos) {
       precip.mat.uniforms.uCamPos.value.copy(cameraPos);
+      precip.mat.uniforms.uPrecipWindOffset.value.set(precipWindOffX, precipWindOffZ);
       precip.mat.uniforms.uRainRate.value = effRain;
       precip.mat.uniforms.uSnowRate.value = state.snowRate;
       precip.mat.uniforms.uHailRate.value = state.hailRate;
       precip.mat.uniforms.uDustRate.value = state.dustRate;
-      precip.mat.uniforms.uFreezingLocalY.value = state.freezingLevelM - TERRENO_WORLD.baseElevationASL;
+      precip.mat.uniforms.uFreezingLocalY.value = freezingLocalY;
+      precip.mat.uniforms.uSuppressLiquidRain.value = stormActive ? 1.0 : 0.0;
     }
 
     // Update 3D Spectral Rainbow Arch / Volumetric Aurora Borealis Curtain
@@ -1506,7 +1564,8 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
   }
 
   function getState(localY = 0) {
-    const asl = TERRENO_WORLD.baseElevationASL + localY;
+    const safeLocalY = Number.isFinite(localY) ? localY : 0;
+    const asl = TERRENO_WORLD.baseElevationASL + safeLocalY;
     const localTempC = Math.round((state.seaLevelTempC - (asl / 1000.0) * 6.5) * 10) / 10;
     const freezingAtAlt = asl >= state.freezingLevelM;
     return {
@@ -1520,7 +1579,7 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
       pressureHpa: Math.round(state.pressureHpa),
       humidityPct: Math.round(state.humidity * 100),
       windSpeedMs: Math.round(state.windSpeedMs * 10) / 10,
-      windDirDeg: Math.round(((state.windDirRad * 180) / Math.PI + 360) % 360),
+      windDirDeg: Math.round((((state.windDirRad * 180) / Math.PI) % 360 + 360) % 360) % 360,
       cloudCoveragePct: Math.round(state.cloudCoverage * 100),
       wetness: Math.round(state.wetness * 100) / 100,
       snowAccum: Math.round(state.snowAccum * 100) / 100,
@@ -1536,6 +1595,19 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     };
   }
 
+  function dispose() {
+    clouds.geo.dispose();
+    clouds.quadGeo.dispose();
+    clouds.mat.dispose();
+    precip.geo.dispose();
+    precip.mat.dispose();
+    phenom.geo.dispose();
+    phenom.mat.dispose();
+    boltGeo.dispose();
+    boltMat.dispose();
+    group.clear();
+  }
+
   return {
     group,
     catalog: WEATHER_TYPES,
@@ -1548,5 +1620,6 @@ export function createTerrenoWeatherClouds(geomorph, atmoUniforms, storm) {
     getWeatherId: () => currentId,
     isAutoCycle: () => autoCycle,
     update,
+    dispose,
   };
 }

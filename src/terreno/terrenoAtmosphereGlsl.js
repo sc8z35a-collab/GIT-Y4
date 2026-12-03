@@ -41,7 +41,7 @@ export function createSharedAtmosphereUniforms(initialPresetId = 'night', geomor
     uAtmoHorizonMap: { value: geomorph ? geomorph.horizonTexture : null },
     uAtmoWorldMin: { value: new THREE.Vector2(TERRENO_WORLD.minX, TERRENO_WORLD.minZ) },
     uAtmoWorldSize: { value: new THREE.Vector2(TERRENO_WORLD.width, TERRENO_WORLD.depth) },
-    uAtmoAtlasSize: { value: new THREE.Vector2(geomorph ? geomorph.W : 512, geomorph ? geomorph.H : 1536) },
+    uAtmoAtlasSize: { value: new THREE.Vector2(geomorph ? (geomorph.ecoW || geomorph.W) : 256, geomorph ? (geomorph.ecoH || geomorph.H) : 256) },
     // Player flashlight cone (for seamless night exploration outdoors!)
     uFlashPos: { value: new THREE.Vector3(0, -999, 0) },
     uFlashDir: { value: new THREE.Vector3(0, 0, -1) },
@@ -176,27 +176,40 @@ float evalKomorebiDapple(vec3 worldPos, float canopyDensity, vec3 sunDir, float 
   return mix(1.0, dapple, activeCanopy * 0.86);
 }
 
+// Exact piecewise-clamped analytical integral of exp(-clamp(B*(y-base), -3.5, 22.0)) along view ray.
+// Eliminates the 0% -> 100% eye-level scanline collapse in deep -800m abyssal rifts (B*y < -3.5).
+float evalValleyFogOpticalDepth(float dist, float camY, float worldY) {
+  float B = max(uValleyFogFalloff, 0.0005);
+  float u0 = B * (camY - uValleyFogBaseY);
+  float u1 = B * (worldY - uValleyFogBaseY);
+  float a = min(u0, u1);
+  float b = max(u0, u1);
+  float span = b - a;
+  float avgDens;
+  if (span < 0.002) {
+    avgDens = exp(-clamp(0.5 * (a + b), -3.5, 22.0));
+  } else {
+    float lowLen = max(0.0, min(b, -3.5) - a);
+    float m0 = clamp(a, -3.5, 22.0);
+    float m1 = clamp(b, -3.5, 22.0);
+    float hiLen = max(0.0, b - max(a, 22.0));
+    float integral = lowLen * 33.11545196 + (exp(-m0) - exp(-m1)) + hiLen * 2.78946809e-10;
+    avgDens = integral / span;
+  }
+  return clamp(uValleyFogDensity * dist * avgDens, 0.0, 12.0);
+}
+
 // Exact Analytical Exponential Height-Fog + 5-Step Horizon-Shadowed Volumetric Sea-of-Clouds (雲海) & God-Rays!
 vec3 applyTerrenoAtmosphere(vec3 surfaceCol, vec3 worldPos, vec3 camPos) {
   vec3 toFrag = worldPos - camPos;
   float dist = length(toFrag);
   vec3 rayDir = toFrag / max(dist, 0.0001);
-  vec3 sunDir = normalize(uSunDir);
+  float sunLen = length(uSunDir);
+  vec3 sunDir = sunLen > 1e-4 ? (uSunDir / sunLen) : vec3(0.0, 1.0, 0.0);
 
   // 1. Exact Analytical Exponential Height-Fog Integral baseline
   float B = max(uValleyFogFalloff, 0.0005);
-  float y0 = camPos.y - uValleyFogBaseY;
-  float y1 = worldPos.y - uValleyFogBaseY;
-  float dy = y1 - y0;
-  float e0 = exp(-clamp(B * y0, -3.5, 22.0));
-  float e1 = exp(-clamp(B * y1, -3.5, 22.0));
-  float tauValley;
-  if (abs(B * dy) > 0.002) {
-    tauValley = uValleyFogDensity * dist * (e0 - e1) / (B * dy);
-  } else {
-    tauValley = uValleyFogDensity * dist * 0.5 * (e0 + e1);
-  }
-  tauValley = clamp(tauValley, 0.0, 12.0);
+  float tauValley = evalValleyFogOpticalDepth(dist, camPos.y, worldPos.y);
   float valleyFog = 1.0 - exp(-tauValley);
 
   // 2. Long-range Rayleigh Blue Mountain Aerial Perspective (遠山霞 across 2km..19km ridges!)
@@ -205,9 +218,11 @@ vec3 applyTerrenoAtmosphere(vec3 surfaceCol, vec3 worldPos, vec3 camPos) {
   float tauAerial = uAerialDensity * dist * altThin;
   float aerialFog = 1.0 - exp(-clamp(tauAerial, 0.0, 8.0));
 
-  // 3. Forward Henyey-Greenstein Dual-Lobe Mie Scattering
+  // 3. Forward Henyey-Greenstein Dual-Lobe Mie Scattering (NaN-safe for cosTheta == 0)
   float cosTheta = max(0.0, dot(rayDir, sunDir));
-  float miePhase = pow(cosTheta, 4.5) * 0.58 + pow(cosTheta, 24.0) * 0.62;
+  float miePhase = cosTheta > 1e-4
+    ? (pow(cosTheta, 4.5) * 0.58 + pow(cosTheta, 24.0) * 0.62)
+    : 0.0;
   vec3 mieTint = uSkyGlow * (miePhase * uMieStrength);
 
   // 4. BREAKTHROUGH TR-VOLUMETRIC-ATMO: 5-Step Horizon-Map Volumetric Sea-of-Clouds & God-Ray March!
@@ -273,25 +288,20 @@ vec3 applyTerrenoAtmosphereFast(vec3 surfaceCol, vec3 worldPos, vec3 camPos) {
   vec3 toFrag = worldPos - camPos;
   float dist = length(toFrag);
   vec3 rayDir = toFrag / max(dist, 0.0001);
-  vec3 sunDir = normalize(uSunDir);
+  float sunLen = length(uSunDir);
+  vec3 sunDir = sunLen > 1e-4 ? (uSunDir / sunLen) : vec3(0.0, 1.0, 0.0);
 
-  float B = max(uValleyFogFalloff, 0.0005);
-  float y0 = camPos.y - uValleyFogBaseY;
-  float y1 = worldPos.y - uValleyFogBaseY;
-  float dy = y1 - y0;
-  float e0 = exp(-clamp(B * y0, -3.5, 22.0));
-  float e1 = exp(-clamp(B * y1, -3.5, 22.0));
-  float tauValley = abs(B * dy) > 0.002
-    ? uValleyFogDensity * dist * (e0 - e1) / (B * dy)
-    : uValleyFogDensity * dist * 0.5 * (e0 + e1);
-  float valleyFog = 1.0 - exp(-clamp(tauValley, 0.0, 12.0));
+  float tauValley = evalValleyFogOpticalDepth(dist, camPos.y, worldPos.y);
+  float valleyFog = 1.0 - exp(-tauValley);
 
   float avgAlt = max(0.0, 0.5 * (camPos.y + worldPos.y));
   float tauAerial = uAerialDensity * dist * exp(-avgAlt * 0.00052);
   float aerialFog = 1.0 - exp(-clamp(tauAerial, 0.0, 8.0));
 
   float cosTheta = max(0.0, dot(rayDir, sunDir));
-  float miePhase = pow(cosTheta, 4.5) * 0.58 + pow(cosTheta, 24.0) * 0.62;
+  float miePhase = cosTheta > 1e-4
+    ? (pow(cosTheta, 4.5) * 0.58 + pow(cosTheta, 24.0) * 0.62)
+    : 0.0;
   vec3 mieTint = uSkyGlow * (miePhase * uMieStrength);
 
   float sunVis = 0.72;
@@ -320,7 +330,9 @@ vec3 evalTerrenoFlashlight(vec3 worldPos, vec3 N, vec3 albedo) {
   float d = length(L);
   if (d > 58.0) return vec3(0.0);
   vec3 lDir = L / max(d, 0.001);
-  float spotCos = dot(-lDir, normalize(uFlashDir));
+  float fLen = length(uFlashDir);
+  vec3 fDir = fLen > 1e-4 ? (uFlashDir / fLen) : vec3(0.0, 0.0, -1.0);
+  float spotCos = dot(-lDir, fDir);
   float cone = smoothstep(0.76, 0.94, spotCos);
   float atten = 1.0 / (1.0 + 0.025 * d + 0.0065 * d * d);
   float ndl = max(0.0, dot(N, lDir));

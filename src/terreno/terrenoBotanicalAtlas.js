@@ -86,35 +86,85 @@ function dilateTransparentRgbFast(imageData) {
   const { width: w, height: h, data } = imageData;
   const total = w * h;
   const srcA = new Uint8Array(total);
-  // Pre-fill transparent pixels with soft natural canopy pigment (0 dark mip halos!)
-  for (let i = 0; i < total; i++) {
-    const o4 = i << 2;
-    if (data[o4 + 3] > 20) {
-      srcA[i] = 1;
-    } else {
-      data[o4] = 92;
-      data[o4 + 1] = 128;
-      data[o4 + 2] = 68;
+
+  // Compute exact per-subcell average opaque RGB across the 8×8 sub-grid (covers all 16 flora cells + 4 understory sub-cells!)
+  // Eliminates green mipmap halos on pink Sakura, gold Ginkgo, crimson Maple, lilac Wisteria & scarlet Rowan!
+  const GRID = 8;
+  const cellR = new Float64Array(GRID * GRID);
+  const cellG = new Float64Array(GRID * GRID);
+  const cellB = new Float64Array(GRID * GRID);
+  const cellN = new Uint32Array(GRID * GRID);
+  const invW = GRID / w;
+  const invH = GRID / h;
+
+  for (let y = 0; y < h; y++) {
+    const cy = Math.min(GRID - 1, (y * invH) | 0);
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const idx = row + x;
+      const o4 = idx << 2;
+      if (data[o4 + 3] > 20) {
+        srcA[idx] = 1;
+        const ci = cy * GRID + Math.min(GRID - 1, (x * invW) | 0);
+        cellR[ci] += data[o4];
+        cellG[ci] += data[o4 + 1];
+        cellB[ci] += data[o4 + 2];
+        cellN[ci]++;
+      }
     }
   }
-  // Single fast 4-neighbor RGB frontier bleed right around opaque leaf silhouettes
-  for (let y = 1; y < h - 1; y++) {
+
+  const avgR = new Uint8Array(GRID * GRID);
+  const avgG = new Uint8Array(GRID * GRID);
+  const avgB = new Uint8Array(GRID * GRID);
+  for (let ci = 0; ci < GRID * GRID; ci++) {
+    if (cellN[ci] > 0) {
+      avgR[ci] = Math.round(cellR[ci] / cellN[ci]);
+      avgG[ci] = Math.round(cellG[ci] / cellN[ci]);
+      avgB[ci] = Math.round(cellB[ci] / cellN[ci]);
+    } else {
+      avgR[ci] = 92; avgG[ci] = 128; avgB[ci] = 68;
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    const cy = Math.min(GRID - 1, (y * invH) | 0);
     const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
+    for (let x = 0; x < w; x++) {
       const idx = row + x;
       if (srcA[idx]) continue;
-      const n0 = idx - 1, n1 = idx + 1, n2 = idx - w, n3 = idx + w;
-      if ((srcA[n0] | srcA[n1] | srcA[n2] | srcA[n3]) === 0) continue;
-      let rS = 0, gS = 0, bS = 0, cnt = 0;
-      if (srcA[n0]) { const p = n0 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-      if (srcA[n1]) { const p = n1 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-      if (srcA[n2]) { const p = n2 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
-      if (srcA[n3]) { const p = n3 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+      const ci = cy * GRID + Math.min(GRID - 1, (x * invW) | 0);
       const o4 = idx << 2;
-      data[o4] = (rS / cnt) | 0;
-      data[o4 + 1] = (gS / cnt) | 0;
-      data[o4 + 2] = (bS / cnt) | 0;
+      data[o4] = avgR[ci];
+      data[o4 + 1] = avgG[ci];
+      data[o4 + 2] = avgB[ci];
     }
+  }
+
+  // 2-pass 4-neighbor RGB frontier bleed right around opaque silhouettes (staying inside cell bounds!)
+  const filled = new Uint8Array(srcA);
+  for (let pass = 0; pass < 2; pass++) {
+    const nextFilled = new Uint8Array(filled);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        if (filled[idx]) continue;
+        const n0 = idx - 1, n1 = idx + 1, n2 = idx - w, n3 = idx + w;
+        if ((filled[n0] | filled[n1] | filled[n2] | filled[n3]) === 0) continue;
+        let rS = 0, gS = 0, bS = 0, cnt = 0;
+        if (filled[n0]) { const p = n0 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n1]) { const p = n1 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n2]) { const p = n2 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        if (filled[n3]) { const p = n3 << 2; rS += data[p]; gS += data[p + 1]; bS += data[p + 2]; cnt++; }
+        const o4 = idx << 2;
+        data[o4] = (rS / cnt) | 0;
+        data[o4 + 1] = (gS / cnt) | 0;
+        data[o4 + 2] = (bS / cnt) | 0;
+        nextFilled[idx] = 1;
+      }
+    }
+    filled.set(nextFilled);
   }
 }
 
@@ -879,11 +929,8 @@ function createPeriodicBarkSampler(rng) {
 export function getBotanicalBarkTexture() {
   if (cachedBarkTexture) return cachedBarkTexture;
   const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size; canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const d = img.data;
+  // Use direct unpremultiplied DataTexture so Canvas2D premultiplied alpha never destroys dark furrow RGB!
+  const d = new Uint8Array(size * size * 4);
   const rng = makePrng(7788991);
   const { makeGrid, sampleP } = createPeriodicBarkSampler(rng);
   const g1 = makeGrid(24, 6), g2 = makeGrid(48, 12), g3 = makeGrid(96, 24), g4 = makeGrid(16, 16);
@@ -904,10 +951,9 @@ export function getBotanicalBarkTexture() {
       d[idx + 3] = Math.min(255, (furrow * 255) | 0);
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.DataTexture(d, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
-  tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 4; tex.colorSpace = THREE.NoColorSpace; tex.needsUpdate = true;
   cachedBarkTexture = tex;
   return tex;
@@ -944,11 +990,8 @@ export function getBirchBarkTexture() {
 export function getPineBarkTexture() {
   if (cachedPineBarkTexture) return cachedPineBarkTexture;
   const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size; canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const d = img.data;
+  // Direct unpremultiplied DataTexture prevents Canvas2D premultiplied alpha from corrupting bark fissure RGB!
+  const d = new Uint8Array(size * size * 4);
   const rng = makePrng(9911447);
   const { makeGrid, sampleP } = createPeriodicBarkSampler(rng);
   const g1 = makeGrid(14, 18), g2 = makeGrid(28, 36), g3 = makeGrid(64, 64);
@@ -968,10 +1011,9 @@ export function getPineBarkTexture() {
       d[idx + 3] = Math.min(255, (scaleH * 255) | 0);
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.DataTexture(d, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
-  tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 4; tex.colorSpace = THREE.NoColorSpace; tex.needsUpdate = true;
   cachedPineBarkTexture = tex;
   return tex;
@@ -1024,4 +1066,13 @@ export function getSakuraBarkTexture() {
   tex.anisotropy = 4; tex.colorSpace = THREE.NoColorSpace; tex.needsUpdate = true;
   cachedSakuraBark = tex;
   return tex;
+}
+
+export function disposeBotanicalAtlases() {
+  if (cachedMasterAtlas) { cachedMasterAtlas.dispose(); cachedMasterAtlas = null; }
+  if (cachedBarkTexture) { cachedBarkTexture.dispose(); cachedBarkTexture = null; }
+  if (cachedBirchBarkTexture) { cachedBirchBarkTexture.dispose(); cachedBirchBarkTexture = null; }
+  if (cachedPineBarkTexture) { cachedPineBarkTexture.dispose(); cachedPineBarkTexture = null; }
+  if (cachedBambooBark) { cachedBambooBark.dispose(); cachedBambooBark = null; }
+  if (cachedSakuraBark) { cachedSakuraBark.dispose(); cachedSakuraBark = null; }
 }

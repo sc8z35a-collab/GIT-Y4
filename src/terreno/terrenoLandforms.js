@@ -11,6 +11,7 @@ import {
   GEOLOGY_BY_ID,
   evalGeologicalProvinces,
   runContinuousGeologyEngine,
+  finalizeEmergentWaterBasins,
 } from './terrenoGeologyEngine.js';
 
 export const ALL_LANDFORMS_210 = GEOLOGY_PROCESS_CATALOG_210;
@@ -33,6 +34,7 @@ export {
   GEOLOGY_BY_ID,
   evalGeologicalProvinces,
   runContinuousGeologyEngine,
+  finalizeEmergentWaterBasins,
 };
 
 let activeGeology = null;
@@ -46,7 +48,7 @@ export function getActiveGeologyEngineState() {
 }
 
 export function queryLandformAt(wx, wz, extraMargin = 0) {
-  if (!activeGeology) return null;
+  if (!activeGeology || !Number.isFinite(wx) || !Number.isFinite(wz)) return null;
   const { features, dominantKindId, W, H, minX, minZ, worldW, worldD } = activeGeology;
 
   const fx = ((wx - minX) / worldW) * (W - 1);
@@ -57,16 +59,22 @@ export function queryLandformAt(wx, wz, extraMargin = 0) {
   if (kindIdx > 0) {
     const meta = GEOLOGY_BY_INDEX.get(kindIdx);
     if (meta) {
-      let bestDist = 180;
-      for (let i = 0; i < features.length; i++) {
-        const f = features[i];
-        if (f.kindIndex !== kindIdx) continue;
-        const d = Math.hypot(wx - f.x, wz - f.z);
-        if (d < bestDist) bestDist = d;
+      let bestDist = Infinity;
+      let bestFeat = null;
+      if (features) {
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          if (f.kindIndex !== kindIdx) continue;
+          const d = Math.hypot(wx - f.x, wz - f.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestFeat = f;
+          }
+        }
       }
       return {
-        landform: { ...meta, radius: 420 },
-        dist: bestDist,
+        landform: bestFeat || { ...meta, x: wx, z: wz, radius: 420 },
+        dist: Number.isFinite(bestDist) ? bestDist : 0,
       };
     }
   }
@@ -76,6 +84,7 @@ export function queryLandformAt(wx, wz, extraMargin = 0) {
     let bestDist = Infinity;
     for (let i = 0; i < features.length; i++) {
       const f = features[i];
+      if (f.isSubterranean) continue;
       const r = f.radius + extraMargin;
       const dx = wx - f.x;
       const dz = wz - f.z;
