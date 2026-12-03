@@ -298,93 +298,105 @@ export class ArchitecturalBlueprint2D {
     const sameSheet = poseSheet === this.activeFloor;
     this.camGroup.setAttribute('opacity', sameSheet ? '1' : '0.24');
 
-    let mapX = pose.x;
-    let mapZ = pose.z;
+    let mapX = Number.isFinite(pose.x) ? pose.x : 0;
+    let mapZ = Number.isFinite(pose.z) ? pose.z : 0;
+    let vehYaw = 0;
     if (isNullHangarSheet) {
-      mapX = pose.x - NULL_EREA.originX + 23.5;
-      mapZ = pose.z - NULL_EREA.originZ + 27.0;
+      mapX = mapX - NULL_EREA.originX + 23.5;
+      mapZ = mapZ - NULL_EREA.originZ + 27.0;
     } else if (isAirshipK11Sheet) {
+      if (pose.k11Pose && Number.isFinite(pose.k11Pose.yaw)) vehYaw = pose.k11Pose.yaw;
       if (pose.building === 'k11' && pose.localX !== undefined) {
         mapX = pose.localX;
         mapZ = pose.localZ;
       } else if (pose.k11Pose) {
         const kp = pose.k11Pose;
-        const dx = pose.x - kp.cx;
-        const dz = pose.z - kp.cz;
+        const dx = mapX - kp.cx;
+        const dz = mapZ - kp.cz;
         const c = Math.cos(kp.yaw);
         const s = Math.sin(kp.yaw);
         mapX = dx * c - dz * s + AIRSHIP_K11.cabin.outerWidth * 0.5;
         mapZ = dx * s + dz * c + AIRSHIP_K11.cabin.outerLength * 0.5;
       }
     } else if (isGarageSheet) {
-      mapX = pose.x - GARAGE.originX;
-      mapZ = pose.z - GARAGE.originZ;
+      mapX -= GARAGE.originX;
+      mapZ -= GARAGE.originZ;
     } else if (isArmorSheet) {
+      if (pose.armorPose && Number.isFinite(pose.armorPose.yaw)) vehYaw = pose.armorPose.yaw;
       if (pose.building === 'armor' && pose.localX !== undefined) {
         mapX = pose.localX;
         mapZ = pose.localZ;
       } else if (pose.armorPose) {
         const ap = pose.armorPose;
-        const dx = pose.x - ap.cx;
-        const dz = pose.z - ap.cz;
+        const dx = mapX - ap.cx;
+        const dz = mapZ - ap.cz;
         const c = Math.cos(ap.yaw);
         const s = Math.sin(ap.yaw);
         mapX = dx * c - dz * s + ARMOR_CAMPER.width * 0.5;
         mapZ = dx * s + dz * c + ARMOR_CAMPER.length * 0.5;
       }
     } else if (isContainerSheet) {
+      if (pose.containerPose && Number.isFinite(pose.containerPose.yaw)) vehYaw = pose.containerPose.yaw;
       if (pose.building === 'container' && pose.localX !== undefined) {
         mapX = pose.localX;
         mapZ = pose.localZ;
       } else if (pose.containerPose) {
         const tp = pose.containerPose;
-        const dx = pose.x - tp.cx;
-        const dz = pose.z - tp.cz;
+        const dx = mapX - tp.cx;
+        const dz = mapZ - tp.cz;
         const c = Math.cos(tp.yaw);
         const s = Math.sin(tp.yaw);
         mapX = dx * c - dz * s + TOW_CONTAINER.width * 0.5;
         mapZ = dx * s + dz * c + TOW_CONTAINER.length * 0.5;
       }
     } else if (isKeiSheet) {
+      if (pose.keiPose && Number.isFinite(pose.keiPose.yaw)) vehYaw = pose.keiPose.yaw;
       if (pose.building === 'kei' && pose.localX !== undefined) {
         mapX = pose.localX;
         mapZ = pose.localZ;
       } else if (pose.keiPose) {
         const kp = pose.keiPose;
-        const dx = pose.x - kp.cx;
-        const dz = pose.z - kp.cz;
+        const dx = mapX - kp.cx;
+        const dz = mapZ - kp.cz;
         const c = Math.cos(kp.yaw);
         const s = Math.sin(kp.yaw);
         mapX = dx * c - dz * s + KEI.width * 0.5;
         mapZ = dx * s + dz * c + KEI.length * 0.5;
       }
     } else if (isCamperSheet) {
+      if (pose.camperPose && Number.isFinite(pose.camperPose.yaw)) vehYaw = pose.camperPose.yaw;
       if (pose.building === 'camper' && pose.localX !== undefined) {
         mapX = pose.localX;
         mapZ = pose.localZ;
       } else if (pose.camperPose) {
         const cp = pose.camperPose;
-        const dx = pose.x - cp.cx;
-        const dz = pose.z - cp.cz;
+        const dx = mapX - cp.cx;
+        const dz = mapZ - cp.cz;
         const c = Math.cos(cp.yaw);
         const s = Math.sin(cp.yaw);
         mapX = dx * c - dz * s + CAMPER.width * 0.5;
         mapZ = dx * s + dz * c + CAMPER.length * 0.5;
       }
     } else if (isStorageSheet) {
-      mapX = pose.x - STORAGE.originX;
-      mapZ = pose.z - STORAGE.originZ;
+      mapX -= STORAGE.originX;
+      mapZ -= STORAGE.originZ;
     } else if (isAnnexSheet) {
-      mapX = pose.x - ANNEX.originX;
-      mapZ = pose.z - ANNEX.originZ;
+      mapX -= ANNEX.originX;
+      mapZ -= ANNEX.originZ;
     }
 
-    const maxW = floor.isDeepB4 ? 4.95 : (floor.width || HOUSE.width);
+    const maxW = floor.isDeepB4 ? 4.95 : (floor.isDeepB3 ? 12.20 : (floor.width || HOUSE.width));
     const maxD = floor.isDeepB4 ? 16.65 : (floor.depth || HOUSE.depth);
-    const minX = isNullHangarSheet ? -3.0 : -1.6;
+    const minX = floor.isDeepB3 ? -3.8 : (isNullHangarSheet ? -3.2 : -1.6);
     const cx = this.px(Math.max(minX, Math.min(maxW + 1.0, mapX)));
     const cz = this.pz(Math.max(-1.2, Math.min(maxD + 1.0, mapZ)));
-    const ang = (Math.atan2(pose.dz, pose.dx) * 180) / Math.PI;
+    const rawDx = Number.isFinite(pose.dx) ? pose.dx : 0;
+    const rawDz = Number.isFinite(pose.dz) ? pose.dz : -1;
+    const cy = Math.cos(vehYaw);
+    const sy = Math.sin(vehYaw);
+    const dirX = rawDx * cy - rawDz * sy;
+    const dirZ = rawDx * sy + rawDz * cy;
+    const ang = (Math.atan2(dirZ, dirX) * 180) / Math.PI;
     this.camDot.setAttribute('cx', cx);
     this.camDot.setAttribute('cy', cz);
     this.camCone.setAttribute('transform', `translate(${cx}, ${cz}) rotate(${ang})`);
@@ -486,7 +498,7 @@ export class ArchitecturalBlueprint2D {
       this.padR = 165;
       this.padT = 245;
       this.padB = 385;
-    } else if (floor.sheetIndex === 4 || floor.sheetIndex === 10) {
+    } else if (this.activeFloor === 4 || this.activeFloor === 10) {
       // Extra West margin on 1F & RF to cleanly showcase Exterior Attic Express Elevator ELV-EXT!
       this.scale = 100;
       this.padL = 225;
@@ -1935,24 +1947,47 @@ export class ArchitecturalBlueprint2D {
           }
         } else if (op.type === 'door_swing') {
           const dir = op.swingDir || 1;
+          const hingeAtStart = op.hinge !== 'right';
           if (isH) {
-            const hx = this.px(op.pos);
+            const hx = hingeAtStart ? this.px(op.pos) : this.px(op.pos + op.width);
             const hy = midOrtho;
+            const tipX = hingeAtStart ? (hx + len) : (hx - len);
+            const sweep = hingeAtStart ? (dir > 0 ? 1 : 0) : (dir > 0 ? 0 : 1);
             g.appendChild(el('line', { x1: hx, y1: hy, x2: hx, y2: hy + dir * len, stroke: '#9c4722', 'stroke-width': 1.6 }));
-            g.appendChild(el('path', { d: `M ${hx + len} ${hy} A ${len} ${len} 0 0 ${dir > 0 ? 1 : 0} ${hx} ${hy + dir * len}`, fill: 'none', stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
+            g.appendChild(el('path', { d: `M ${tipX} ${hy} A ${len} ${len} 0 0 ${sweep} ${hx} ${hy + dir * len}`, fill: 'none', stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
           } else {
             const hx = midOrtho;
-            const hy = this.pz(op.pos);
+            const hy = hingeAtStart ? this.pz(op.pos) : this.pz(op.pos + op.width);
+            const tipY = hingeAtStart ? (hy + len) : (hy - len);
+            const sweep = hingeAtStart ? (dir > 0 ? 0 : 1) : (dir > 0 ? 1 : 0);
             g.appendChild(el('line', { x1: hx, y1: hy, x2: hx + dir * len, y2: hy, stroke: '#9c4722', 'stroke-width': 1.6 }));
-            g.appendChild(el('path', { d: `M ${hx} ${hy + len} A ${len} ${len} 0 0 ${dir > 0 ? 0 : 1} ${hx + dir * len} ${hy}`, fill: 'none', stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
+            g.appendChild(el('path', { d: `M ${hx} ${tipY} A ${len} ${len} 0 0 ${sweep} ${hx + dir * len} ${hy}`, fill: 'none', stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
           }
         } else if (op.type === 'door_pocket' || op.type === 'door_slide_ext') {
+          const sd = op.slideDir ?? (op.type === 'door_slide_ext' ? 1 : -1);
+          const extFrac = op.type === 'door_slide_ext' ? 0.60 : 0.40;
           if (isH) {
-            g.appendChild(el('line', { x1: this.px(op.pos), y1: midOrtho - 3, x2: this.px(op.pos + op.width), y2: midOrtho - 3, stroke: '#9c4722', 'stroke-width': 1.8 }));
-            g.appendChild(el('line', { x1: this.px(op.pos) - len * 0.25, y1: midOrtho + 3, x2: this.px(op.pos + op.width), y2: midOrtho + 3, stroke: '#9c4722', 'stroke-width': 0.8, 'stroke-dasharray': '3 2' }));
+            const xA = this.px(op.pos);
+            const xB = this.px(op.pos + op.width);
+            g.appendChild(el('line', { x1: xA, y1: midOrtho - 3, x2: xB, y2: midOrtho - 3, stroke: '#9c4722', 'stroke-width': 1.8 }));
+            g.appendChild(el('line', {
+              x1: sd < 0 ? xA - len * extFrac : xA,
+              y1: midOrtho + 3,
+              x2: sd > 0 ? xB + len * extFrac : xB,
+              y2: midOrtho + 3,
+              stroke: '#9c4722', 'stroke-width': 0.85, 'stroke-dasharray': '3 2',
+            }));
           } else {
-            g.appendChild(el('line', { x1: midOrtho - 3, y1: this.pz(op.pos), x2: midOrtho - 3, y2: this.pz(op.pos + op.width), stroke: '#9c4722', 'stroke-width': 1.8 }));
-            g.appendChild(el('line', { x1: midOrtho + 3, y1: this.pz(op.pos) + (op.type === 'door_slide_ext' ? 0 : -len * 0.25), x2: midOrtho + 3, y2: this.pz(op.pos + op.width) + (op.type === 'door_slide_ext' ? len * 0.55 : 0), stroke: '#9c4722', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+            const yA = this.pz(op.pos);
+            const yB = this.pz(op.pos + op.width);
+            g.appendChild(el('line', { x1: midOrtho - 3, y1: yA, x2: midOrtho - 3, y2: yB, stroke: '#9c4722', 'stroke-width': 1.8 }));
+            g.appendChild(el('line', {
+              x1: midOrtho + 3,
+              y1: sd < 0 ? yA - len * extFrac : yA,
+              x2: midOrtho + 3,
+              y2: sd > 0 ? yB + len * extFrac : yB,
+              stroke: '#9c4722', 'stroke-width': 0.9, 'stroke-dasharray': '3 2',
+            }));
           }
         } else if (op.type === 'door_liftgate') {
           g.appendChild(el('line', { x1: this.px(op.pos), y1: midOrtho, x2: this.px(op.pos + op.width), y2: midOrtho, stroke: '#1d7a8c', 'stroke-width': 2.2, 'stroke-dasharray': '6 2' }));

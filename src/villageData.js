@@ -6,12 +6,12 @@
 
 const CENTER_X = 820.0;
 const CENTER_Z = 1280.0;
-const GROUND_Y = -1.20; // +119.15m ASL sunlit natural river-plain terrace matching surrounding flat ground
+const GROUND_Y = -1.20; // +319.15m ASL sunlit natural river-plain terrace matching surrounding flat ground
 
 export const VILLAGE = {
   id: 'village',
   nameJp: '杉ノ郷集落',
-  subtitleJp: '標高 +119m 河岸平野の5棟集落',
+  subtitleJp: '標高 +319m 河岸段丘の5棟集落',
   centerX: CENTER_X,
   centerZ: CENTER_Z,
   groundY: GROUND_Y,
@@ -77,7 +77,7 @@ export const VILLAGE_HOUSES = [
     extLowerTex: 'wood_slats',
     extUpperTex: 'plaster_ochre',
     roofTex: 'slate_charcoal',
-    door: { id: 'DV2-1', label: '茶房・渓流庵 入口引戸', side: 'south', pos: 3.15, width: 1.35, height: 2.05, type: 'door_pocket', tex: 'door_glass_white', slideDir: 1 },
+    door: { id: 'DV2-1', label: '茶房・渓流庵 入口引戸', side: 'south', pos: 3.40, width: 1.30, height: 2.05, type: 'door_pocket', tex: 'door_glass_white', slideDir: -1 },
     rooms: [
       { id: 'v2_tatami', code: 'V2小上り', nameJp: '2号棟 茶房渓流庵・畳小上がり', lx1: 0.0, lx2: 2.55, lz1: 0.0, lz2: 5.8, floor: 'main', surface: 'tatami' },
       { id: 'v2_hall', code: 'V2茶房', nameJp: '2号棟 茶房渓流庵・囲炉裏茶席', lx1: 2.55, lx2: 7.6, lz1: 0.0, lz2: 5.8, floor: 'doma', surface: 'wood' },
@@ -153,7 +153,7 @@ export const VILLAGE_HOUSES = [
     extLowerTex: 'stone_grey_block',
     extUpperTex: 'shikkui_white',
     roofTex: 'slate_charcoal',
-    door: { id: 'DV5-1', label: '蔵造り民家 重厚引戸', side: 'south', pos: 2.80, width: 1.22, height: 2.05, type: 'door_pocket', tex: 'door_navy', slideDir: 1 },
+    door: { id: 'DV5-1', label: '蔵造り民家 重厚引戸', side: 'south', pos: 2.95, width: 1.22, height: 2.05, type: 'door_pocket', tex: 'door_navy', slideDir: -1 },
     rooms: [
       { id: 'v5_store', code: 'V5石倉', nameJp: '5号棟 蔵造り民家・石倉土間', lx1: 0.0, lx2: 6.8, lz1: 3.15, lz2: 5.6, floor: 'doma', surface: 'tile' },
       { id: 'v5_study', code: 'V5書斎', nameJp: '5号棟 蔵造り民家・胡桃の書斎居間', lx1: 0.0, lx2: 6.8, lz1: 0.0, lz2: 3.15, floor: 'main', surface: 'wood' },
@@ -164,11 +164,14 @@ export const VILLAGE_HOUSES = [
 // Ground-level static AABBs for vehicle collision around Suginosato Village
 export const VILLAGE_VEHICLE_OBSTACLES = [
   ...VILLAGE_HOUSES.map((h) => ({
-    minX: h.ox - 0.12,
-    maxX: h.ox + h.w + 0.12,
-    minZ: h.oz - 0.12,
-    maxZ: h.oz + h.d + 0.12,
+    minX: Math.min(h.ox - 0.12, h.porch ? h.porch.minX - 0.10 : h.ox - 0.12),
+    maxX: Math.max(h.ox + h.w + 0.12, h.porch ? h.porch.maxX + 0.10 : h.ox + h.w + 0.12),
+    minZ: Math.min(h.oz - 0.12, h.porch ? h.porch.minZ - 0.10 : h.oz - 0.12),
+    maxZ: Math.max(h.oz + h.d + 0.12, h.porch ? h.porch.maxZ + 0.10 : h.oz + h.d + 0.12),
   })),
+  // V1 & V3 West-side firewood / timber log stacks
+  { minX: CENTER_X - 18.42, maxX: CENTER_X - 17.62, minZ: CENTER_Z - 17.05, maxZ: CENTER_Z - 14.55 },
+  { minX: CENTER_X - 19.22, maxX: CENTER_X - 18.22, minZ: CENTER_Z + 11.98, maxZ: CENTER_Z + 14.62 },
   // Covered spring well in central plaza
   {
     minX: VILLAGE.well.x - 1.65,
@@ -176,6 +179,20 @@ export const VILLAGE_VEHICLE_OBSTACLES = [
     minZ: VILLAGE.well.z - 1.65,
     maxZ: VILLAGE.well.z + 1.65,
   },
+  // Twin plaza cedar rest benches (East flank of plaza, clear of V2/V4 entry paths & E-W lane)
+  { minX: VILLAGE.well.x + 6.50, maxX: VILLAGE.well.x + 8.70, minZ: VILLAGE.well.z - 4.55, maxZ: VILLAGE.well.z - 3.85 },
+  { minX: VILLAGE.well.x + 6.50, maxX: VILLAGE.well.x + 8.70, minZ: VILLAGE.well.z + 3.85, maxZ: VILLAGE.well.z + 4.55 },
+  // 8 Traditional stone & cedar street lanterns
+  ...[
+    [CENTER_X - 21.0, CENTER_Z - 4.2],
+    [CENTER_X - 10.5, CENTER_Z - 4.2],
+    [CENTER_X - 10.5, CENTER_Z + 4.2],
+    [CENTER_X + 0.5, CENTER_Z - 7.8],
+    [CENTER_X + 9.5, CENTER_Z - 7.8],
+    [CENTER_X + 9.5, CENTER_Z + 7.8],
+    [CENTER_X + 21.5, CENTER_Z - 4.2],
+    [VILLAGE.shrine.x - 2.0, VILLAGE.shrine.z - 2.0],
+  ].map(([lx, lz]) => ({ minX: lx - 0.35, maxX: lx + 0.35, minZ: lz - 0.35, maxZ: lz + 0.35 })),
   // Vegetable garden low fence
   {
     minX: VILLAGE.garden.minX - 0.2,

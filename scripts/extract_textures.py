@@ -4,12 +4,15 @@ Extract clean individual material, furniture, door, window, and fixture textures
 from the 15 user-provided 3x3 1024x1024 architectural texture atlases.
 """
 import os
+import sys
 import json
+import tempfile
 import numpy as np
 from PIL import Image, ImageDraw
 
-UPLOAD_DIR = "/home/antigravity/upload"
-OUT_DIR = "/home/antigravity/sc8z35a-collab/GIT-Y4/public/textures"
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UPLOAD_DIR = os.environ.get("TEXTURE_UPLOAD_DIR", "/home/antigravity/upload")
+OUT_DIR = os.path.join(REPO_ROOT, "textures")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 ATLAS_FILES = {
@@ -200,11 +203,25 @@ tv_screen = tv_full.crop((0, 0, tv_full.width, int(tv_full.height * 0.87)))
 tv_screen.save(os.path.join(OUT_DIR, "appliance_tv_screen.png"), optimize=True)
 manifest["appliance_tv_screen"] = {"file": "textures/appliance_tv_screen.png", "width": tv_screen.width, "height": tv_screen.height}
 
+# Preserve and register any additional standalone PNG textures already present in OUT_DIR
+for fname in sorted(os.listdir(OUT_DIR)):
+    if not fname.endswith(".png"):
+        continue
+    stem = fname[:-4]
+    if stem in manifest:
+        continue
+    with Image.open(os.path.join(OUT_DIR, fname)) as extra_img:
+        manifest[stem] = {
+            "file": f"textures/{fname}",
+            "width": extra_img.width,
+            "height": extra_img.height,
+        }
+
 # Save manifest
 with open(os.path.join(OUT_DIR, "manifest.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)
 
-# Create verification contact sheet
+# Create verification contact sheet in system temp directory (or TEXTURE_CONTACT_SHEET env path)
 cols = 8
 cell_sz = 140
 rows = (len(extracted_thumbs) + cols - 1) // cols
@@ -219,7 +236,10 @@ for idx, (name, im) in enumerate(extracted_thumbs):
     sheet.paste(th, (px, py))
     draw.text((cc * cell_sz + 4, rr * (cell_sz + 20) + cell_sz - 2), name[:18], fill=(220, 220, 225))
 
-os.makedirs("/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p/73f6e9fb-0973-4224-a1e8-f6e9d1ba159c/scratch", exist_ok=True)
-sheet_path = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p/73f6e9fb-0973-4224-a1e8-f6e9d1ba159c/scratch/texture_contact_sheet.png"
+sheet_path = os.environ.get(
+    "TEXTURE_CONTACT_SHEET",
+    os.path.join(tempfile.gettempdir(), "texture_contact_sheet.png"),
+)
+os.makedirs(os.path.dirname(os.path.abspath(sheet_path)), exist_ok=True)
 sheet.save(sheet_path)
 print(f"Extracted {len(manifest)} textures successfully. Contact sheet saved to {sheet_path}")

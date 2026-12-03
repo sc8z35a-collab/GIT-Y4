@@ -19,11 +19,11 @@ import { VILLAGE, VILLAGE_HOUSES } from '../villageData.js';
  */
 
 const MAP_SCALE = 0.0025;        // 400 m world = 1.0 map unit -> 150 × 150 diorama slab (60 km × 60 km)
-const MAP_Y_SCALE = 0.048;       // Crisp sculpted relief for rolling hills, plateaus, & river plains
+const MAP_Y_SCALE = 0.006;       // 2.4× sculpted alpine vertical exaggeration for -2,000 m .. +4,100 m relief
 const MAP_CENTER_Z = (TERRENO_WORLD.minZ + TERRENO_WORLD.maxZ) * 0.5; // 0
 const HALF_W = (TERRENO_WORLD.width * 0.5) * MAP_SCALE;   // 75.0
 const HALF_D = (TERRENO_WORLD.depth * 0.5) * MAP_SCALE;   // 75.0
-const PLINTH_BASE_Y = -5.5;
+const PLINTH_BASE_Y = -16.5;
 
 export function worldToMap3D(wx, wz, wy = 0) {
   return {
@@ -75,6 +75,7 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
   uniform sampler2D uGeoTex;
   uniform sampler2D uHorizonTex;
   uniform vec2 uAtlasSize;
+  uniform vec2 uHorizonSize;
   uniform float uBaseASL;
   uniform float uTime;
   uniform vec3 uCamPos;
@@ -112,7 +113,7 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
 
   float evalRiverHalfW(float z) {
     float t = clamp((z - uWorldBounds.z) / uWorldBounds.y, 0.0, 1.0);
-    return 20.0 + 48.0 * pow(t, 0.90) + sin(z * 0.0008) * 6.0;
+    return 18.0 + 38.0 * pow(t, 0.92) + sin(z * 0.00085) * 5.0;
   }
 
   float sstepQ(float e0, float e1, float x) {
@@ -146,12 +147,14 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     vec3 col = (cValley * wValley + cHills * wHills + cPlateau * wPlateau
       + cWetland * wWetland + cMeadow * wMeadow + cSouth * wSouth) * invSum;
 
-    // Gentle sunlit elevation warmth across rolling countryside (EL +90m .. +240m ASL)
-    float elevT = clamp((asl - 95.0) / 145.0, 0.0, 1.0);
-    col += vec3(0.06, 0.05, 0.03) * elevT;
+    // Full 6,100 m hypsometric zoning (-2,000 m Abyss -> Valley -> Subalpine -> Alpine Granite -> +4,100 m Glacier!)
+    col = mix(vec3(0.06, 0.16, 0.24), col, smoothstep(-1400.0, -120.0, asl));
+    col = mix(col, vec3(0.50, 0.56, 0.36), smoothstep(750.0, 1650.0, asl) * 0.55);
+    col = mix(col, vec3(0.56, 0.54, 0.52), smoothstep(1850.0, 2650.0, asl) * 0.78);
+    col = mix(col, vec3(0.90, 0.95, 1.00), smoothstep(2780.0, 3380.0, asl) * 0.92);
 
-    // Gentle soil warmth on undulating hill flanks (zero harsh granite cliffs)
-    col = mix(col, vec3(0.38, 0.36, 0.27), smoothstep(0.18, 0.40, slope) * 0.35);
+    // Exposed rock face tinting on steep mountain walls
+    col = mix(col, vec3(0.42, 0.41, 0.39), smoothstep(0.36, 0.90, slope) * 0.58 * (1.0 - smoothstep(2900.0, 3450.0, asl) * 0.65));
 
     // Rich wetland / stream bank moisture tint
     col = mix(col, col * vec3(0.76, 0.94, 0.88), clamp(wetness * 0.40, 0.0, 0.40));
@@ -163,8 +166,12 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     vec4 gC = sampleGeo(vAtlasUv);
     float hC = gC.r;
     float wetness = gC.g;
-    float roadMask = gC.a;
     float asl = uBaseASL + hC;
+
+    // Nearest-cell lake water plane lookup (avoids -1e6 sentinel bleed across shores)
+    vec2 nearestCell = floor(clamp(vAtlasUv, 0.0, 1.0) * (uAtlasSize - 1.0) + 0.5);
+    float natWaterY = texture2D(uGeoTex, (nearestCell + 0.5) / uAtlasSize).b;
+    float inLake = step(-1e4, natWaterY) * step(0.001, natWaterY - hC);
 
     vec2 du = vec2(1.0 / (uAtlasSize.x - 1.0), 0.0);
     vec2 dv = vec2(0.0, 1.0 / (uAtlasSize.y - 1.0));
@@ -178,9 +185,10 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     float gx = (hR - hL) / (2.0 * cellX);
     float gz = (hU - hD) / (2.0 * cellZ);
     float slope = length(vec2(gx, gz));
-    vec3 N = normalize(vec3(-gx * 3.2, 1.0, -gz * 3.2));
+    vec3 N = normalize(vec3(-gx * 2.4, 1.0, -gz * 2.4));
 
-    vec4 hor = texture2D(uHorizonTex, vAtlasUv);
+    vec2 horUv = (clamp(vAtlasUv, 0.0, 1.0) * (uHorizonSize - 1.0) + 0.5) / uHorizonSize;
+    vec4 hor = texture2D(uHorizonTex, horUv);
     float skyAO = 0.66 + 0.34 * hor.b;
     float horShade = mix(0.80, 1.0, 1.0 - hor.g * 0.40);
 
@@ -188,17 +196,15 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     float wz = vWorldXZ_Y.z;
     vec3 albedo = countrysideBiomeAlbedo(wx, wz, asl, slope, wetness);
 
-    // 60 km Main River & gentle streams
+    // 60 km Main River, basin lakes & mountain streams
     float distRiv = abs(wx - evalRiverCenterX(wz));
     float rivHW = evalRiverHalfW(wz);
     float isMainRiver = 1.0 - smoothstep(rivHW * 0.72, rivHW * 1.95, distRiv);
     float isStream = smoothstep(0.76, 0.92, wetness) * 0.58;
-    float waterFactor = max(isMainRiver, isStream);
+    float waterFactor = max(max(isMainRiver, isStream), inLake);
 
-    float distComp = length(vec2(wx - 1.5, wz - 3.5));
     float distVill = length(vec2(wx, wz) - uVillageCenter);
     float isVillagePad = 1.0 - smoothstep(46.0, 82.0, distVill);
-    float isRoad = smoothstep(0.24, 0.70, roadMask) * smoothstep(32.0, 62.0, distComp) * (1.0 - isVillagePad) * (1.0 - waterFactor);
 
     vec3 sunDir = normalize(vec3(-0.56, 0.68, -0.47));
     vec3 V = normalize(uCamPos - vMapPos);
@@ -223,20 +229,16 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
       lit = mix(lit, riverCol, waterFactor * 0.90);
     }
 
-    if (isRoad > 0.01) {
-      lit = mix(lit, vec3(0.95, 0.80, 0.46), isRoad * 0.78);
-    }
-
-    // Crisp anti-aliased Topographic Contours (15m minor + 50m major)
-    float dfAsl = max(fwidth(asl), 0.28);
-    float c15 = abs(fract(asl / 15.0 + 0.5) - 0.5) * 15.0 / dfAsl;
-    float line15 = 1.0 - smoothstep(0.32, 0.95, c15);
+    // Crisp anti-aliased Topographic Contours (50m minor + 250m major for 6,100 m relief)
+    float dfAsl = max(fwidth(asl), 0.50);
     float c50 = abs(fract(asl / 50.0 + 0.5) - 0.5) * 50.0 / dfAsl;
-    float line50 = 1.0 - smoothstep(0.38, 1.05, c50);
+    float line50 = 1.0 - smoothstep(0.32, 0.95, c50);
+    float c250 = abs(fract(asl / 250.0 + 0.5) - 0.5) * 250.0 / dfAsl;
+    float line250 = 1.0 - smoothstep(0.38, 1.05, c250);
 
-    float contourFade = (1.0 - waterFactor * 0.85) * (1.0 - isRoad * 0.5);
-    lit = mix(lit, lit * 0.76 + vec3(0.06, 0.05, 0.04), line15 * 0.22 * contourFade);
-    lit = mix(lit, vec3(0.92, 0.88, 0.74), line50 * 0.32 * contourFade);
+    float contourFade = (1.0 - waterFactor * 0.85);
+    lit = mix(lit, lit * 0.76 + vec3(0.06, 0.05, 0.04), line50 * 0.22 * contourFade);
+    lit = mix(lit, vec3(0.92, 0.88, 0.74), line250 * 0.32 * contourFade);
 
     // Hairline 5 km Metric Grid draped over 60 km × 60 km topography
     vec2 kmCoord = vec2(wx, wz) * 0.0002;
@@ -280,23 +282,24 @@ const PLINTH_VERT = /* glsl */ `
 
 const PLINTH_FRAG = /* glsl */ `
   precision highp float;
+  uniform float uPlinthBaseY;
   varying vec3 vPos;
   varying vec3 vNormal;
   #include <logdepthbuf_pars_fragment>
   void main() {
     #include <logdepthbuf_fragment>
-    float t = clamp((vPos.y - (-5.5)) / 12.0, 0.0, 1.0);
+    float t = clamp((vPos.y - uPlinthBaseY) / 28.0, 0.0, 1.0);
     vec3 base = mix(vec3(0.03, 0.045, 0.068), vec3(0.085, 0.11, 0.145), t);
     float strata = 1.0 - smoothstep(0.0, 0.08, abs(fract(vPos.y * 0.9) - 0.5));
     base += vec3(0.04, 0.06, 0.08) * strata * 0.5;
-    float bottomRim = 1.0 - smoothstep(0.0, 0.30, vPos.y - (-5.5));
+    float bottomRim = 1.0 - smoothstep(0.0, 0.45, vPos.y - uPlinthBaseY);
     base = mix(base, vec3(0.18, 0.45, 0.58), bottomRim * 0.55);
     float sideShade = 0.72 + 0.28 * abs(vNormal.x);
     gl_FragColor = vec4(base * sideShade, 1.0);
   }
 `;
 
-function buildGeologicalPlinth(geomorph, segX, segZ) {
+function buildGeologicalPlinth(geomorph, segX, segZ, plinthBaseY) {
   const positions = [];
   const normals = [];
   const indices = [];
@@ -308,9 +311,9 @@ function buildGeologicalPlinth(geomorph, segX, segZ) {
     const startIdx = vCursor;
     for (let i = 0; i < pts.length; i++) {
       const [mx, my, mz] = pts[i];
-      positions.push(mx, my, mz);
+      positions.push(mx, Math.max(plinthBaseY + 0.05, my), mz);
       normals.push(nx, 0, nz);
-      positions.push(mx, PLINTH_BASE_Y, mz);
+      positions.push(mx, plinthBaseY, mz);
       normals.push(nx, 0, nz);
       vCursor += 2;
       if (i > 0) {
@@ -359,6 +362,7 @@ function buildGeologicalPlinth(geomorph, segX, segZ) {
   const mat = new THREE.ShaderMaterial({
     vertexShader: PLINTH_VERT,
     fragmentShader: PLINTH_FRAG,
+    uniforms: { uPlinthBaseY: { value: plinthBaseY } },
     side: THREE.DoubleSide,
   });
 
@@ -389,6 +393,8 @@ export function createTerrenoMap3D(geomorph) {
 
   const posAttr = terrainGeo.attributes.position;
   const uvAttr = terrainGeo.attributes.uv;
+  let terrainMinY = Infinity;
+  let terrainMaxY = -Infinity;
   for (let i = 0; i < posAttr.count; i++) {
     const mx = posAttr.getX(i);
     const mz = posAttr.getZ(i);
@@ -397,16 +403,22 @@ export function createTerrenoMap3D(geomorph) {
     const u = (wx - TERRENO_WORLD.minX) / TERRENO_WORLD.width;
     const v = (wz - TERRENO_WORLD.minZ) / TERRENO_WORLD.depth;
     uvAttr.setXY(i, u, v);
-    const h = geomorph.sampleGeoBilinear(wx, wz).hMacro;
-    posAttr.setY(i, h * MAP_Y_SCALE);
+    const my = geomorph.sampleGeoBilinear(wx, wz).hMacro * MAP_Y_SCALE;
+    if (my < terrainMinY) terrainMinY = my;
+    if (my > terrainMaxY) terrainMaxY = my;
+    posAttr.setY(i, my);
   }
   posAttr.needsUpdate = true;
   uvAttr.needsUpdate = true;
+
+  const plinthBaseY = Math.min(PLINTH_BASE_Y, Math.floor(terrainMinY - 2.5));
+  const hitMaxY = Math.max(30.0, Math.ceil(terrainMaxY + 3.0));
 
   const terrainUniforms = {
     uGeoTex: { value: geomorph.geoTexture },
     uHorizonTex: { value: geomorph.horizonTexture },
     uAtlasSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
+    uHorizonSize: { value: new THREE.Vector2(geomorph.ecoW || geomorph.W, geomorph.ecoH || geomorph.H) },
     uBaseASL: { value: TERRENO_WORLD.baseElevationASL },
     uTime: { value: 0 },
     uCamPos: { value: new THREE.Vector3() },
@@ -430,15 +442,17 @@ export function createTerrenoMap3D(geomorph) {
   // =========================================================================
   // 2. GEOLOGICAL CUTAWAY PLINTH SKIRT + FLOATING BASE FRAME
   // =========================================================================
-  const plinthMesh = buildGeologicalPlinth(geomorph, 144, 144);
+  const plinthMesh = buildGeologicalPlinth(geomorph, 144, 144, plinthBaseY);
   scene.add(plinthMesh);
 
-  const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(HALF_W * 2 + 0.16, 0.08, HALF_D * 2 + 0.16));
+  const tmpFrameBox = new THREE.BoxGeometry(HALF_W * 2 + 0.16, 0.08, HALF_D * 2 + 0.16);
+  const frameGeo = new THREE.EdgesGeometry(tmpFrameBox);
+  tmpFrameBox.dispose();
   const frameLine = new THREE.LineSegments(
     frameGeo,
     new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34 })
   );
-  frameLine.position.y = PLINTH_BASE_Y;
+  frameLine.position.y = plinthBaseY;
   scene.add(frameLine);
 
   // =========================================================================
@@ -499,7 +513,13 @@ export function createTerrenoMap3D(geomorph) {
       return;
     }
     const last = pts[pts.length - 1];
-    const sig = `${pts.length}:${Math.round(pts[0][0])},${Math.round(pts[0][1])}:${Math.round(last[0])},${Math.round(last[1])}`;
+    const mid = pts[pts.length >> 1];
+    let hash = pts.length;
+    const step = Math.max(1, Math.floor(pts.length / 8));
+    for (let i = 0; i < pts.length; i += step) {
+      hash = (hash * 31 + Math.round(pts[i][0]) + Math.round(pts[i][1]) * 7) | 0;
+    }
+    const sig = `${pts.length}:${Math.round(pts[0][0])},${Math.round(pts[0][1])}:${Math.round(mid[0])},${Math.round(mid[1])}:${Math.round(last[0])},${Math.round(last[1])}:${hash}`;
     if (sig !== viz.lastSig) {
       viz.lastSig = sig;
       const v3 = [];
@@ -605,7 +625,7 @@ export function createTerrenoMap3D(geomorph) {
   TERRENO_LANDMARKS.forEach((lm) => {
     const wy = geomorph.sampleGeoBilinear(lm.x, lm.z).hMacro;
     const p = worldToMap3D(lm.x, lm.z, wy);
-    const isBase = lm.id === 'compound';
+    const isBase = lm.id === 'home' || lm.id === 'compound';
     const isVillage = lm.id === 'village';
     const isNull = lm.id === 'null_erea';
     const colHex = isBase ? 0x38bdf8 : (isNull ? 0x22d3ee : (isVillage ? 0x34d399 : 0xf59e0b));
@@ -741,16 +761,17 @@ export function createTerrenoMap3D(geomorph) {
   const lastPlayerMapPos = new THREE.Vector3(compPos.x, compPos.y, compPos.z);
   const _raycaster = new THREE.Raycaster();
   const _ndc = new THREE.Vector2();
-  const _boxMin = new THREE.Vector3(-HALF_W, PLINTH_BASE_Y, -HALF_D);
-  const _boxMax = new THREE.Vector3(HALF_W, 24.0, HALF_D);
+  const _boxMin = new THREE.Vector3(-HALF_W, plinthBaseY, -HALF_D);
+  const _boxMax = new THREE.Vector3(HALF_W, hitMaxY, HALF_D);
   const _hitBox = new THREE.Box3(_boxMin, _boxMax);
   const _tmpVec = new THREE.Vector3();
+  const _tmpDiff = new THREE.Vector3();
 
   function clampCameraTargets() {
     camTarget.x = Math.max(-HALF_W, Math.min(HALF_W, camTarget.x));
     camTarget.z = Math.max(-HALF_D, Math.min(HALF_D, camTarget.z));
     const groundY = geomorph.sampleGeoBilinear(camTarget.x / MAP_SCALE, camTarget.z / MAP_SCALE + MAP_CENTER_Z).hMacro * MAP_Y_SCALE;
-    camTarget.y = Math.max(-2.5, Math.min(18.0, groundY + 1.0));
+    camTarget.y = Math.max(plinthBaseY + 1.0, Math.min(hitMaxY + 2.0, groundY + 1.0));
     targetPitch = Math.max(0.24, Math.min(1.46, targetPitch));
     targetDist = Math.max(14, Math.min(340, targetDist));
   }
@@ -772,6 +793,7 @@ export function createTerrenoMap3D(geomorph) {
   function focusPlayer(instant = false) {
     focusedOnPlayer = true;
     camTarget.copy(lastPlayerMapPos);
+    clampCameraTargets();
     targetPitch = 0.68;
     targetDist = 34;
     if (instant) {
@@ -817,6 +839,10 @@ export function createTerrenoMap3D(geomorph) {
     lastPlayerMapPos.set(mp.x, mp.y, mp.z);
     playerMarker.position.set(mp.x, mp.y, mp.z);
     playerCone.rotation.y = pose.yaw ?? 0;
+    if (focusedOnPlayer) {
+      camTarget.copy(lastPlayerMapPos);
+      clampCameraTargets();
+    }
 
     if (pose.camperPose) {
       const cy = geomorph.sampleGeoBilinear(pose.camperPose.cx, pose.camperPose.cz).hMacro;
@@ -863,60 +889,71 @@ export function createTerrenoMap3D(geomorph) {
     _raycaster.setFromCamera(_ndc, camera);
     const ray = _raycaster.ray;
 
+    // 1. Evaluate forward-only beacon candidate (never pick beacons behind camera!)
     let bestBeacon = null;
-    let bestBeaconDist = Infinity;
+    let bestBeaconT = Infinity;
     for (let i = 0; i < beaconTargets.length; i++) {
       const b = beaconTargets[i];
       _tmpVec.set(b.x, b.y, b.z);
-      const camToB = _tmpVec.distanceTo(camera.position);
-      const pickRadius = Math.max(1.8, camToB * 0.032);
+      _tmpDiff.subVectors(_tmpVec, ray.origin);
+      const alongT = _tmpDiff.dot(ray.direction);
+      if (alongT <= camera.near) continue;
+      const pickRadius = Math.max(1.8, alongT * 0.032);
       const perpDist = ray.distanceToPoint(_tmpVec);
-      if (perpDist < pickRadius && camToB < bestBeaconDist) {
-        bestBeaconDist = camToB;
+      if (perpDist < pickRadius && alongT < bestBeaconT) {
+        bestBeaconT = alongT;
         bestBeacon = b;
       }
     }
-    if (bestBeacon) {
-      tapRipple.position.set(bestBeacon.x, bestBeacon.y - 1.6, bestBeacon.z);
-      tapRippleAge = 0;
-      return { kind: 'landmark', id: bestBeacon.id, worldX: bestBeacon.worldX, worldZ: bestBeacon.worldZ };
-    }
 
-    const entryPt = ray.intersectBox(_hitBox, _tmpVec);
-    if (!entryPt) return null;
-
-    const invDx = Math.abs(ray.direction.x) > 1e-6 ? 1 / ray.direction.x : 1e9;
-    const invDy = Math.abs(ray.direction.y) > 1e-6 ? 1 / ray.direction.y : 1e9;
-    const invDz = Math.abs(ray.direction.z) > 1e-6 ? 1 / ray.direction.z : 1e9;
-    const tx1 = (_boxMin.x - ray.origin.x) * invDx;
-    const tx2 = (_boxMax.x - ray.origin.x) * invDx;
-    const ty1 = (_boxMin.y - ray.origin.y) * invDy;
-    const ty2 = (_boxMax.y - ray.origin.y) * invDy;
-    const tz1 = (_boxMin.z - ray.origin.z) * invDz;
-    const tz2 = (_boxMax.z - ray.origin.z) * invDz;
-    const tEnter = Math.max(0.5, Math.min(tx1, tx2), Math.min(ty1, ty2), Math.min(tz1, tz2));
-    const tExit = Math.min(Math.max(tx1, tx2), Math.max(ty1, ty2), Math.max(tz1, tz2));
-    if (tExit <= tEnter) return null;
-
-    const steps = 128;
-    const dt = (tExit - tEnter) / steps;
-    let prevT = tEnter;
-    for (let s = 0; s <= steps; s++) {
-      const t = tEnter + s * dt;
-      const px = ray.origin.x + ray.direction.x * t;
-      const py = ray.origin.y + ray.direction.y * t;
-      const pz = ray.origin.z + ray.direction.z * t;
-      if (px < -HALF_W || px > HALF_W || pz < -HALF_D || pz > HALF_D) {
-        prevT = t;
-        continue;
+    // 2. Exact IEEE-safe slab intersection + 256-step terrain raymarch with occlusion comparison against beacon
+    let terrainHit = null;
+    let terrainHitT = Infinity;
+    const slabInterval = (orig, dir, bMin, bMax) => {
+      if (Math.abs(dir) <= 1e-8) {
+        return orig >= bMin && orig <= bMax ? [-Infinity, Infinity] : [Infinity, -Infinity];
       }
-      const wx = px / MAP_SCALE;
-      const wz = pz / MAP_SCALE + MAP_CENTER_Z;
-      const surfY = geomorph.sampleGeoBilinear(wx, wz).hMacro * MAP_Y_SCALE;
-      if (py <= surfY) {
+      const inv = 1 / dir;
+      const t1 = (bMin - orig) * inv;
+      const t2 = (bMax - orig) * inv;
+      return t1 <= t2 ? [t1, t2] : [t2, t1];
+    };
+    const [txMin, txMax] = slabInterval(ray.origin.x, ray.direction.x, _boxMin.x, _boxMax.x);
+    const [tyMin, tyMax] = slabInterval(ray.origin.y, ray.direction.y, _boxMin.y, _boxMax.y);
+    const [tzMin, tzMax] = slabInterval(ray.origin.z, ray.direction.z, _boxMin.z, _boxMax.z);
+    const tEnter = Math.max(camera.near, txMin, tyMin, tzMin);
+    const tExit = Math.min(txMax, tyMax, tzMax);
+
+    if (tExit > tEnter) {
+      const steps = 256;
+      const dtStep = (tExit - tEnter) / steps;
+      let prevT = tEnter;
+      let prevAbove = false;
+      for (let s = 0; s <= steps; s++) {
+        const t = tEnter + s * dtStep;
+        const px = ray.origin.x + ray.direction.x * t;
+        const py = ray.origin.y + ray.direction.y * t;
+        const pz = ray.origin.z + ray.direction.z * t;
+        if (px < -HALF_W - 1e-4 || px > HALF_W + 1e-4 || pz < -HALF_D - 1e-4 || pz > HALF_D + 1e-4) {
+          prevT = t;
+          continue;
+        }
+        const wx = px / MAP_SCALE;
+        const wz = pz / MAP_SCALE + MAP_CENTER_Z;
+        const surfY = geomorph.sampleGeoBilinear(wx, wz).hMacro * MAP_Y_SCALE;
+        if (py > surfY) {
+          prevAbove = true;
+          prevT = t;
+          continue;
+        }
+        // Only register true air-to-surface crossing (reject rays entering underground through side plinth wall)
+        if (!prevAbove) {
+          prevT = t;
+          continue;
+        }
         let lo = prevT;
         let hi = t;
-        for (let b = 0; b < 10; b++) {
+        for (let b = 0; b < 12; b++) {
           const mid = 0.5 * (lo + hi);
           const bx = ray.origin.x + ray.direction.x * mid;
           const by = ray.origin.y + ray.direction.y * mid;
@@ -930,12 +967,23 @@ export function createTerrenoMap3D(geomorph) {
         const hitW = map3DToWorld(fx, fz);
         const clampedX = Math.max(TERRENO_WORLD.playMinX, Math.min(TERRENO_WORLD.playMaxX, hitW.x));
         const clampedZ = Math.max(TERRENO_WORLD.playMinZ, Math.min(TERRENO_WORLD.playMaxZ, hitW.z));
-        const hy = geomorph.sampleGeoBilinear(clampedX, clampedZ).hMacro * MAP_Y_SCALE;
-        tapRipple.position.set(clampedX * MAP_SCALE, hy + 0.28, (clampedZ - MAP_CENTER_Z) * MAP_SCALE);
-        tapRippleAge = 0;
-        return { kind: 'world', worldX: clampedX, worldZ: clampedZ };
+        terrainHitT = hi;
+        terrainHit = { x: clampedX, z: clampedZ };
+        break;
       }
-      prevT = t;
+    }
+
+    // Prefer beacon ONLY if it is in front of any occluding mountain ridge
+    if (bestBeacon && bestBeaconT <= terrainHitT + 2.5) {
+      tapRipple.position.set(bestBeacon.x, bestBeacon.y - 1.6, bestBeacon.z);
+      tapRippleAge = 0;
+      return { kind: 'landmark', id: bestBeacon.id, worldX: bestBeacon.worldX, worldZ: bestBeacon.worldZ };
+    }
+    if (terrainHit) {
+      const hy = geomorph.sampleGeoBilinear(terrainHit.x, terrainHit.z).hMacro * MAP_Y_SCALE;
+      tapRipple.position.set(terrainHit.x * MAP_SCALE, hy + 0.28, (terrainHit.z - MAP_CENTER_Z) * MAP_SCALE);
+      tapRippleAge = 0;
+      return { kind: 'world', worldX: terrainHit.x, worldZ: terrainHit.z };
     }
     return null;
   }
@@ -946,7 +994,8 @@ export function createTerrenoMap3D(geomorph) {
   }
 
   function render(renderer, dt, elapsed) {
-    const smooth = 1.0 - Math.exp(-dt * 10.5);
+    const safeDt = Math.min(0.1, Math.max(0, Number.isFinite(dt) ? dt : 0));
+    const smooth = 1.0 - Math.exp(-safeDt * 10.5);
     camCurTarget.lerp(camTarget, smooth);
     curAzimuth += (targetAzimuth - curAzimuth) * smooth;
     curPitch += (targetPitch - curPitch) * smooth;
@@ -976,7 +1025,7 @@ export function createTerrenoMap3D(geomorph) {
     }
 
     if (tapRippleAge < 0.85) {
-      tapRippleAge += dt;
+      tapRippleAge += safeDt;
       const rt = Math.min(1, tapRippleAge / 0.85);
       const rs = 1.0 + rt * 4.5;
       tapRipple.scale.set(rs, rs, 1);
@@ -985,8 +1034,30 @@ export function createTerrenoMap3D(geomorph) {
       tapRipple.material.opacity = 0;
     }
 
-    renderer.setRenderTarget(null);
-    renderer.render(scene, camera);
+    const prevRT = renderer.getRenderTarget();
+    const prevCubeFace = typeof renderer.getActiveCubeFace === 'function' ? renderer.getActiveCubeFace() : 0;
+    const prevMipmapLevel = typeof renderer.getActiveMipmapLevel === 'function' ? renderer.getActiveMipmapLevel() : 0;
+    try {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.setRenderTarget(prevRT, prevCubeFace, prevMipmapLevel);
+    }
+  }
+
+  function dispose() {
+    const geos = new Set();
+    const mats = new Set();
+    scene.traverse((obj) => {
+      if (obj.geometry) geos.add(obj.geometry);
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else mats.add(obj.material);
+      }
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    scene.clear();
   }
 
   function getCameraState() {
@@ -1013,6 +1084,7 @@ export function createTerrenoMap3D(geomorph) {
     pickAtScreenPoint,
     resize,
     render,
+    dispose,
     getCameraState,
   };
 }

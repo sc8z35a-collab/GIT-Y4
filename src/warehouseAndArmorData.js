@@ -286,7 +286,7 @@ export const ARMOR_CAMPER_PLAN = {
     {
       id: 'WAM_POD_W', axis: 'v', x1: 1.38, z1: 8.65, x2: 1.48, z2: 10.55, kind: 'int', texA: 'secret_cedar_plank', texB: 'wood_slats',
       openings: [
-        { id: 'DAM-2', type: 'door_pocket', pos: 9.15, width: 0.80, height: 2.02, sill: 0, tex: 'door_walnut', slideDir: -1, label: 'DAM-2 檜浴室木製バーンドア' },
+        { id: 'DAM-2', type: 'door_pocket', pos: 8.85, width: 0.78, height: 2.02, sill: 0, tex: 'door_walnut', slideDir: 1, label: 'DAM-2 檜浴室木製バーンドア' },
       ],
     },
     {

@@ -348,8 +348,8 @@ export const FLOOR_B3F = {
     { id: 'WB3_C_LN', axis: 'v', x1: 2.53, z1: 1.20, x2: 2.65, z2: 1.49, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
     { id: 'WB3_C_E1', axis: 'v', x1: 1.86, z1: 2.01, x2: 1.98, z2: 3.60, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
     { id: 'WB3_C_S1', axis: 'h', x1: 1.86, z1: 2.01, x2: 2.65, z2: 2.13, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
-    { id: 'WB3_C_LS', axis: 'v', x1: 2.53, z1: 2.01, x2: 2.65, z2: 2.42, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
-    { id: 'WB3_C_S2', axis: 'h', x1: 2.53, z1: 2.30, x2: 3.25, z2: 2.42, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
+    { id: 'WB3_C_LS', axis: 'v', x1: 2.53, z1: 2.01, x2: 2.65, z2: 2.67, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
+    { id: 'WB3_C_S2', axis: 'h', x1: 2.53, z1: 2.55, x2: 3.25, z2: 2.67, kind: 'ext', extTex: 'concrete_pcon', intTex: 'concrete_pcon', openings: [] },
 
     // --- 3.20m × 12.50m Warm Wooden Shelter Envelope (X=0.00..3.20, Z=3.60..16.10) ---
     {

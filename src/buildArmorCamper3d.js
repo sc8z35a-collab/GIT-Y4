@@ -137,11 +137,11 @@ export function buildArmorCamperAndContainer3D(ctx) {
   [0.35, 1.05, 2.05, 2.75].forEach((bx) => {
     addABox(aStatic, 0.09, 0.65, 0.09, darkArmorTrimMat, bx, yFloor + 0.52, -0.24, false);
   });
-  // Rear heavy steel impact bumper + integrated Tow Pintle Hitch Mount!
+  // Rear heavy steel impact bumper + integrated Tow Pintle Hitch Mount (aligned with CON-24 coupler at Y=+0.38m!)
   addABox(aStatic, W + 0.06, 0.42, 0.32, heavyIronMat, W / 2, yFloor - 0.02, L + 0.12, true);
-  addABox(aStatic, 0.24, 0.20, 0.48, darkArmorTrimMat, W / 2, yFloor - 0.14, L + 0.34, false);
+  addABox(aStatic, 0.24, 0.20, 0.48, darkArmorTrimMat, W / 2, yFloor - 0.28, L + 0.34, false);
   const hitchBall = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), mat.chrome);
-  hitchBall.position.set(0, yFloor - 0.02, rz(ARMOR_CAMPER.hitchLocalZ));
+  hitchBall.position.set(0, yFloor - 0.24, rz(ARMOR_CAMPER.hitchLocalZ));
   aStatic.add(hitchBall);
 
   // Side armored rock-slider steel skirts & retractable entry step box under DAM-1 (cleanly outside hull walls!)
@@ -151,11 +151,16 @@ export function buildArmorCamperAndContainer3D(ctx) {
   addABox(aStatic, 0.46, 0.06, 1.04, makeSurfaceMat('metal_grate', 0.46, 1.04), -0.24, yFloor - 0.32, 14.41, false);
   addABox(aStatic, 0.46, 0.06, 1.04, makeSurfaceMat('metal_grate', 0.46, 1.04), -0.27, yFloor - 0.62, 14.41, false);
 
-  // 8×8 Heavy Off-Road Wheels (Front 2 axles steer, all 8 spin!)
+  // 8×8 Heavy Off-Road Wheels (Front 2 axles steer, all 8 spin — shared geometries!)
   const wheelMeshes = [];
   const frontSteerPivots = [];
   const wRad = ARMOR_CAMPER.wheelRadius; // 0.56m
   const wW = ARMOR_CAMPER.wheelWidth;    // 0.36m
+  const armorTireGeo = new THREE.CylinderGeometry(wRad, wRad, wW, 20);
+  armorTireGeo.rotateZ(Math.PI / 2);
+  const armorHubGeo = new THREE.CylinderGeometry(wRad * 0.54, wRad * 0.54, wW + 0.02, 12);
+  armorHubGeo.rotateZ(Math.PI / 2);
+  const armorLugGeo = new THREE.BoxGeometry(wW + 0.04, 0.08, wRad * 0.88);
   ARMOR_CAMPER.axlesZ.forEach((az, aIdx) => {
     // Heavy solid axle beam across chassis
     addABox(aStatic, W - 0.40, 0.18, 0.20, heavyIronMat, W / 2, yGround + wRad, az, false);
@@ -171,15 +176,13 @@ export function buildArmorCamperAndContainer3D(ctx) {
 
       const spinGrp = new THREE.Group();
       steerPivot.add(spinGrp);
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(wRad, wRad, wW, 20), tireMat);
-      tire.rotation.z = Math.PI / 2;
+      const tire = new THREE.Mesh(armorTireGeo, tireMat);
       tire.castShadow = true;
       spinGrp.add(tire);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(wRad * 0.54, wRad * 0.54, wW + 0.02, 12), rimMat);
-      hub.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(armorHubGeo, rimMat);
       spinGrp.add(hub);
       // Heavy lug spoke bar so rotation is crisp and visible
-      const lug = new THREE.Mesh(new THREE.BoxGeometry(wW + 0.04, 0.08, wRad * 0.88), darkArmorTrimMat);
+      const lug = new THREE.Mesh(armorLugGeo, darkArmorTrimMat);
       spinGrp.add(lug);
       wheelMeshes.push(spinGrp);
     });
@@ -283,27 +286,29 @@ export function buildArmorCamperAndContainer3D(ctx) {
           addABox(aStatic, op.width + 0.08, 0.06, thick + 0.08, darkArmorTrimMat, mid, yFloor + sill + op.height + 0.032, midOrtho, false);
           addABox(aStatic, op.width + 0.08, 0.05, thick + 0.06, darkArmorTrimMat, mid, yFloor + sill - 0.026, midOrtho, false);
           if (op.hasIronShutter) {
-            const shMesh = new THREE.Mesh(new THREE.BoxGeometry(op.width + 0.04, op.height + 0.04, 0.045), shutterMat);
-            const openY = yFloor + sill + op.height + op.height * 0.46;
-            const closedY = cy;
-            shMesh.position.set(rx(mid), openY, rz(midOrtho - thick * 0.5 - 0.04));
-            shMesh.scale.y = 0.08;
+            const fullH = op.height + 0.04;
+            const topY = yFloor + sill + op.height + 0.02;
+            const shMesh = new THREE.Mesh(new THREE.BoxGeometry(op.width + 0.04, fullH, 0.045), shutterMat);
+            const initP = 0.06;
+            shMesh.scale.y = initP;
+            shMesh.position.set(rx(mid), topY - 0.5 * fullH * initP, rz(midOrtho - thick * 0.5 - 0.04));
             aDynamic.add(shMesh);
-            ironShutters.push({ mesh: shMesh, openY, closedY, fullH: op.height + 0.04 });
+            ironShutters.push({ mesh: shMesh, topY, fullH });
           }
         } else {
           addABox(aStatic, 0.025, op.height - 0.04, op.width - 0.04, mat.glassClear, midOrtho, cy, mid, false);
           addABox(aStatic, thick + 0.08, 0.06, op.width + 0.08, darkArmorTrimMat, midOrtho, yFloor + sill + op.height + 0.032, mid, false);
           addABox(aStatic, thick + 0.06, 0.05, op.width + 0.08, darkArmorTrimMat, midOrtho, yFloor + sill - 0.026, mid, false);
           if (op.hasIronShutter) {
-            const shMesh = new THREE.Mesh(new THREE.BoxGeometry(0.045, op.height + 0.04, op.width + 0.04), shutterMat);
+            const fullH = op.height + 0.04;
+            const topY = yFloor + sill + op.height + 0.02;
+            const shMesh = new THREE.Mesh(new THREE.BoxGeometry(0.045, fullH, op.width + 0.04), shutterMat);
             const sideSign = midOrtho < W * 0.5 ? -1 : 1;
-            const openY = yFloor + sill + op.height + op.height * 0.46;
-            const closedY = cy;
-            shMesh.position.set(rx(midOrtho + sideSign * (thick * 0.5 + 0.04)), openY, rz(mid));
-            shMesh.scale.y = 0.08;
+            const initP = 0.06;
+            shMesh.scale.y = initP;
+            shMesh.position.set(rx(midOrtho + sideSign * (thick * 0.5 + 0.04)), topY - 0.5 * fullH * initP, rz(mid));
             aDynamic.add(shMesh);
-            ironShutters.push({ mesh: shMesh, openY, closedY, fullH: op.height + 0.04 });
+            ironShutters.push({ mesh: shMesh, topY, fullH });
           }
         }
       } else if (op.type === 'door_swing' || op.type === 'door_pocket') {
@@ -314,18 +319,24 @@ export function buildArmorCamperAndContainer3D(ctx) {
         aDynamic.add(pivot);
         let leafMesh;
         if (op.type === 'door_swing') {
-          const hingeCoord = op.pos + 0.02;
+          const hingeAtStart = op.hinge !== 'right';
+          const hingeCoord = hingeAtStart ? op.pos + 0.02 : op.pos + doorW - 0.02;
+          const leafOff = (hingeAtStart ? 1 : -1) * ((doorW - 0.04) / 2);
           if (isH) {
             pivot.position.set(rx(hingeCoord), yFloor, rz(midOrtho));
             leafMesh = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.04, doorH - 0.03, 0.055), panelMat);
-            leafMesh.position.set((doorW - 0.04) / 2, (doorH - 0.03) / 2, 0);
+            leafMesh.position.set(leafOff, (doorH - 0.03) / 2, 0);
           } else {
             pivot.position.set(rx(midOrtho), yFloor, rz(hingeCoord));
             leafMesh = new THREE.Mesh(new THREE.BoxGeometry(0.055, doorH - 0.03, doorW - 0.04), panelMat);
-            leafMesh.position.set(0, (doorH - 0.03) / 2, (doorW - 0.04) / 2);
+            leafMesh.position.set(0, (doorH - 0.03) / 2, leafOff);
           }
           leafMesh.userData.doorId = op.id;
           pivot.add(leafMesh);
+          const dir = op.swingDir || 1;
+          const openAngle = isH
+            ? (hingeAtStart ? -dir * Math.PI * 0.52 : dir * Math.PI * 0.52)
+            : (hingeAtStart ? dir * Math.PI * 0.52 : -dir * Math.PI * 0.52);
           interactiveDoors.push({
             id: op.id,
             floor: 1,
@@ -334,7 +345,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
             label: op.label,
             pivot,
             mesh: leafMesh,
-            openAngle: (op.swingDir || 1) * Math.PI * 0.52,
+            openAngle,
             isOpen: false,
             progress: 0,
             collider: isH
@@ -430,12 +441,19 @@ export function buildArmorCamperAndContainer3D(ctx) {
   wheelHub.userData.propId = 'armor_drive';
   steerWheelGroup.add(wheelHub);
   wheelRing.userData.propId = 'armor_drive';
+  // Generous invisible raycast hitbox covering entire wheel diameter (matches Camper/Kei!)
+  const driveHitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.56, 0.34),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  driveHitMesh.userData.propId = 'armor_drive';
+  steerWheelGroup.add(driveHitMesh);
 
   const driveProp = {
     id: 'armor_drive',
     floor: 1,
     isArmor: true,
-    mesh: wheelRing,
+    mesh: driveHitMesh,
     isOn: false,
     getLabel() { return this.isOn ? '降車' : '運転'; },
   };
@@ -458,14 +476,15 @@ export function buildArmorCamperAndContainer3D(ctx) {
       return this.shuttersClosed;
     },
     updateShutters(dt) {
+      const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0));
       const target = this.shuttersClosed ? 1 : 0;
       if (Math.abs(this.shutterProgress - target) > 0.002) {
-        this.shutterProgress += (target - this.shutterProgress) * Math.min(1, dt * 4.5);
+        this.shutterProgress += (target - this.shutterProgress) * Math.min(1, safeDt * 4.5);
         if (Math.abs(this.shutterProgress - target) < 0.005) this.shutterProgress = target;
         ironShutters.forEach((sh) => {
           const p = Math.max(0.06, this.shutterProgress);
           sh.mesh.scale.y = p;
-          sh.mesh.position.y = sh.openY + (sh.closedY - sh.openY) * this.shutterProgress;
+          sh.mesh.position.y = sh.topY - 0.5 * sh.fullH * p;
         });
       }
     },
@@ -598,7 +617,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
     },
   );
 
-  // Warm Secret-Base Interior Point Lights (toggled efficiently by adaptive light manager!)
+  // Warm Secret-Base Interior Point Lights (tagged building='armor' for adaptive light manager!)
   [
     { name: 'Armor_Lounge_Fire', color: 0xffa855, int: 2.2, dist: 9.0, x: 1.55, y: yFloor + 2.15, z: 4.30 },
     { name: 'Armor_Galley_Warm', color: 0xffc680, int: 1.9, dist: 8.5, x: 1.55, y: yFloor + 2.25, z: 7.40 },
@@ -607,6 +626,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
     const pt = new THREE.PointLight(ld.color, 0, ld.dist, 1.6);
     pt.position.set(rx(ld.x), ld.y, rz(ld.z));
     pt.visible = false;
+    pt.userData.building = 'armor';
     armorRoot.add(pt);
     interiorLights.push({ name: ld.name, floor: 1, zone: 'armor', light: pt, baseInt: ld.int });
   });
@@ -657,17 +677,17 @@ export function buildArmorCamperAndContainer3D(ctx) {
 
   // Steel trailer chassis frame + A-frame heavy drawbar tongue extending forward (-Z)
   addTBox(tStatic, TW - 0.10, 0.16, TL - 0.10, heavyIronMat, TW / 2, tyFloor - 0.10, TL / 2, true);
-  // A-frame steel drawbar arms converging to front hitch coupler ring (at lz = -drawbarLength)
+  // A-frame steel drawbar arms converging to front hitch coupler ring (at lz = -drawbarLength, Y=+0.38m!)
   [-0.36, 0.36].forEach((sideOff) => {
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, TOW_CONTAINER.drawbarLength + 0.15), heavyIronMat);
-    arm.position.set(sideOff * 0.48, tyFloor - 0.12, trz(-TOW_CONTAINER.drawbarLength * 0.48));
+    arm.position.set(sideOff * 0.48, tyFloor - 0.08, trz(-TOW_CONTAINER.drawbarLength * 0.48));
     arm.rotation.y = sideOff < 0 ? -0.26 : 0.26;
     tStatic.add(arm);
   });
-  // Front coupler lunette ring
+  // Front coupler lunette ring (exact Y=+0.38m matching ARMOR-155 hitchBall!)
   const couplerRing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.028, 8, 16), mat.chrome);
   couplerRing.rotation.x = Math.PI / 2;
-  couplerRing.position.set(0, tyFloor - 0.08, trz(-TOW_CONTAINER.drawbarLength));
+  couplerRing.position.set(0, tyFloor - 0.04, trz(-TOW_CONTAINER.drawbarLength));
   tStatic.add(couplerRing);
 
   // Retractable front support jockey leg (retracts upward cleanly when hitched!)
@@ -675,22 +695,24 @@ export function buildArmorCamperAndContainer3D(ctx) {
   jockeyLeg.position.set(0, tyGround + 0.33, trz(-0.72));
   tDynamic.add(jockeyLeg);
 
-  // Tandem Off-Road Trailer Axles & 4 Wheels
+  // Tandem Off-Road Trailer Axles & 4 Wheels (shared geometries!)
   const trailerWheelMeshes = [];
   const twR = TOW_CONTAINER.wheelRadius;
   const twW = TOW_CONTAINER.wheelWidth;
+  const trailerTireGeo = new THREE.CylinderGeometry(twR, twR, twW, 18);
+  trailerTireGeo.rotateZ(Math.PI / 2);
+  const trailerHubGeo = new THREE.CylinderGeometry(twR * 0.52, twR * 0.52, twW + 0.02, 10);
+  trailerHubGeo.rotateZ(Math.PI / 2);
   TOW_CONTAINER.axlesZ.forEach((az) => {
     addTBox(tStatic, TW - 0.24, 0.12, 0.12, heavyIronMat, TW / 2, tyGround + twR, az, false);
     [0.14, TW - 0.14].forEach((wx) => {
       const wGrp = new THREE.Group();
       wGrp.position.set(trx(wx), tyGround + twR, trz(az));
       tDynamic.add(wGrp);
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(twR, twR, twW, 18), tireMat);
-      t.rotation.z = Math.PI / 2;
+      const t = new THREE.Mesh(trailerTireGeo, tireMat);
       t.castShadow = true;
       wGrp.add(t);
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(twR * 0.52, twR * 0.52, twW + 0.02, 10), rimMat);
-      h.rotation.z = Math.PI / 2;
+      const h = new THREE.Mesh(trailerHubGeo, rimMat);
       wGrp.add(h);
       trailerWheelMeshes.push(wGrp);
     });
@@ -720,7 +742,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
     addTBox(tStatic, 0.18, 0.08, 0.06, taillightMat, tx, tyFloor - 0.08, TL + 0.02, false);
   });
 
-  // Rear Heavy Cargo Swing Door (DCT-1, Auto-Open/Close!)
+  // Rear Heavy Cargo Swing Door (DCT-1, Auto-Open/Close — swings OUTWARD +Z!)
   const contDoorPivot = new THREE.Group();
   contDoorPivot.position.set(trx(0.37), tyFloor, trz(TL - 0.04));
   tDynamic.add(contDoorPivot);
@@ -742,7 +764,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
     label: 'コンテナ後部鉄扉',
     pivot: contDoorPivot,
     mesh: contDoorLeaf,
-    openAngle: Math.PI * 0.62,
+    openAngle: -Math.PI * 0.62,
     isOpen: false,
     progress: 0,
     collider: { minX: 0.35, maxX: 1.65, minZ: TL - 0.10, maxZ: TL + 0.04 },
@@ -783,6 +805,8 @@ export function buildArmorCamperAndContainer3D(ctx) {
         cz: ARMOR_CAMPER.initialPose.cz,
         yaw: ARMOR_CAMPER.initialPose.yaw,
         y: 0,
+        get groundY() { return this.y; },
+        set groundY(v) { this.y = v; },
       },
       speed: 0,
       velX: 0,
@@ -810,6 +834,8 @@ export function buildArmorCamperAndContainer3D(ctx) {
         cz: TOW_CONTAINER.initialPose.cz,
         yaw: TOW_CONTAINER.initialPose.yaw,
         y: 0,
+        get groundY() { return this.y; },
+        set groundY(v) { this.y = v; },
       },
       hitched: false,
       jockeyLeg,

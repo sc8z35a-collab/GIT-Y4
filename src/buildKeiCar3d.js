@@ -325,9 +325,9 @@ export function buildKeiCar3D(ctx) {
         collider: { minX: op.pos, minZ: wall.z1 - 0.04, maxX: op.pos + doorW, maxZ: wall.z2 + 0.04 },
       });
     } else if (op.type === 'door_slide_ext') {
-      // Left Exterior Sliding Cargo Door DK-L! Mounted cleanly outboard of the hull & rear slide track!
+      // Left Exterior Sliding Cargo Door DK-L! Mounted cleanly outboard of the hull & rear wheel arch!
       const cz = op.pos + doorW / 2;
-      pivot.position.set(rx(midO - 0.046), sillY + doorH / 2, rz(cz));
+      pivot.position.set(rx(midO - 0.072), sillY + doorH / 2, rz(cz));
       const lowerMesh = makePanel(leafT, lowerH, doorW - 0.02);
       lowerMesh.position.set(0, -doorH / 2 + lowerH / 2, 0);
       const topBar = makePanel(leafT, 0.06, doorW - 0.02);
@@ -446,7 +446,7 @@ export function buildKeiCar3D(ctx) {
   });
 
   // Recessed Left Sliding Door Track Rail & side moldings
-  addKBox(keiStatic, 0.012, 0.032, 1.18, trimBlackMat, -0.004, yK + 0.62, 2.70, false);
+  addKBox(keiStatic, 0.024, 0.032, 1.18, trimBlackMat, -0.020, yK + 0.62, 2.70, false);
   addKBox(keiStatic, 0.014, 0.042, 1.12, trimBlackMat, -0.005, yK + 0.28, 0.66, false);
   addKBox(keiStatic, 0.014, 0.042, 1.18, trimBlackMat, -0.005, yK + 0.28, 2.70, false);
   addKBox(keiStatic, 0.018, 0.042, 3.16, trimBlackMat, 1.490, yK + 0.28, 1.70, false);
@@ -467,14 +467,15 @@ export function buildKeiCar3D(ctx) {
   });
   addKBox(keiStatic, 0.12, 0.022, 0.42, domeLedMat, 0.74, yRoofSoffit - 0.012, 1.90, false);
 
-  // Recessed Matte-Black Wheel-Well Arches + Fender Lips
+  // Recessed Matte-Black Wheel-Well Arches + Flush Kei Fender Lips (clears outboard DK-L sliding door!)
   const buildKeiFender = (sideX, zCenter) => {
-    const wallX = sideX < 0.5 ? -0.012 : 1.492;
-    const lipX = sideX < 0.5 ? -0.052 : 1.532;
-    addKBox(keiStatic, 0.03, 0.36, 0.64, archBackMat, wallX, yK + 0.10, zCenter, false);
-    addKBox(keiStatic, 0.11, 0.04, 0.70, trimBlackMat, lipX, yK + 0.29, zCenter, false);
-    addKBox(keiStatic, 0.10, 0.28, 0.035, trimBlackMat, lipX, yK + 0.12, zCenter - 0.34, false);
-    addKBox(keiStatic, 0.10, 0.28, 0.035, trimBlackMat, lipX, yK + 0.12, zCenter + 0.34, false);
+    const isLeft = sideX < 0.5;
+    const wallX = isLeft ? -0.004 : 1.484;
+    const lipX = isLeft ? -0.012 : 1.492;
+    addKBox(keiStatic, 0.014, 0.36, 0.64, archBackMat, wallX, yK + 0.10, zCenter, false);
+    addKBox(keiStatic, 0.026, 0.036, 0.70, trimBlackMat, lipX, yK + 0.29, zCenter, false);
+    addKBox(keiStatic, 0.026, 0.28, 0.032, trimBlackMat, lipX, yK + 0.12, zCenter - 0.34, false);
+    addKBox(keiStatic, 0.026, 0.28, 0.032, trimBlackMat, lipX, yK + 0.12, zCenter + 0.34, false);
   };
   KEI.axlesZ.forEach((az) => {
     buildKeiFender(0, az);
@@ -488,6 +489,8 @@ export function buildKeiCar3D(ctx) {
   tireGeo.rotateZ(Math.PI / 2);
   const rimGeo = new THREE.CylinderGeometry(KEI.wheelRadius * 0.55, KEI.wheelRadius * 0.55, KEI.wheelWidth + 0.016, 12);
   rimGeo.rotateZ(Math.PI / 2);
+  const lugAGeo = new THREE.BoxGeometry(KEI.wheelWidth + 0.024, 0.035, 0.18);
+  const lugBGeo = new THREE.BoxGeometry(KEI.wheelWidth + 0.019, 0.18, 0.035);
 
   KEI.axlesZ.forEach((az, axleIdx) => {
     [-0.01, 1.49].forEach((wx) => {
@@ -497,8 +500,8 @@ export function buildKeiCar3D(ctx) {
       const tire = new THREE.Mesh(tireGeo, tireMat);
       tire.castShadow = true;
       const rim = new THREE.Mesh(rimGeo, steelWheelMat);
-      const lugA = new THREE.Mesh(new THREE.BoxGeometry(KEI.wheelWidth + 0.024, 0.035, 0.18), trimBlackMat);
-      const lugB = new THREE.Mesh(new THREE.BoxGeometry(KEI.wheelWidth + 0.019, 0.18, 0.035), trimBlackMat);
+      const lugA = new THREE.Mesh(lugAGeo, trimBlackMat);
+      const lugB = new THREE.Mesh(lugBGeo, trimBlackMat);
       spinGroup.add(tire, rim, lugA, lugB);
       steerPivot.add(spinGroup);
       keiDynamic.add(steerPivot);

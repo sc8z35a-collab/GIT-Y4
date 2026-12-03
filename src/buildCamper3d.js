@@ -260,6 +260,8 @@ export function buildCamper3D(ctx) {
   tireGeo.rotateZ(Math.PI / 2);
   const rimGeo = new THREE.CylinderGeometry(CAMPER.wheelRadius * 0.52, CAMPER.wheelRadius * 0.52, tireW + 0.018, 12);
   rimGeo.rotateZ(Math.PI / 2);
+  const lugAGeo = new THREE.BoxGeometry(tireW + 0.028, 0.055, 0.28);
+  const lugBGeo = new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055);
 
   CAMPER.axlesZ.forEach((az, axleIdx) => {
     [-0.04, 2.74].forEach((wx) => {
@@ -269,8 +271,8 @@ export function buildCamper3D(ctx) {
       const tire = new THREE.Mesh(tireGeo, tireMat);
       tire.castShadow = true;
       const rim = new THREE.Mesh(rimGeo, rimMat);
-      const lugA = new THREE.Mesh(new THREE.BoxGeometry(tireW + 0.028, 0.055, 0.28), mat.darkIron);
-      const lugB = new THREE.Mesh(new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055), mat.darkIron);
+      const lugA = new THREE.Mesh(lugAGeo, mat.darkIron);
+      const lugB = new THREE.Mesh(lugBGeo, mat.darkIron);
       spinGroup.add(tire, rim, lugA, lugB);
       steerPivot.add(spinGroup);
       camperDynamic.add(steerPivot);
@@ -279,8 +281,8 @@ export function buildCamper3D(ctx) {
     });
   });
 
-  // Mounted Rear Spare Expedition Wheel on back bumper
-  const spareTire = new THREE.Mesh(tireGeo, tireMat);
+  // Mounted Rear Spare Expedition Wheel on back bumper (dedicated cloned geometry for static batching)
+  const spareTire = new THREE.Mesh(tireGeo.clone(), tireMat);
   spareTire.rotation.y = Math.PI / 2;
   spareTire.position.set(rx(0.68), y1 + 0.85, rz(7.64));
   camperStatic.add(spareTire);
@@ -361,8 +363,9 @@ export function buildCamper3D(ctx) {
       const end = isH ? wall.x2 : wall.z2;
       const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
       const centerOrtho = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
-      const frontTex = wall.extTex || wall.texA;
-      const backTex = wall.intTex || wall.texB;
+      const isFarExt = wall.kind === 'ext' && (isH ? wall.z1 > 3.0 : wall.x1 > 1.35);
+      const frontTex = isFarExt ? wall.intTex : (wall.extTex || wall.texA);
+      const backTex = isFarExt ? wall.extTex : (wall.intTex || wall.texB);
       const ops = [...(wall.openings || [])].sort((a, b) => a.pos - b.pos);
 
       let cursor = start;
@@ -573,12 +576,13 @@ export function buildCamper3D(ctx) {
   addLocalCollider(2, 0.08, 0.08, 0.54, 0.72);
 
   // --- 2F LOFT ROOM 2 (CL02 後方展望＆収納ロフト) ---
-  addCBox(camperStatic, 0.68, 0.24, 0.48, mat.walnut, 2.02, y2 + 0.12, 5.95, true); // Low loft lounge table
-  addCBox(camperStatic, 0.44, 0.06, 0.44, makeFrontMat('zabuton_red'), 2.02, y2 + 0.04, 6.45, false);
-  addCBox(camperStatic, 0.48, 0.42, 0.48, crateMat, 0.38, y2 + 0.21, 5.65, true); // Expedition cargo bin
-  addCBox(camperStatic, 0.46, 0.38, 0.46, crateMat, 0.38, y2 + 0.19, 6.20, true);
-  addLocalCollider(2, 0.08, 5.36, 0.66, 6.48);
-  addLocalCollider(2, 1.66, 5.68, 2.38, 6.22);
+  // Repositioned so the West corridor to CL00 Skybridge (X=0.07..1.01) is 100% open & East lounge has >=0.47m clearance!
+  addCBox(camperStatic, 0.56, 0.24, 0.42, mat.walnut, 2.18, y2 + 0.12, 5.72, true); // Low loft lounge table
+  addCBox(camperStatic, 0.44, 0.06, 0.44, makeFrontMat('zabuton_red'), 1.82, y2 + 0.04, 6.18, false);
+  addCBox(camperStatic, 0.44, 0.42, 0.46, crateMat, 2.38, y2 + 0.21, 6.62, true); // Expedition cargo bin (East-Rear)
+  addCBox(camperStatic, 0.44, 0.38, 0.46, crateMat, 2.38, y2 + 0.19, 7.14, true);
+  addLocalCollider(2, 1.88, 5.49, 2.48, 5.95);
+  addLocalCollider(2, 2.16, 6.36, 2.62, 7.40);
 
   // =========================================================================
   // 6. CAMPER LIGHTING (building='camper', <= 5 active lights + Twin Headlights!)

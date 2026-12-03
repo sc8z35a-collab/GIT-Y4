@@ -141,8 +141,12 @@ export function buildVillage3D(ctx) {
     return mesh;
   }
 
+  const villageDynamic = new THREE.Group();
+  villageDynamic.name = 'SuginosatoVillageDynamic';
+  villageRoot.add(villageDynamic);
+
   function addVLight(name, houseId, color, intensity, distance, x, y, z) {
-    const light = addLight(name, 1, 'village', color, intensity, distance, x, y, z);
+    const light = addLight(name, 1, 'village', color, intensity, distance, x, y, z, villageRoot);
     light.userData.building = 'village';
     light.userData.houseId = houseId;
     return light;
@@ -167,7 +171,7 @@ export function buildVillage3D(ctx) {
   // Helper: add glass/lattice framed window on an exterior wall (mitered corners & staggered mullions)
   function addVillageWindow(h, side, pos, width, height, sillRel, frosted = false) {
     const t = 0.18;
-    const baseY = h.domaY;
+    const baseY = gy + 0.14;
     const sillY = baseY + sillRel;
     const frameT = 0.045;
     const innerH = Math.max(0.06, height - frameT * 2);
@@ -190,7 +194,7 @@ export function buildVillage3D(ctx) {
         addBox(staticGroup, 0.024, innerH, 0.028, darkTimberMat, bx, sillY + height * 0.5, ortho, false);
       }
       addBox(staticGroup, width - frameT * 2, 0.024, 0.034, darkTimberMat, startW + width * 0.5, sillY + height * 0.5, ortho, false);
-      const g = addBox(dynamicGroup, width - frameT * 2 - 0.008, innerH - 0.008, 0.016, glassMat, startW + width * 0.5, sillY + height * 0.5, ortho, false);
+      const g = addBox(villageDynamic, width - frameT * 2 - 0.008, innerH - 0.008, 0.016, glassMat, startW + width * 0.5, sillY + height * 0.5, ortho, false);
       g.userData.noBatch = true;
     } else {
       addBox(staticGroup, t + 0.03, frameT, width, darkTimberMat, ortho, sillY + frameT * 0.5, startW + width * 0.5, false);
@@ -203,7 +207,7 @@ export function buildVillage3D(ctx) {
         addBox(staticGroup, 0.028, innerH, 0.024, darkTimberMat, ortho, sillY + height * 0.5, bz, false);
       }
       addBox(staticGroup, 0.034, 0.024, width - frameT * 2, darkTimberMat, ortho, sillY + height * 0.5, startW + width * 0.5, false);
-      const g = addBox(dynamicGroup, 0.016, innerH - 0.008, width - frameT * 2 - 0.008, glassMat, ortho, sillY + height * 0.5, startW + width * 0.5, false);
+      const g = addBox(villageDynamic, 0.016, innerH - 0.008, width - frameT * 2 - 0.008, glassMat, ortho, sillY + height * 0.5, startW + width * 0.5, false);
       g.userData.noBatch = true;
     }
   }
@@ -286,7 +290,7 @@ export function buildVillage3D(ctx) {
           if (isH) addVillageWallBox(op.width, headH, t, mid, doorTop + headH * 0.5, ortho, fUp, bUp, 'h');
           else addVillageWallBox(t, headH, op.width, ortho, doorTop + headH * 0.5, mid, fUp, bUp, 'v');
         }
-        // Register live automatic interactive door!
+        // Register live automatic interactive door under villageDynamic!
         const wallDef = isH
           ? { axis: 'h', x1: h.ox, x2: h.ox + h.w, z1: ortho - t * 0.5, z2: ortho + t * 0.5 }
           : { axis: 'v', x1: ortho - t * 0.5, x2: ortho + t * 0.5, z1: h.oz, z2: h.oz + h.d };
@@ -302,7 +306,7 @@ export function buildVillage3D(ctx) {
           hinge: op.hinge,
           swingDir: op.swingDir,
           slideDir: op.slideDir,
-        }, wallDef, baseY, staticGroup);
+        }, wallDef, baseY, staticGroup, villageDynamic);
       } else if (op.kind === 'window') {
         // Sill wall below window + header above window + collider across window!
         const sillH = op.sill;
@@ -452,7 +456,7 @@ export function buildVillage3D(ctx) {
       hinge: part.hinge,
       swingDir: part.swingDir,
       slideDir: part.slideDir,
-    }, { axis: 'v', x1: wx - t * 0.5, x2: wx + t * 0.5, z1: h.oz, z2: h.oz + h.d }, baseY, staticGroup);
+    }, { axis: 'v', x1: wx - t * 0.5, x2: wx + t * 0.5, z1: h.oz, z2: h.oz + h.d }, baseY, staticGroup, villageDynamic);
   }
 
   /**
@@ -657,9 +661,9 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 4.90, 0.06, h2.d - 0.30, makeSurfaceMat('wood_floor', 3.4, 4.0), h2.ox + 5.02, h2.domaY - 0.03, h2.oz + h2.d * 0.5, false);
 
   buildExteriorWall(h2, 'south', [
-    { kind: 'window', pos: 0.70, width: 1.80, height: 1.30, sill: 0.75 },
+    { kind: 'window', pos: 0.55, width: 1.40, height: 1.30, sill: 0.75 },
     { kind: 'door', ...h2.door },
-    { kind: 'window', pos: 5.05, width: 1.85, height: 1.30, sill: 0.75 },
+    { kind: 'window', pos: 5.20, width: 1.85, height: 1.30, sill: 0.75 },
   ], 'plaster_ochre');
   buildExteriorWall(h2, 'north', [
     { kind: 'window', pos: 2.80, width: 1.80, height: 1.05, sill: 1.00 },
@@ -799,9 +803,9 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, h5.w - 0.36, 0.22, 0.14, darkTimberMat, h5.ox + h5.w * 0.5, h5.floorY - 0.10, h5.oz + 3.16, false);
 
   buildExteriorWall(h5, 'south', [
-    { kind: 'window', pos: 0.70, width: 1.40, height: 1.15, sill: 0.95 },
+    { kind: 'window', pos: 0.55, width: 1.10, height: 1.15, sill: 0.95 },
     { kind: 'door', ...h5.door },
-    { kind: 'window', pos: 4.70, width: 1.40, height: 1.15, sill: 0.95 },
+    { kind: 'window', pos: 4.85, width: 1.35, height: 1.15, sill: 0.95 },
   ], 'shikkui_white');
   buildExteriorWall(h5, 'north', [
     { kind: 'window', pos: 2.30, width: 2.15, height: 1.25, sill: 0.88 },
@@ -869,11 +873,11 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 3.25, 0.16, 0.18, darkTimberMat, wx, gy + 3.24, wz, true);
   addCollider(1, wx - 1.48, wz - 1.42, wx + 1.42, wz + 1.42);
 
-  // Twin Plaza Rest Benches
-  addBox(staticGroup, 2.10, 0.46, 0.48, warmCedarMat, wx + 4.80, gy + 0.23, wz - 5.20, true);
-  addCollider(1, wx + 3.72, wz - 5.46, wx + 5.88, wz - 4.94);
-  addBox(staticGroup, 2.10, 0.46, 0.48, warmCedarMat, wx + 4.80, gy + 0.23, wz + 5.20, true);
-  addCollider(1, wx + 3.72, wz + 4.94, wx + 5.88, wz + 5.46);
+  // Twin Plaza Rest Benches (East flank of plaza — completely clear of House 2 & House 4 entry paths!)
+  addBox(staticGroup, 2.10, 0.46, 0.48, warmCedarMat, wx + 7.60, gy + 0.23, wz - 4.20, true);
+  addCollider(1, wx + 6.52, wz - 4.46, wx + 8.68, wz - 3.94);
+  addBox(staticGroup, 2.10, 0.46, 0.48, warmCedarMat, wx + 7.60, gy + 0.23, wz + 4.20, true);
+  addCollider(1, wx + 6.52, wz + 3.94, wx + 8.68, wz + 4.46);
 
   // =========================================================================
   // 4. VILLAGE ENTRY SIGNPOST & ROOFED NOTICEBOARD (杉ノ郷 集落案内板)
@@ -883,7 +887,7 @@ export function buildVillage3D(ctx) {
   addBox(staticGroup, 0.16, 2.45, 0.16, darkTimberMat, sx - 1.15, gy + 1.22, sz, true);
   addBox(staticGroup, 0.16, 2.45, 0.16, darkTimberMat, sx + 1.15, gy + 1.22, sz, true);
   const signMat = createVillageSignTexture('杉ノ郷 集落', [
-    '標高 +119m  黒杉川河岸段丘（全5棟）',
+    '標高 +319m  黒杉川河岸段丘（全5棟）',
     '1号棟 古民家 / 2号棟 茶房 / 3号棟 工房',
     '4号棟 苔庭の家 / 5号棟 蔵造り・社の祠',
   ]);
@@ -894,7 +898,7 @@ export function buildVillage3D(ctx) {
   signBoard.position.set(sx, gy + 1.56, sz);
   signBoard.castShadow = true;
   signBoard.userData.noBatch = true;
-  dynamicGroup.add(signBoard);
+  villageDynamic.add(signBoard);
   excludeBatch.add(signBoard);
   // Rooflet over noticeboard
   addBox(staticGroup, 2.68, 0.10, 0.85, charcoalTileMat, sx, gy + 2.44, sz, true);

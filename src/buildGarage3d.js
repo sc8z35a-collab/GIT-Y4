@@ -146,22 +146,43 @@ export function buildGarage3D(ctx) {
     // Cylindrical galvanized shutter housing drum box right above doorway
     addGBox(gStatic, gateW + 0.24, 0.34, 0.32, steelBeamMat, (gateX1 + gateX2) / 2, y0 + gateH + 0.08, ez + (endIdx === 0 ? 0.30 : -0.30), false);
 
-    // Motorized Rolling Steel Overhead Shutter Leaf (auto-opens upward for protagonist & vehicles!)
+    // Motorized Rolling Steel Overhead Shutter Leaf (coils smoothly into overhead drum — zero roof breakthrough!)
     const doorId = endIdx === 0 ? 'DG-N' : 'DG-S';
     const shutterPivot = new THREE.Group();
-    shutterPivot.position.set(ox + (gateX1 + gateX2) / 2, y0 + gateH / 2, oz + ez);
+    const closedY = y0 + gateH / 2;
+    const openLiftY = gateH - 0.22;
+    const fullLeafH = gateH - 0.04;
+    const topPinY = y0 + gateH;
+    shutterPivot.position.set(ox + (gateX1 + gateX2) / 2, closedY, oz + ez);
     gDynamic.add(shutterPivot);
 
     const shutterMat = makeSurfaceMat('iron_shutter_slat', gateW, gateH);
-    const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, gateH - 0.04, 0.07), shutterMat);
+    const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, fullLeafH, 0.07), shutterMat);
     shutterMesh.castShadow = true;
     shutterMesh.receiveShadow = true;
     shutterMesh.userData.doorId = doorId;
     shutterPivot.add(shutterMesh);
-    // Yellow/black safety bottom edge bar on shutter
+    // Yellow/black safety bottom edge bar rides upward cleanly with the curtain bottom
     const bottomBar = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.06, 0.14, 0.09), safetyYellowMat);
-    bottomBar.position.set(0, -gateH / 2 + 0.09, 0);
+    bottomBar.position.set(0, -fullLeafH / 2 + 0.07, 0);
     shutterPivot.add(bottomBar);
+
+    let actualPivotY = closedY;
+    Object.defineProperty(shutterPivot.position, 'y', {
+      configurable: true,
+      enumerable: true,
+      get() { return actualPivotY; },
+      set(val) {
+        const openFrac = Math.max(0, Math.min(1, (val - closedY) / openLiftY));
+        const scaleY = Math.max(0.03, 1.0 - openFrac * 0.95);
+        const curH = fullLeafH * scaleY;
+        actualPivotY = topPinY - curH * 0.5;
+        shutterMesh.scale.y = scaleY;
+        bottomBar.position.y = -curH * 0.5 + 0.07;
+        shutterMesh.updateMatrix();
+        bottomBar.updateMatrix();
+      },
+    });
 
     interactiveDoors.push({
       id: doorId,
@@ -171,8 +192,8 @@ export function buildGarage3D(ctx) {
       label: endIdx === 0 ? '北大型車庫シャッター' : '南大型車庫シャッター',
       pivot: shutterPivot,
       mesh: shutterMesh,
-      closedY: y0 + gateH / 2,
-      openLiftY: gateH - 0.22,
+      closedY,
+      openLiftY,
       isOpen: false,
       progress: 0,
       collider: {
@@ -229,7 +250,7 @@ export function buildGarage3D(ctx) {
   addGBox(gStatic, 0.06, 0.65, D - 0.60, skylightMat, W - 0.12, y0 + 3.62, D / 2, false);
   addCorrugatedSegment(0.24, wallH - 3.95, D - 0.48, W - 0.12, y0 + 3.95 + (wallH - 3.95) / 2, D / 2);
 
-  // 4. Industrial High-Bay LED Lighting Fixtures + Practical Lights
+  // 4. Industrial High-Bay LED Lighting Fixtures + Practical Lights (tagged building='garage' for GPU budget!)
   const lightCoords = [
     [3.4, 4.0], [3.4, 10.0], [3.4, 16.0],
     [7.8, 3.5], [7.8, 12.0],
@@ -238,8 +259,10 @@ export function buildGarage3D(ctx) {
     addGBox(gStatic, 0.55, 0.08, 0.55, steelBeamMat, lx, yTop - 0.26, lz, false);
     addGBox(gStatic, 0.46, 0.03, 0.46, highBayLedMat, lx, yTop - 0.31, lz, false);
     if (idx === 1 || idx === 3) {
-      const pt = new THREE.PointLight(0xeef5ff, 2.2, 16.0, 1.55);
+      const pt = new THREE.PointLight(0xeef5ff, 0, 16.0, 1.55);
       pt.position.set(ox + lx, yTop - 0.50, oz + lz);
+      pt.visible = false;
+      pt.userData.building = 'garage';
       garageRoot.add(pt);
       interiorLights.push({ name: `Garage_HB_${idx}`, floor: 1, zone: 'garage', light: pt, baseInt: 2.2 });
     }

@@ -17,79 +17,160 @@ import { loadTex, attachNormalMap } from './textures.js';
  *
  * Cuts static draw calls by ~90%+ across the entire 3-building forest compound!
  */
+function flipWindingNonIndexed(geo) {
+  const pos = geo.attributes.position;
+  if (!pos) return;
+  const count = pos.count;
+  const attrs = Object.values(geo.attributes);
+  for (let a = 0; a < attrs.length; a++) {
+    const attr = attrs[a];
+    const itemSize = attr.itemSize;
+    const arr = attr.array;
+    for (let v = 0; v + 2 < count; v += 3) {
+      const i1 = (v + 1) * itemSize;
+      const i2 = (v + 2) * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        const tmp = arr[i1 + k];
+        arr[i1 + k] = arr[i2 + k];
+        arr[i2 + k] = tmp;
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
 export function batchStaticGroups(groups, excludeMeshes = new Set()) {
   const buckets = new Map();
   const canonicalMatCache = new Map();
   const toRemove = [];
+  const toRemoveSet = new Set();
   let beforeMeshes = 0;
 
   let nextMeshId = 1;
+  const visitNode = (obj) => {
+    // Respect hierarchical visibility so hidden subtrees are never baked permanently visible
+    if (!obj.visible) return;
+    if (obj.isMesh && !obj.isInstancedMesh && !obj.isSkinnedMesh) {
+      const hasMorphs = Boolean(obj.morphTargetInfluences && obj.morphTargetInfluences.length > 0);
+      if (
+        !hasMorphs
+        && !excludeMeshes.has(obj)
+        && !obj.userData.doorId
+        && !obj.userData.propId
+        && !obj.userData.noBatch
+        && obj.geometry
+      ) {
+        const det = obj.matrixWorld.determinant();
+        // Skip zero-scale / non-finite transforms that would produce NaN normals
+        if (Number.isFinite(det) && Math.abs(det) > 1e-12) {
+          beforeMeshes++;
+          const meshId = nextMeshId++;
+          const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const baseGeo = obj.geometry;
+          const needsColor = matList.some((m) => Boolean(m && m.vertexColors)) && Boolean(baseGeo.attributes.color);
+
+          // Convert to non-indexed with guaranteed position, normal, uv (+ optional color) attributes
+          const nonIdx = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo.clone();
+          if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+          if (!nonIdx.attributes.uv) {
+            const count = nonIdx.attributes.position.count;
+            nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+          }
+          for (const attr of Object.keys(nonIdx.attributes)) {
+            if (attr !== 'position' && attr !== 'normal' && attr !== 'uv' && !(needsColor && attr === 'color')) {
+              nonIdx.deleteAttribute(attr);
+            }
+          }
+          nonIdx.applyMatrix4(obj.matrixWorld);
+          // Restore CCW triangle winding for mirrored (negative-determinant) meshes
+          if (det < 0) flipWindingNonIndexed(nonIdx);
+
+          const cast = Boolean(obj.castShadow);
+          const recv = Boolean(obj.receiveShadow);
+
+          if (Array.isArray(obj.material) && nonIdx.groups && nonIdx.groups.length > 0) {
+            const pos = nonIdx.attributes.position.array;
+            const norm = nonIdx.attributes.normal.array;
+            const uv = nonIdx.attributes.uv.array;
+            const colAttr = needsColor ? nonIdx.attributes.color : null;
+            for (const grp of nonIdx.groups) {
+              const mat = matList[grp.materialIndex];
+              if (!mat || grp.count <= 0) continue;
+              const sub = new THREE.BufferGeometry();
+              const start = grp.start;
+              const cnt = grp.count;
+              sub.setAttribute('position', new THREE.BufferAttribute(pos.slice(start * 3, (start + cnt) * 3), 3));
+              sub.setAttribute('normal', new THREE.BufferAttribute(norm.slice(start * 3, (start + cnt) * 3), 3));
+              sub.setAttribute('uv', new THREE.BufferAttribute(uv.slice(start * 2, (start + cnt) * 2), 2));
+              if (colAttr && mat.vertexColors) {
+                const cs = colAttr.itemSize;
+                sub.setAttribute('color', new THREE.BufferAttribute(colAttr.array.slice(start * cs, (start + cnt) * cs), cs));
+              }
+              sub.userData._zMeshId = meshId;
+              pushCanonicalBucket(buckets, canonicalMatCache, mat, cast, recv, sub);
+            }
+            nonIdx.dispose();
+          } else {
+            const mat = matList[0];
+            if (mat) {
+              if (!mat.vertexColors && nonIdx.attributes.color) nonIdx.deleteAttribute('color');
+              nonIdx.clearGroups();
+              nonIdx.userData._zMeshId = meshId;
+              pushCanonicalBucket(buckets, canonicalMatCache, mat, cast, recv, nonIdx);
+            } else {
+              nonIdx.dispose();
+            }
+          }
+          toRemove.push(obj);
+          toRemoveSet.add(obj);
+        }
+      }
+    }
+    for (let i = 0; i < obj.children.length; i++) {
+      visitNode(obj.children[i]);
+    }
+  };
+
   groups.forEach((group) => {
     group.updateWorldMatrix(true, true);
-    group.traverse((obj) => {
-      if (!obj.isMesh || obj.isInstancedMesh) return;
-      if (excludeMeshes.has(obj)) return;
-      if (obj.userData.doorId || obj.userData.propId || obj.userData.noBatch) return;
-      if (!obj.geometry) return;
-
-      beforeMeshes++;
-      const meshId = nextMeshId++;
-      const matList = Array.isArray(obj.material) ? obj.material : [obj.material];
-      const baseGeo = obj.geometry;
-
-      // Convert to non-indexed with guaranteed position, normal, uv attributes for clean merging
-      const nonIdx = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo.clone();
-      if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
-      if (!nonIdx.attributes.uv) {
-        const count = nonIdx.attributes.position.count;
-        nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
-      }
-      // Strip extraneous attributes that could block mergeGeometries
-      for (const attr of Object.keys(nonIdx.attributes)) {
-        if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
-          nonIdx.deleteAttribute(attr);
-        }
-      }
-      nonIdx.applyMatrix4(obj.matrixWorld);
-
-      const cast = Boolean(obj.castShadow);
-      const recv = Boolean(obj.receiveShadow);
-
-      if (Array.isArray(obj.material) && nonIdx.groups && nonIdx.groups.length > 0) {
-        const pos = nonIdx.attributes.position.array;
-        const norm = nonIdx.attributes.normal.array;
-        const uv = nonIdx.attributes.uv.array;
-        for (const grp of nonIdx.groups) {
-          const mat = matList[grp.materialIndex];
-          if (!mat) continue;
-          const sub = new THREE.BufferGeometry();
-          const start = grp.start;
-          const cnt = grp.count;
-          sub.setAttribute('position', new THREE.BufferAttribute(pos.slice(start * 3, (start + cnt) * 3), 3));
-          sub.setAttribute('normal', new THREE.BufferAttribute(norm.slice(start * 3, (start + cnt) * 3), 3));
-          sub.setAttribute('uv', new THREE.BufferAttribute(uv.slice(start * 2, (start + cnt) * 2), 2));
-          sub.userData._zMeshId = meshId;
-          pushCanonicalBucket(buckets, canonicalMatCache, mat, cast, recv, sub);
-        }
-        nonIdx.dispose();
-      } else {
-        const mat = matList[0];
-        if (mat) {
-          nonIdx.clearGroups();
-          nonIdx.userData._zMeshId = meshId;
-          pushCanonicalBucket(buckets, canonicalMatCache, mat, cast, recv, nonIdx);
-        } else {
-          nonIdx.dispose();
-        }
-      }
-      toRemove.push(obj);
-    });
+    visitNode(group);
   });
 
-  // Remove original individual static meshes
+  // Collect geometries still referenced by any surviving mesh in the scene hierarchy or exclude set
+  const retainedGeos = new Set();
+  const rootSet = new Set();
+  groups.forEach((group) => {
+    let root = group;
+    while (root.parent) root = root.parent;
+    rootSet.add(root);
+  });
+  rootSet.forEach((root) => {
+    root.traverse((obj) => {
+      if (obj.isMesh && obj.geometry && !toRemoveSet.has(obj)) {
+        retainedGeos.add(obj.geometry);
+      }
+    });
+  });
+  excludeMeshes.forEach((m) => {
+    if (m && m.geometry) retainedGeos.add(m.geometry);
+  });
+
+  // Remove original individual static meshes while preserving any surviving dynamic children and shared geometries
+  const disposedGeos = new Set();
   toRemove.forEach((m) => {
-    if (m.parent) m.parent.remove(m);
-    if (m.geometry) m.geometry.dispose();
+    if (m.parent) {
+      for (let i = m.children.length - 1; i >= 0; i--) {
+        const ch = m.children[i];
+        if (!toRemoveSet.has(ch)) {
+          m.parent.attach(ch);
+        }
+      }
+      m.parent.remove(m);
+    }
+    if (m.geometry && !retainedGeos.has(m.geometry) && !disposedGeos.has(m.geometry)) {
+      m.geometry.dispose();
+      disposedGeos.add(m.geometry);
+    }
   });
 
   // AUTOMATIC COPLANAR Z-FIGHTING ELIMINATOR (0.000 ms runtime cost, 0 extra draw calls!)
@@ -171,7 +252,7 @@ function resolveCoplanarZFighting(buckets) {
         if (Math.abs(p0 - p1) > 0.003 || Math.abs(p0 - p2) > 0.003) continue;
         const planeVal = (p0 + p1 + p2) * (1 / 3);
         const qBin = Math.round(planeVal * QUANT);
-        const lpKey = (dirId << 20) ^ qBin;
+        const lpKey = `${dirId}:${qBin}`;
 
         const u0 = Math.min(pos[i0 + uAxis], pos[i0 + 3 + uAxis], pos[i0 + 6 + uAxis]);
         const u1 = Math.max(pos[i0 + uAxis], pos[i0 + 3 + uAxis], pos[i0 + 6 + uAxis]);
@@ -219,7 +300,7 @@ function resolveCoplanarZFighting(buckets) {
       const bKey = bins[bi];
       const curList = pMap.get(bKey);
       const nextList = pMap.get(bKey + 1);
-      const candidates = nextList ? curList.concat(nextList) : curList;
+      const candidates = nextList ? curList.concat(nextList) : curList.slice();
       if (candidates.length < 2) continue;
 
       // Sort largest structural surfaces first so smaller trims/overlays/carpets step cleanly outward!
@@ -233,6 +314,8 @@ function resolveCoplanarZFighting(buckets) {
         for (let j = i + 1; j < candidates.length; j++) {
           const B = candidates[j];
           if (A.meshId === B.meshId) continue;
+          // Skip pairs where both patches live in bKey+1; they will be processed cleanly in the bKey+1 pass
+          if (A.qBin === bKey + 1 && B.qBin === bKey + 1) continue;
           const signedDiff = (B.planeVal - A.planeVal) * A.sign;
           if (Math.abs(signedDiff) >= EPS_PLANE) continue;
           const ou = Math.min(A.u1, B.u1) - Math.max(A.u0, B.u0);
@@ -261,23 +344,50 @@ function resolveCoplanarZFighting(buckets) {
   return deconflicted;
 }
 
+function renderStateKey(mat) {
+  return [
+    mat.color.getHexString(),
+    mat.emissive.getHexString(),
+    mat.emissiveIntensity.toFixed(2),
+    mat.roughness.toFixed(2),
+    mat.metalness.toFixed(2),
+    mat.opacity.toFixed(2),
+    mat.transparent ? 1 : 0,
+    mat.side,
+    mat.depthWrite ? 1 : 0,
+    mat.depthTest ? 1 : 0,
+    (mat.envMapIntensity ?? 1).toFixed(2),
+    mat.vertexColors ? 1 : 0,
+    (mat.alphaTest || 0).toFixed(3),
+    mat.flatShading ? 1 : 0,
+    mat.wireframe ? 1 : 0,
+    mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0',
+  ].join('|');
+}
+
 function getCanonicalMaterialAndBakeUV(canonicalMatCache, mat, geo) {
   const bt = mat.userData?.batchTex;
   const hasCustomShader = mat.onBeforeCompile && mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
-  if (mat.isMeshStandardMaterial && bt && !bt.clamp && !bt.rotation && !hasCustomShader) {
-    // Bake repeat=(rx, ry) directly into vertex UVs so all walls/floors of any dimension share ONE GPU material!
+  const hasExtraMaps = Boolean(
+    mat.roughnessMap || mat.metalnessMap || mat.emissiveMap || mat.alphaMap
+    || mat.aoMap || mat.bumpMap || mat.envMap || mat.lightMap || mat.displacementMap,
+  );
+  if (mat.isMeshStandardMaterial && bt && !bt.clamp && !bt.rotation && !hasCustomShader && !hasExtraMaps) {
+    // Bake repeat=(rx, ry) and map offset=(ox, oy) directly into vertex UVs
     const uvAttr = geo.attributes.uv;
-    if (uvAttr && (bt.rx !== 1 || bt.ry !== 1)) {
+    const ox = mat.map ? mat.map.offset.x : 0;
+    const oy = mat.map ? mat.map.offset.y : 0;
+    if (uvAttr && (bt.rx !== 1 || bt.ry !== 1 || ox !== 0 || oy !== 0)) {
       const arr = uvAttr.array;
       const rx = bt.rx;
       const ry = bt.ry;
       for (let i = 0; i < arr.length; i += 2) {
-        arr[i] *= rx;
-        arr[i + 1] *= ry;
+        arr[i] = arr[i] * rx + ox;
+        arr[i + 1] = arr[i + 1] * ry + oy;
       }
       uvAttr.needsUpdate = true;
     }
-    const cKey = `tex|${bt.name}|${mat.color.getHexString()}|${mat.emissive.getHexString()}|${mat.emissiveIntensity.toFixed(2)}|${mat.roughness.toFixed(2)}|${mat.metalness.toFixed(2)}|${mat.opacity.toFixed(2)}|${mat.transparent ? 1 : 0}|${mat.side}|${mat.depthWrite ? 1 : 0}`;
+    const cKey = `tex|${bt.name}|${renderStateKey(mat)}`;
     let cMat = canonicalMatCache.get(cKey);
     if (!cMat) {
       cMat = new THREE.MeshStandardMaterial({
@@ -291,6 +401,15 @@ function getCanonicalMaterialAndBakeUV(canonicalMatCache, mat, geo) {
         transparent: mat.transparent,
         side: mat.side,
         depthWrite: mat.depthWrite,
+        depthTest: mat.depthTest,
+        envMapIntensity: mat.envMapIntensity,
+        vertexColors: mat.vertexColors,
+        alphaTest: mat.alphaTest,
+        flatShading: mat.flatShading,
+        wireframe: mat.wireframe,
+        polygonOffset: mat.polygonOffset,
+        polygonOffsetFactor: mat.polygonOffsetFactor,
+        polygonOffsetUnits: mat.polygonOffsetUnits,
       });
       attachNormalMap(cMat, bt.name, 1, 1, false);
       canonicalMatCache.set(cKey, cMat);
@@ -299,8 +418,8 @@ function getCanonicalMaterialAndBakeUV(canonicalMatCache, mat, geo) {
   }
 
   // Canonicalize untextured solid PBR materials across all 3 buildings
-  if (mat.isMeshStandardMaterial && !mat.map && !mat.normalMap && !mat.roughnessMap) {
-    const cKey = `solid|${mat.color.getHexString()}|${mat.emissive.getHexString()}|${mat.emissiveIntensity.toFixed(2)}|${mat.roughness.toFixed(2)}|${mat.metalness.toFixed(2)}|${mat.opacity.toFixed(2)}|${mat.transparent ? 1 : 0}|${mat.side}|${mat.depthWrite ? 1 : 0}|${(mat.envMapIntensity ?? 1).toFixed(2)}`;
+  if (mat.isMeshStandardMaterial && !mat.map && !mat.normalMap && !hasCustomShader && !hasExtraMaps) {
+    const cKey = `solid|${renderStateKey(mat)}`;
     let cMat = canonicalMatCache.get(cKey);
     if (!cMat) {
       cMat = mat;
@@ -315,7 +434,8 @@ function getCanonicalMaterialAndBakeUV(canonicalMatCache, mat, geo) {
 
 function pushCanonicalBucket(buckets, canonicalMatCache, mat, cast, recv, geo) {
   const { key: matKey, mat: resolvedMat } = getCanonicalMaterialAndBakeUV(canonicalMatCache, mat, geo);
-  const key = `${matKey}|${cast ? 1 : 0}|${recv ? 1 : 0}`;
+  const colSize = geo.attributes.color ? geo.attributes.color.itemSize : 0;
+  const key = `${matKey}|${cast ? 1 : 0}|${recv ? 1 : 0}|c${colSize}`;
   let b = buckets.get(key);
   if (!b) {
     b = { mat: resolvedMat, cast, recv, geoms: [] };

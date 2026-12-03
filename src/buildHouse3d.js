@@ -88,18 +88,18 @@ export function buildHouse3D(scene, renderer = null) {
     return mesh;
   }
 
-  function addLight(name, floor, zone, color, intensity, distance, x, y, z) {
+  function addLight(name, floor, zone, color, intensity, distance, x, y, z, lightParent = root) {
     const startActive = floor === HOUSE.spawnFloor;
     const light = new THREE.PointLight(color, startActive ? intensity : 0, distance, 1.85);
     light.position.set(x, y, z);
     light.castShadow = false;
     light.visible = startActive;
-    root.add(light);
+    (lightParent || root).add(light);
     interiorLights.push({ name, floor, zone, light, baseInt: intensity });
     return light;
   }
 
-  function addInteractiveDoor(floorIdx, op, wall, baseY, jambParent = staticGroup) {
+  function addInteractiveDoor(floorIdx, op, wall, baseY, jambParent = staticGroup, pivotParent = dynamicGroup) {
     const isH = wall.axis === 'h';
     const thick = isH ? wall.z2 - wall.z1 : wall.x2 - wall.x1;
     const centerOrtho = isH ? (wall.z1 + wall.z2) / 2 : (wall.x1 + wall.x2) / 2;
@@ -131,7 +131,7 @@ export function buildHouse3D(scene, renderer = null) {
     const edgeMat = frameMat;
 
     const pivot = new THREE.Group();
-    dynamicGroup.add(pivot);
+    (pivotParent || dynamicGroup).add(pivot);
 
     let mesh;
     let entry;
@@ -277,8 +277,9 @@ export function buildHouse3D(scene, renderer = null) {
         }
 
         const opMid = op.pos + op.width / 2;
-        const opSill = Math.max(0, op.sill || 0);
-        const opTop = opSill + op.height;
+        const rawSill = op.sill || 0;
+        const opSill = Math.max(0, rawSill);
+        const opTop = rawSill + op.height;
 
         if (opSill > 0.02) {
           if (isH) {
@@ -2372,6 +2373,8 @@ export function buildHouse3D(scene, renderer = null) {
   addCollider(1, -26.35, 29908.65, -26.05, 29911.35); // ELV shaft West
   addCollider(1, -26.35, 29908.65, -23.75, 29908.95); // ELV shaft North
   addCollider(1, -26.35, 29911.05, -23.75, 29911.35); // ELV shaft South
+  addCollider(1, -23.95, 29908.65, -23.65, 29909.35); // ELV shaft East-North jamb
+  addCollider(1, -23.95, 29910.65, -23.65, 29911.35); // ELV shaft East-South jamb
   addCollider(1, -14.65, 29909.30, -13.75, 29910.70); // Surface Silo Control Pedestal
 
   // B40F (-40) Underground Hangar Perimeter Walls, ELV Shaft, Consoles & Fuel Silos

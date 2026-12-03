@@ -765,10 +765,10 @@ export function buildElevator3D(ctx) {
     hallR.position.set(S.minX - 0.03, y0, carDoorRClosedZ);
     grp.add(hallL, hallR);
 
-    // Live High-Res Hall Transom OLED Floor/Speed/Depth Indicator
+    // Live High-Res Hall Transom OLED Floor/Speed/Depth Indicator (placed cleanly above 0.10m door header)
     const ind = createDigitalIndicator();
-    const indBox = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.15, 0.44), ind.mat);
-    indBox.position.set(S.minX - 0.115, y0 + D.height + 0.125, doorCz);
+    const indBox = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.14, 0.44), ind.mat);
+    indBox.position.set(S.minX - 0.115, y0 + D.height + 0.185, doorCz);
     grp.add(indBox);
 
     // Oversized Glowing Hall Call Button Panel (tappable directly in 3D!)
@@ -822,16 +822,20 @@ export function buildElevator3D(ctx) {
     return t * t * t * (t * (t * 6 - 15) + 10);
   };
 
-  function pickNextTargetFromQueue() {
+  function pickNextTargetFromQueue(minStopDist = 0) {
     if (controller.queue.size === 0) return null;
     const curY = controller.cabY;
     const queuedStops = Array.from(controller.queue).map((f) => getStopByFloor(f));
-    // Collective scheduling: prefer nearest stop ahead (or currently approaching) in current travel direction, else nearest overall!
+    // Collective scheduling: prefer nearest stop ahead (respecting braking distance when moving), else nearest overall!
     if (controller.travelDir !== 0) {
       const ahead = queuedStops
-        .filter((s) => (controller.travelDir > 0 ? s.y >= curY - 0.015 : s.y <= curY + 0.015))
+        .filter((s) => {
+          const dy = (s.y - curY) * controller.travelDir;
+          return dy >= (minStopDist > 0 ? minStopDist : -0.015);
+        })
         .sort((a, b) => Math.abs(a.y - curY) - Math.abs(b.y - curY));
       if (ahead.length > 0) return ahead[0].floor;
+      if (minStopDist > 0) return null;
     }
     queuedStops.sort((a, b) => Math.abs(a.y - curY) - Math.abs(b.y - curY));
     return queuedStops[0].floor;
@@ -964,6 +968,7 @@ export function buildElevator3D(ctx) {
     const isMoving = controller.phase === 'RUNNING' || controller.phase === 'RELEVELING' || controller.phase === 'BRAKE_RELEASE';
 
     if (stop.floor === controller.currentStopFloor && !isMoving) {
+      controller.queue.delete(stop.floor);
       if (controller.phase !== 'DOOR_OPENING' && controller.doorProgress < 0.99) {
         controller.phase = 'DOOR_OPENING';
         controller.phaseTimer = 0;
@@ -974,17 +979,20 @@ export function buildElevator3D(ctx) {
     }
 
     controller.queue.add(stop.floor);
-    const nextFl = pickNextTargetFromQueue();
-    if (nextFl !== null) controller.targetFloor = nextFl;
+    if (!isMoving) {
+      const nextFl = pickNextTargetFromQueue();
+      if (nextFl !== null) controller.targetFloor = nextFl;
+    }
 
     if (controller.phase === 'IDLE_OPEN' || controller.phase === 'DOOR_OPENING') {
       controller.phase = 'DOOR_CLOSING';
       controller.doorSoundPending = 'close';
     } else if (controller.phase === 'IDLE_CLOSED') {
+      controller.travelDir = Math.sign(getStopByFloor(controller.targetFloor).y - controller.cabY) || 1;
       controller.phase = 'BRAKE_RELEASE';
       controller.phaseTimer = 0;
       controller.brakeSoundPending = 'release';
-      controller.settleAmp = -0.0035;
+      controller.settleAmp = -0.0035 * controller.travelDir;
       controller.settleTimer = 0;
     }
   };
@@ -1097,6 +1105,7 @@ export function buildElevator3D(ctx) {
       controller.velocity = 0;
       controller.accel = 0;
       controller.doorProgress = 1.0;
+      controller.queue.delete(controller.currentStopFloor);
       const nextFl = pickNextTargetFromQueue();
       if (nextFl !== null && nextFl !== controller.currentStopFloor) {
         controller.targetFloor = nextFl;
@@ -1112,6 +1121,7 @@ export function buildElevator3D(ctx) {
       controller.doorProgress = Math.max(0, controller.doorProgress - dt / ELEVATOR.doorDuration);
       if (controller.doorProgress <= 0.001) {
         controller.doorProgress = 0;
+        controller.queue.delete(controller.currentStopFloor);
         const nextFl = pickNextTargetFromQueue();
         if (nextFl !== null && nextFl !== controller.currentStopFloor) {
           controller.targetFloor = nextFl;
@@ -1128,6 +1138,7 @@ export function buildElevator3D(ctx) {
     } else if (controller.phase === 'IDLE_CLOSED') {
       controller.velocity = 0;
       controller.accel = 0;
+      controller.queue.delete(controller.currentStopFloor);
       const nextFl = pickNextTargetFromQueue();
       if (nextFl !== null && nextFl !== controller.currentStopFloor) {
         controller.targetFloor = nextFl;
@@ -1147,9 +1158,16 @@ export function buildElevator3D(ctx) {
         controller.phaseTimer = 0;
       }
     } else if (controller.phase === 'RUNNING') {
-      // Allow mid-flight collective stop insertion if a closer stop in the same direction was queued!
-      const nextFl = pickNextTargetFromQueue();
-      if (nextFl !== null) controller.targetFloor = nextFl;
+      // Allow mid-flight collective stop insertion ONLY when stop is beyond safe braking distance!
+      const safeBrakeDist = (controller.velocity * controller.velocity) / (2 * ELEVATOR.accel * 0.65) + 0.14;
+      const candFl = pickNextTargetFromQueue(safeBrakeDist);
+      if (candFl !== null && candFl !== controller.targetFloor) {
+        const candY = getStopByFloor(candFl).y;
+        const curTgtY = getStopByFloor(controller.targetFloor).y;
+        if (Math.abs(candY - controller.cabY) < Math.abs(curTgtY - controller.cabY)) {
+          controller.targetFloor = candFl;
+        }
+      }
 
       const targetY = getStopByFloor(controller.targetFloor).y;
       const dist = targetY - controller.cabY;
@@ -1179,12 +1197,13 @@ export function buildElevator3D(ctx) {
       controller.lastRailJointIdx = jointIdx;
       controller.railVibration = Math.sin(controller.cabY * 38.0) * 0.00038 * spdNorm + jointBump;
 
-      if (absDist <= levelZone + 0.015 && Math.abs(controller.velocity) <= 0.55) {
+      const postAbsDist = Math.abs(targetY - controller.cabY);
+      if (postAbsDist <= levelZone + 0.015 && Math.abs(controller.velocity) <= 0.55) {
         controller.phase = 'RELEVELING';
         controller.phaseTimer = 0;
       }
     } else if (controller.phase === 'RELEVELING') {
-      // Precision Micro-Leveling Creep into exact ±0.0mm Sill Alignment!
+      // Precision Micro-Leveling Creep into exact ±0.0mm Sill Alignment (post-step overshoot guard!)
       const targetY = getStopByFloor(controller.targetFloor).y;
       const dist = targetY - controller.cabY;
       const absDist = Math.abs(dist);
@@ -1193,8 +1212,9 @@ export function buildElevator3D(ctx) {
       controller.velocity += (creepV - controller.velocity) * Math.min(1, dt * 14);
       controller.accel = 0;
       controller.cabY = Math.max(minStopY, Math.min(maxStopY, controller.cabY + controller.velocity * dt));
+      const postDist = targetY - controller.cabY;
 
-      if (absDist < 0.008) {
+      if (Math.abs(postDist) < 0.008 || (dir !== 0 && Math.sign(postDist) === -dir)) {
         const arrivalDir = controller.travelDir || 1;
         controller.cabY = targetY;
         controller.velocity = 0;

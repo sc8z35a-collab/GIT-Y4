@@ -712,7 +712,7 @@
   "furniture_vanity_mirror": {
     "file": "textures/furniture_vanity_mirror.png",
     "width": 253,
-    "height": 182
+    "height": 160
   },
   "furniture_vanity_base": {
     "file": "textures/furniture_vanity_base.png",
@@ -723,5 +723,260 @@
     "file": "textures/appliance_tv_screen.png",
     "width": 327,
     "height": 187
+  },
+  "art_poster_1": {
+    "file": "textures/art_poster_1.png",
+    "width": 104,
+    "height": 326
+  },
+  "art_poster_2": {
+    "file": "textures/art_poster_2.png",
+    "width": 100,
+    "height": 326
+  },
+  "art_poster_3": {
+    "file": "textures/art_poster_3.png",
+    "width": 105,
+    "height": 326
+  },
+  "art_posters_trio": {
+    "file": "textures/art_posters_trio.png",
+    "width": 325,
+    "height": 326
+  },
+  "brick_aged_dark": {
+    "file": "textures/brick_aged_dark.png",
+    "width": 330,
+    "height": 329
+  },
+  "brick_red_classic": {
+    "file": "textures/brick_red_classic.png",
+    "width": 329,
+    "height": 329
+  },
+  "burlap_sack": {
+    "file": "textures/burlap_sack.png",
+    "width": 329,
+    "height": 330
+  },
+  "carpet_charcoal_tile": {
+    "file": "textures/carpet_charcoal_tile.png",
+    "width": 330,
+    "height": 329
+  },
+  "cobble_river": {
+    "file": "textures/cobble_river.png",
+    "width": 329,
+    "height": 325
+  },
+  "concrete_cedar_form": {
+    "file": "textures/concrete_cedar_form.png",
+    "width": 329,
+    "height": 329
+  },
+  "concrete_pcon": {
+    "file": "textures/concrete_pcon.png",
+    "width": 329,
+    "height": 329
+  },
+  "cork_board": {
+    "file": "textures/cork_board.png",
+    "width": 329,
+    "height": 330
+  },
+  "crate_wood": {
+    "file": "textures/crate_wood.png",
+    "width": 330,
+    "height": 329
+  },
+  "fabric_denim": {
+    "file": "textures/fabric_denim.png",
+    "width": 329,
+    "height": 330
+  },
+  "fabric_rose_vintage": {
+    "file": "textures/fabric_rose_vintage.png",
+    "width": 329,
+    "height": 330
+  },
+  "forest_mulch_ground": {
+    "file": "textures/forest_mulch_ground.png",
+    "width": 329,
+    "height": 329
+  },
+  "marble_black": {
+    "file": "textures/marble_black.png",
+    "width": 330,
+    "height": 325
+  },
+  "mesh_bronze_fine": {
+    "file": "textures/mesh_bronze_fine.png",
+    "width": 329,
+    "height": 329
+  },
+  "metal_grate": {
+    "file": "textures/metal_grate.png",
+    "width": 329,
+    "height": 329
+  },
+  "parquet_oak": {
+    "file": "textures/parquet_oak.png",
+    "width": 330,
+    "height": 324
+  },
+  "paver_granite_grid": {
+    "file": "textures/paver_granite_grid.png",
+    "width": 330,
+    "height": 329
+  },
+  "paver_moss_stones": {
+    "file": "textures/paver_moss_stones.png",
+    "width": 329,
+    "height": 330
+  },
+  "pegboard_wood": {
+    "file": "textures/pegboard_wood.png",
+    "width": 330,
+    "height": 330
+  },
+  "plaster_sage": {
+    "file": "textures/plaster_sage.png",
+    "width": 329,
+    "height": 329
+  },
+  "plywood_attic": {
+    "file": "textures/plywood_attic.png",
+    "width": 329,
+    "height": 325
+  },
+  "prop_ac_outdoor": {
+    "file": "textures/prop_ac_outdoor.png",
+    "width": 326,
+    "height": 325
+  },
+  "prop_calendar": {
+    "file": "textures/prop_calendar.png",
+    "width": 325,
+    "height": 325
+  },
+  "prop_crayon_house": {
+    "file": "textures/prop_crayon_house.png",
+    "width": 326,
+    "height": 325
+  },
+  "prop_wall_clock": {
+    "file": "textures/prop_wall_clock.png",
+    "width": 325,
+    "height": 325
+  },
+  "rock_mossy_cliff": {
+    "file": "textures/rock_mossy_cliff.png",
+    "width": 330,
+    "height": 329
+  },
+  "rock_wet_black": {
+    "file": "textures/rock_wet_black.png",
+    "width": 330,
+    "height": 330
+  },
+  "rope_coil": {
+    "file": "textures/rope_coil.png",
+    "width": 329,
+    "height": 330
+  },
+  "rubber_black_stud": {
+    "file": "textures/rubber_black_stud.png",
+    "width": 329,
+    "height": 329
+  },
+  "slate_charcoal": {
+    "file": "textures/slate_charcoal.png",
+    "width": 329,
+    "height": 329
+  },
+  "stone_cistern_grey": {
+    "file": "textures/stone_cistern_grey.png",
+    "width": 329,
+    "height": 329
+  },
+  "stone_moss_wall": {
+    "file": "textures/stone_moss_wall.png",
+    "width": 329,
+    "height": 329
+  },
+  "stone_wet_granite": {
+    "file": "textures/stone_wet_granite.png",
+    "width": 330,
+    "height": 329
+  },
+  "tatami_aged": {
+    "file": "textures/tatami_aged.png",
+    "width": 330,
+    "height": 325
+  },
+  "tatami_ryukyu": {
+    "file": "textures/tatami_ryukyu.png",
+    "width": 329,
+    "height": 329
+  },
+  "terrazzo_emerald": {
+    "file": "textures/terrazzo_emerald.png",
+    "width": 329,
+    "height": 324
+  },
+  "tile_checker_stone": {
+    "file": "textures/tile_checker_stone.png",
+    "width": 330,
+    "height": 330
+  },
+  "tile_cobalt_mosaic": {
+    "file": "textures/tile_cobalt_mosaic.png",
+    "width": 329,
+    "height": 330
+  },
+  "tile_emerald_gloss": {
+    "file": "textures/tile_emerald_gloss.png",
+    "width": 330,
+    "height": 329
+  },
+  "timber_logs": {
+    "file": "textures/timber_logs.png",
+    "width": 329,
+    "height": 330
+  },
+  "wainscot_rustic": {
+    "file": "textures/wainscot_rustic.png",
+    "width": 329,
+    "height": 330
+  },
+  "wallpaper_vintage_floral": {
+    "file": "textures/wallpaper_vintage_floral.png",
+    "width": 330,
+    "height": 329
+  },
+  "washi_paper": {
+    "file": "textures/washi_paper.png",
+    "width": 329,
+    "height": 329
+  },
+  "wood_scratched_cedar": {
+    "file": "textures/wood_scratched_cedar.png",
+    "width": 330,
+    "height": 330
+  },
+  "wood_walnut_floor": {
+    "file": "textures/wood_walnut_floor.png",
+    "width": 329,
+    "height": 330
+  },
+  "wood_weathered_grey": {
+    "file": "textures/wood_weathered_grey.png",
+    "width": 329,
+    "height": 329
+  },
+  "yakisugi_deep": {
+    "file": "textures/yakisugi_deep.png",
+    "width": 329,
+    "height": 329
   }
 }

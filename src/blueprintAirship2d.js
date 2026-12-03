@@ -403,27 +403,25 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
     '地上 GL±0 発進パッド ＆ 4層44枚多層開閉メカ屋根 展開配置図（NULL EREA）',
     'SCALE 1/240  |  96,000 × 76,000 mm APRON', '#b45309',
   );
-  const p2 = bp.layerGroups.furniture;
+  const p2 = bp.layerGroups.exterior;
   const sCx = 448;
   const sCy = 898;
-  const scS = 3.05; // 1m = 3.05px -> 96m = 292.8px, 76m = 231.8px! Wait: let's rotate 90° OR draw upright nicely!
-  // Let's draw North = UP at scale 2.85 px/m: 96m × 76m = 273.6 × 216.6 px, leaving room on left & right for 4-Tier callouts!
   const sc2 = 2.95;
   const sx = (mx) => sCx + mx * sc2;
   const sz = (mz) => sCy + mz * sc2;
 
   // 96m × 76m Concrete Apron
   p2.appendChild(el('rect', { x: sx(-48), y: sz(-38), width: 96 * sc2, height: 76 * sc2, fill: '#e5e7eb', stroke: '#475569', 'stroke-width': 1.2 }));
-  // Camper Summon / Staging Bay (West, X=-36)
-  p2.appendChild(el('rect', { x: sx(-44), y: sz(-12), width: 12 * sc2, height: 24 * sc2, fill: '#ecfdf5', stroke: '#059669', 'stroke-width': 1.0, 'stroke-dasharray': '4 2' }));
-  p2.appendChild(el('text', { x: sx(-38), y: sz(0) + 3, 'text-anchor': 'middle', 'font-size': 6.0, 'font-weight': 700, fill: '#065f46', transform: `rotate(-90 ${sx(-38)} ${sz(0)})` }, 'RV 待機ベイ'));
+  // Camper Summon / Staging Bay (East Apron, X = +19..+37 matching NULL_EREA.camperDock & 3D apron!)
+  p2.appendChild(el('rect', { x: sx(19), y: sz(-14), width: 18 * sc2, height: 28 * sc2, fill: '#ecfdf5', stroke: '#059669', 'stroke-width': 1.0, 'stroke-dasharray': '4 2' }));
+  p2.appendChild(el('text', { x: sx(28), y: sz(0) + 3, 'text-anchor': 'middle', 'font-size': 6.0, 'font-weight': 700, fill: '#065f46', transform: `rotate(-90 ${sx(28)} ${sz(0)})` }, 'RV 待機ベイ (東)'));
   // ELV-NULL Surface Pavilion (X=-25)
   p2.appendChild(el('rect', { x: sx(-28), y: sz(-3.2), width: 5.8 * sc2, height: 6.4 * sc2, fill: '#bae6fd', stroke: '#0284c7', 'stroke-width': 1.2 }));
   p2.appendChild(el('text', { x: sx(-25.1), y: sz(5.6), 'text-anchor': 'middle', 'font-size': 5.8, 'font-weight': 800, fill: '#0369a1' }, 'ELVパビリオン'));
   // Silo-40 Central 20m × 42m Opening with 4-Tier 44-Plate Exploded Quadrant Overlay!
   p2.appendChild(el('rect', { x: sx(-10), y: sz(-21), width: 20 * sc2, height: 42 * sc2, fill: '#1e293b', stroke: '#f59e0b', 'stroke-width': 1.8 }));
 
-  // Draw Tier 1 (16 Blast Louvers - Top half) sliding outward
+  // Draw Tier 1 (16 Blast Louvers - Top half) sliding outward into sub-apron pockets
   for (let i = 0; i < 4; i++) {
     const lz = -21 + i * 5.25;
     p2.appendChild(el('rect', { x: sx(-10 - 2.6), y: sz(lz + 0.3), width: 9.6 * sc2, height: 4.6 * sc2, fill: '#94a3b8', stroke: '#0f172a', 'stroke-width': 0.7 }));
@@ -441,18 +439,20 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   // Opening motion arrows
   p2.appendChild(el('line', { x1: sx(-10), y1: sz(-11), x2: sx(-18), y2: sz(-11), stroke: '#d97706', 'stroke-width': 1.5, 'marker-end': 'url(#arr-amber)' }));
   p2.appendChild(el('line', { x1: sx(10), y1: sz(-11), x2: sx(18), y2: sz(-11), stroke: '#d97706', 'stroke-width': 1.5, 'marker-end': 'url(#arr-amber)' }));
-  // Perimeter Amber Warning Beacons
-  [-21, -7, 7, 21].forEach((bz) => {
-    p2.appendChild(el('circle', { cx: sx(-12.5), cy: sz(bz), r: 2.6, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
-    p2.appendChild(el('circle', { cx: sx(12.5), cy: sz(bz), r: 2.6, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
+  // Perimeter Amber Warning Beacons (12 units around silo collar)
+  [-22, -9, 0, 9, 22].forEach((bz) => {
+    p2.appendChild(el('circle', { cx: sx(-11.2), cy: sz(bz), r: 2.3, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
+    p2.appendChild(el('circle', { cx: sx(11.2), cy: sz(bz), r: 2.3, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
   });
+  p2.appendChild(el('circle', { cx: sx(0), cy: sz(-22.4), r: 2.3, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
+  p2.appendChild(el('circle', { cx: sx(0), cy: sz(22.4), r: 2.3, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.7 }));
 
   // Left & Right 4-Tier 44-Plate Callout Cards inside Panel ②
   const tierCards = [
-    { x: 46, y: 782, t: '第1層：表面ブラスト・ルーバー（16枚）', s: '8×2枚 波状チルト上昇＋左右10.75mスライド展開', c: '#475569' },
-    { x: 46, y: 844, t: '第2層：油圧折畳アイリス翼（12枚）', s: '6×2枚 中央→外端へ連続86°上方起立（メカ展開）', c: '#0284c7' },
-    { x: 46, y: 906, t: '第3層：気密防音スラット隔壁（10枚）', s: '5×2枚 状態LED(赤→黄→緑)連動＋水平格納', c: '#059669' },
-    { x: 46, y: 968, t: '第4層：重装甲ボールト・ジョー（6枚）', s: '3×2枚 92°下方装甲ポケット退避（最終解放）', c: '#b45309' },
+    { x: 46, y: 782, t: '第1層：表面ブラスト・ルーバー（16枚）', s: '8×2枚 GL-0.16m 波状降下＋地下エプロン格納(10.45m)', c: '#475569' },
+    { x: 46, y: 844, t: '第2層：油圧折畳アイリス翼（12枚）', s: '6×2枚 GL-2.00m 中央→外端へ連続93°上方格納展開', c: '#0284c7' },
+    { x: 46, y: 906, t: '第3層：気密防音スラット隔壁（10枚）', s: '5×2枚 GL-4.10m 状態LED(赤→黄→緑)連動＋水平格納', c: '#059669' },
+    { x: 46, y: 968, t: '第4層：重装甲ボールト・ジョー（6枚）', s: '3×2枚 GL-6.40m 93°下方装甲ポケット退避（最終解放）', c: '#b45309' },
   ];
   tierCards.forEach((tc) => {
     p2.appendChild(el('rect', { x: tc.x, y: tc.y, width: 244, height: 50, rx: 3, fill: '#faf7f1', stroke: tc.c, 'stroke-width': 1.1 }));
@@ -464,12 +464,13 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   // Right Legend inside Panel ②
   p2.appendChild(el('rect', { x: 604, y: 782, width: 210, height: 236, rx: 3, fill: '#f8fafc', stroke: '#cbd5e1', 'stroke-width': 0.9 }));
   p2.appendChild(el('text', { x: 614, y: 800, 'font-size': 8.0, 'font-weight': 800, fill: '#0f4c81' }, '合計 44枚 厳重装甲屋根仕様'));
+  const openSec = NULL_SILO_MECHANISM.openDurationSec.toFixed(1);
   const roofNotes = [
     '・総稼働プレート数 : 16+12+10+6 = 44枚',
     '・耐荷重(閉鎖時) : 地上RV通行可能',
-    '・屋根開放＋40m昇降 : 18.0秒 同期稼働',
+    `・屋根開放＋40m昇降 : ${openSec}秒 同期稼働`,
     '・第1層開放と同時に内部照明・警報点灯',
-    '・第2〜4層展開中に巨大高昇機が先行上昇',
+    '・全4層退避完了を保証し巨大高昇機が上昇',
     '・地上GL±0到達時、四隅クランプ自動解放',
     '・K-11帰還格納時は逆順44枚完全密閉',
     '・嵐/豪雨時も地下40m格納庫を完全防護',
@@ -487,7 +488,7 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
     '全高 40,000 mm 縦断面図 A-A\'（高速ELV立坑 ＋ 4層44枚屋根 ＋ 巨大高昇機40m昇降機構）',
     'SCALE 1/115  |  GL±0 〜 B40FL -40,000 mm', '#dc2626',
   );
-  const p3 = bp.layerGroups.furniture;
+  const p3 = bp.layerGroups.exterior;
   const scSec = 10.1; // 1m = 10.1px -> 40m = 404px with generous sky headroom above GL±0!
   const secOriginX = 1228; // World X = 0 (Center of Silo-40)
   const glY = 260;         // GL ±0
@@ -526,29 +527,28 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
     p3.appendChild(el('line', { x1: vx(-10.0), y1: vy(-d), x2: vx(10.0), y2: vy(-d), stroke: '#cbd5e1', 'stroke-width': 0.65, 'stroke-dasharray': '5 4' }));
   }
 
-  // 4-TIER 44-PLATE ARMORED ROOF STACK AT TOP OF SILO (GL -0.1m .. -4.4m) + OPEN KINEMATIC ARCS!
-  // Tier 1 (Surface Slide Louvers)
-  p3.appendChild(el('rect', { x: vx(-10.0), y: vy(-0.1), width: 9.8 * scSec, height: 0.45 * scSec, fill: '#64748b', stroke: '#0f172a', 'stroke-width': 0.9 }));
-  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-0.1), width: 9.8 * scSec, height: 0.45 * scSec, fill: '#64748b', stroke: '#0f172a', 'stroke-width': 0.9 }));
-  // Tier 1 open ghost slid outward
-  p3.appendChild(el('rect', { x: vx(-19.5), y: vy(0.55), width: 9.2 * scSec, height: 0.4 * scSec, fill: 'none', stroke: '#d97706', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
-  p3.appendChild(el('rect', { x: vx(10.3), y: vy(0.55), width: 9.2 * scSec, height: 0.4 * scSec, fill: 'none', stroke: '#d97706', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+  // 4-TIER 44-PLATE ARMORED ROOF STACK AT EXACT NULL_SILO_MECHANISM ELEVATIONS (-0.16, -2.00, -4.10, -6.40m)!
+  // Tier 1 (GL -0.16m Sub-Apron Retracting Louvers)
+  p3.appendChild(el('rect', { x: vx(-10.0), y: vy(-0.16), width: 9.8 * scSec, height: 0.40 * scSec, fill: '#64748b', stroke: '#0f172a', 'stroke-width': 0.9 }));
+  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-0.16), width: 9.8 * scSec, height: 0.40 * scSec, fill: '#64748b', stroke: '#0f172a', 'stroke-width': 0.9 }));
+  // Tier 1 open ghost slid outward into sub-apron pockets (-0.72m)
+  p3.appendChild(el('rect', { x: vx(-20.4), y: vy(-0.56), width: 9.9 * scSec, height: 0.35 * scSec, fill: 'none', stroke: '#d97706', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+  p3.appendChild(el('rect', { x: vx(10.5), y: vy(-0.56), width: 9.9 * scSec, height: 0.35 * scSec, fill: 'none', stroke: '#d97706', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
 
-  // Tier 2 (Hydraulic Folding Iris Blades 86° Upward!)
-  p3.appendChild(el('rect', { x: vx(-9.8), y: vy(-1.2), width: 9.6 * scSec, height: 0.42 * scSec, fill: '#38bdf8', stroke: '#0369a1', 'stroke-width': 0.8 }));
-  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-1.2), width: 9.6 * scSec, height: 0.42 * scSec, fill: '#38bdf8', stroke: '#0369a1', 'stroke-width': 0.8 }));
-  // Dashed 86° upward fold arc + ghost vertical blades!
-  p3.appendChild(el('path', { d: `M ${vx(-0.2)} ${vy(-1.2)} A ${9.6 * scSec} ${9.6 * scSec} 0 0 0 ${vx(-9.6)} ${vy(8.2)}`, fill: 'none', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
-  p3.appendChild(el('path', { d: `M ${vx(0.2)} ${vy(-1.2)} A ${9.6 * scSec} ${9.6 * scSec} 0 0 1 ${vx(9.6)} ${vy(8.2)}`, fill: 'none', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
-  p3.appendChild(el('line', { x1: vx(-9.8), y1: vy(-1.2), x2: vx(-9.4), y2: vy(8.2), stroke: '#0284c7', 'stroke-width': 2.0, 'stroke-dasharray': '4 2' }));
-  p3.appendChild(el('line', { x1: vx(9.8), y1: vy(-1.2), x2: vx(9.4), y2: vy(8.2), stroke: '#0284c7', 'stroke-width': 2.0, 'stroke-dasharray': '4 2' }));
+  // Tier 2 (GL -2.00m Hydraulic Folding Iris Blades 93° Upward into Recessed Pockets!)
+  p3.appendChild(el('rect', { x: vx(-10.0), y: vy(-2.00), width: 9.8 * scSec, height: 0.40 * scSec, fill: '#38bdf8', stroke: '#0369a1', 'stroke-width': 0.8 }));
+  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-2.00), width: 9.8 * scSec, height: 0.40 * scSec, fill: '#38bdf8', stroke: '#0369a1', 'stroke-width': 0.8 }));
+  p3.appendChild(el('path', { d: `M ${vx(-0.2)} ${vy(-2.00)} A ${9.8 * scSec} ${9.8 * scSec} 0 0 0 ${vx(-10.5)} ${vy(7.8)}`, fill: 'none', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+  p3.appendChild(el('path', { d: `M ${vx(0.2)} ${vy(-2.00)} A ${9.8 * scSec} ${9.8 * scSec} 0 0 1 ${vx(10.5)} ${vy(7.8)}`, fill: 'none', stroke: '#0284c7', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+  p3.appendChild(el('line', { x1: vx(-10.2), y1: vy(-2.00), x2: vx(-10.7), y2: vy(7.8), stroke: '#0284c7', 'stroke-width': 2.0, 'stroke-dasharray': '4 2' }));
+  p3.appendChild(el('line', { x1: vx(10.2), y1: vy(-2.00), x2: vx(10.7), y2: vy(7.8), stroke: '#0284c7', 'stroke-width': 2.0, 'stroke-dasharray': '4 2' }));
 
-  // Tier 3 (Acoustic Slats) & Tier 4 (Heavy Vault Blast Jaws 92° Downward Swing!)
-  p3.appendChild(el('rect', { x: vx(-9.8), y: vy(-2.4), width: 19.6 * scSec, height: 0.36 * scSec, fill: '#10b981', stroke: '#047857', 'stroke-width': 0.7 }));
-  p3.appendChild(el('rect', { x: vx(-9.8), y: vy(-3.6), width: 9.6 * scSec, height: 0.55 * scSec, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.9 }));
-  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-3.6), width: 9.6 * scSec, height: 0.55 * scSec, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.9 }));
-  p3.appendChild(el('path', { d: `M ${vx(-0.2)} ${vy(-3.9)} A ${9.4 * scSec} ${9.4 * scSec} 0 0 1 ${vx(-9.6)} ${vy(-13.2)}`, fill: 'none', stroke: '#b45309', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
-  p3.appendChild(el('path', { d: `M ${vx(0.2)} ${vy(-3.9)} A ${9.4 * scSec} ${9.4 * scSec} 0 0 0 ${vx(9.6)} ${vy(-13.2)}`, fill: 'none', stroke: '#b45309', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
+  // Tier 3 (GL -4.10m Acoustic Slats) & Tier 4 (GL -6.40m Heavy Vault Blast Jaws 93° Downward into Recessed Pockets!)
+  p3.appendChild(el('rect', { x: vx(-9.9), y: vy(-4.10), width: 19.8 * scSec, height: 0.36 * scSec, fill: '#10b981', stroke: '#047857', 'stroke-width': 0.7 }));
+  p3.appendChild(el('rect', { x: vx(-10.0), y: vy(-6.40), width: 9.8 * scSec, height: 0.50 * scSec, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.9 }));
+  p3.appendChild(el('rect', { x: vx(0.2), y: vy(-6.40), width: 9.8 * scSec, height: 0.50 * scSec, fill: '#f59e0b', stroke: '#78350f', 'stroke-width': 0.9 }));
+  p3.appendChild(el('path', { d: `M ${vx(-0.2)} ${vy(-6.60)} A ${9.8 * scSec} ${9.8 * scSec} 0 0 1 ${vx(-10.6)} ${vy(-16.4)}`, fill: 'none', stroke: '#b45309', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
+  p3.appendChild(el('path', { d: `M ${vx(0.2)} ${vy(-6.60)} A ${9.8 * scSec} ${9.8 * scSec} 0 0 0 ${vx(10.6)} ${vy(-16.4)}`, fill: 'none', stroke: '#b45309', 'stroke-width': 0.85, 'stroke-dasharray': '3 2' }));
 
   // ARTICULATED X-SCISSOR HYDRAULIC MEGA-LIFT LATTICE (Full 40m Extension shown dashed!)
   for (let tier = 0; tier < 4; tier++) {
@@ -633,15 +633,15 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   // -------------------------------------------------------------------------
   addPanelFrame(
     bp.layerGroups.exterior, 840, 746, 726, 286, '④',
-    '4層44枚メカ屋根 ＆ 巨大高昇機 連続開閉シーケンス機構図（T = 0.0s → 18.0s）',
+    `4層44枚メカ屋根 ＆ 巨大高昇機 連続開閉シーケンス機構図（T = 0.0s → ${openSec}s）`,
     'SYNC KINEMATICS  |  44 PLATES + 40m LIFT', '#059669',
   );
-  const p4 = bp.layerGroups.furniture;
+  const p4 = bp.layerGroups.exterior;
   const stages = [
-    { idx: 'STAGE 1', t: '0.0s — 4.5s', name: '搭乗橋格納＋第1層16枚展開', desc: '西搭乗ブリッジ8.2m自動引込。表面16枚ルーバーが波状にチルト上昇し左右へスライド退避', roofOpen: 0.22, liftP: 0.0, accent: '#475569' },
-    { idx: 'STAGE 2', t: '4.5s — 9.0s', name: '第2層12枚起立＋第3層10枚解放', desc: '12枚の油圧アイリス翼が86°上方起立。第3層10枚防音隔壁がLED緑点灯と共に水平開放', roofOpen: 0.65, liftP: 0.25, accent: '#0284c7' },
-    { idx: 'STAGE 3', t: '9.0s — 15.0s', name: '第4層6枚ジョー開放＋40m昇降', desc: '最下層6枚重装甲ジョーが92°開放し青空貫通。4本油圧柱＋8基XシザーがK-11を高速揚重', roofOpen: 1.0, liftP: 0.68, accent: '#d97706' },
-    { idx: 'STAGE 4', t: '15.0s — 18.0s', name: '地上GL±0 着床ロック・発進準備', desc: '高昇機デッキが地上エプロンと完全段差ゼロ着床。スキッドクランプ解放、250km/h離陸可能', roofOpen: 1.0, liftP: 1.0, accent: '#059669' },
+    { idx: 'STAGE 1', t: '0.0s — 3.5s', name: '搭乗橋格納＋第1層16枚展開', desc: '西搭乗ブリッジ8.2m自動引込。表面16枚ルーバーがエプロン下ポケットへ降下スライド退避', roofOpen: 0.25, liftP: 0.0, accent: '#475569' },
+    { idx: 'STAGE 2', t: '3.5s — 6.8s', name: '第2層12枚起立＋第3層10枚解放', desc: '12枚の油圧アイリス翼が93°上方格納。第3層10枚防音隔壁がLED緑点灯と共に水平開放', roofOpen: 0.72, liftP: 0.05, accent: '#0284c7' },
+    { idx: 'STAGE 3', t: '6.8s — 11.8s', name: '第4層6枚ジョー開放＋40m昇降', desc: '最下層6枚重装甲ジョーが93°退避し完全開放。4本油圧柱＋8基XシザーがK-11を高速揚重', roofOpen: 1.0, liftP: 0.62, accent: '#d97706' },
+    { idx: 'STAGE 4', t: `11.8s — ${openSec}s`, name: '地上GL±0 着床ロック・発進準備', desc: '高昇機デッキが地上エプロンと完全段差ゼロ着床。スキッドクランプ解放、250km/h離陸可能', roofOpen: 1.0, liftP: 1.0, accent: '#059669' },
   ];
   stages.forEach((st, i) => {
     const cx = 852 + i * 178;
@@ -705,8 +705,8 @@ export function buildNullHangarBlueprintSVG(bp, svg, defs) {
   const specs = [
     ['地下格納庫規模', '47,000 × 54,000 × CH14,500 mm（B40FL -40,000 mm・総面積 1,748.8 m²）', '高速ELV-NULL', 'GL±0↔B40F -40.0m 直通・最高 45km/h (12.5m/s)・OLED深度計'],
     ['巨大高昇機デッキ', '19,200 × 40,600 mm（耐荷重120t・4隅ラック＆ピニオン＋4油圧柱＋8シザー）', '4層44枚メカ屋根', '第1層16枚＋第2層12枚＋第3層10枚＋第4層6枚＝計44枚完全連動'],
-    ['給油設備 (S04)', 'TF-E11専用100.0L高圧給油ステーション（満タン航続 300.0km / 1L=3.0km）', '安全防護機構', '昇降中ピット防護柵自動起立・地上16基警告ビーコン・搭乗橋自動退避'],
-    ['地上連携 (NULL)', 'NULL EREA南端整地(300×100m)・RV呼出待機ベイ・風向吹流し・管制卓', '設計・施工主体', '精鋭技術部隊「tecnica forces」（機械会社設立者＋有志精鋭社員9名）'],
+    ['給油設備 (S04)', 'TF-E11専用100.0L高圧給油ステーション（満タン航続 300.0km / 1L=3.0km）', '安全防護機構', '昇降中ピット防護柵自動起立・地上12基警告ビーコン・搭乗橋自動退避'],
+    ['地上連携 (NULL)', 'NULL EREA南端整地(300×100m)・東側RV呼出待機ベイ・風向吹流し・管制卓', '設計・施工主体', '精鋭技術部隊「tecnica forces」（機械会社設立者＋有志精鋭社員9名）'],
   ];
   specs.forEach((row, i) => {
     const ry = bY + 20 + i * 30;
@@ -833,8 +833,8 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     gWall.appendChild(el('rect', { x: px(x), y: pz(z), width: w * sc, height: d * sc, fill, stroke: '#0f172a', 'stroke-width': 1.0 }));
   };
   wRect(0.0, 0.0, 4.80, 0.30);     // Nose Structural Bulkhead (with panoramic windshield glass inset)
-  wRect(0.0, 0.30, 0.15, 13.00);   // West Pressurized Wall (north of DK11-W)
-  wRect(0.0, 14.50, 0.15, 1.10);   // West Pressurized Wall (south of DK11-W)
+  wRect(0.0, 0.30, 0.15, 12.70);   // West Pressurized Wall (north of DK11-W: lz 0.30..13.00)
+  wRect(0.0, 14.20, 0.15, 1.40);   // West Pressurized Wall (south of DK11-W: lz 14.20..15.60)
   wRect(4.65, 0.30, 0.15, 15.30);  // East Pressurized Wall
   wRect(0.15, 15.30, 1.65, 0.30);  // Rear Wall Left of DK11-R
   wRect(3.00, 15.30, 1.65, 0.30);  // Rear Wall Right of DK11-R
@@ -853,9 +853,9 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     gOp.appendChild(el('rect', { x: px(0.02), y: pz(wz), width: 0.11 * sc, height: 2.1 * sc, fill: '#bae6fd', stroke: '#0284c7', 'stroke-width': 0.9 }));
     gOp.appendChild(el('rect', { x: px(4.67), y: pz(wz), width: 0.11 * sc, height: 2.1 * sc, fill: '#bae6fd', stroke: '#0284c7', 'stroke-width': 0.9 }));
   });
-  // West Airlock Hatch DK11-W (lz: 13.30..14.50) with outward swing arc
-  gOp.appendChild(el('line', { x1: px(0.05), y1: pz(13.30), x2: px(-0.95), y2: pz(13.30), stroke: '#059669', 'stroke-width': 2.0 }));
-  gOp.appendChild(el('path', { d: `M ${px(-0.95)} ${pz(13.30)} A ${1.0 * sc} ${1.0 * sc} 0 0 0 ${px(0.05)} ${pz(14.30)}`, fill: 'none', stroke: '#059669', 'stroke-width': 0.9, 'stroke-dasharray': '3 2' }));
+  // West Sliding Airlock Hatch DK11-W (lz: 13.00..14.20, slides north -Z into hull pocket matching 3D!)
+  gOp.appendChild(el('line', { x1: px(0.075), y1: pz(13.00), x2: px(0.075), y2: pz(14.20), stroke: '#059669', 'stroke-width': 2.4 }));
+  gOp.appendChild(el('line', { x1: px(-0.08), y1: pz(11.90), x2: px(-0.08), y2: pz(14.20), stroke: '#059669', 'stroke-width': 1.1, 'stroke-dasharray': '3 2' }));
   // Rear Deployable Airstair Ramp DK11-R (lx: 1.80..3.00, lz: 15.30..16.55)
   gOp.appendChild(el('rect', { x: px(1.80), y: pz(15.30), width: 1.20 * sc, height: 1.15 * sc, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.1, 'stroke-dasharray': '4 2' }));
   [15.55, 15.80, 16.05, 16.30].forEach((rz) => {
@@ -912,11 +912,11 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
   // Cabin Center Walking Flow Spine
   const gFlow = bp.layerGroups.flow;
   gFlow.appendChild(el('path', {
-    d: `M ${px(2.40)} ${pz(16.15)} L ${px(2.40)} ${pz(13.9)} L ${px(2.15)} ${pz(9.7)} L ${px(2.15)} ${pz(2.2)}`,
+    d: `M ${px(2.40)} ${pz(16.15)} L ${px(2.40)} ${pz(13.6)} L ${px(2.15)} ${pz(9.7)} L ${px(2.15)} ${pz(2.2)}`,
     fill: 'none', stroke: '#0284c7', 'stroke-width': 1.4, 'stroke-dasharray': '5 3', 'marker-end': 'url(#arr-cyan)',
   }));
   gFlow.appendChild(el('path', {
-    d: `M ${px(-0.6)} ${pz(13.9)} L ${px(2.40)} ${pz(13.9)}`,
+    d: `M ${px(-0.6)} ${pz(13.6)} L ${px(2.40)} ${pz(13.6)}`,
     fill: 'none', stroke: '#059669', 'stroke-width': 1.3, 'stroke-dasharray': '4 2', 'marker-end': 'url(#arr-green)',
   }));
 
@@ -933,7 +933,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     gLab.appendChild(el('text', { x: px(mx), y: pz(mz) + 8.5, 'text-anchor': 'middle', 'font-size': 5.6, 'font-family': 'monospace', fill: '#475569' }, l2));
   });
   gLab.appendChild(el('text', { x: px(2.40), y: pz(16.75), 'text-anchor': 'middle', 'font-size': 6.6, 'font-weight': 800, fill: '#0369a1' }, 'DK11-R 後部自動タラップ'));
-  gLab.appendChild(el('text', { x: px(-0.80), y: pz(14.55), 'text-anchor': 'middle', 'font-size': 6.2, 'font-weight': 800, fill: '#059669' }, 'DK11-W'));
+  gLab.appendChild(el('text', { x: px(-0.80), y: pz(13.85), 'text-anchor': 'middle', 'font-size': 6.2, 'font-weight': 800, fill: '#059669' }, 'DK11-W'));
 
   // Exact Breakthrough #2 Metric Dimension Chains on Panel ①!
   const gDim = bp.layerGroups.dimensions;
@@ -954,7 +954,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     'K-11 全機縦断面透視図 A-A\'（全長 L34,000 × 全高 H11,800 mm・ヘリウム気嚢＋住み込み船室＋チルト推進器）',
     'SCALE 1/130  |  MAX 250 km/h (ZERO WIND)', '#0f4c81',
   );
-  const p2 = bp.layerGroups.furniture;
+  const p2 = bp.layerGroups.exterior;
   const scL = 24.4; // 34.0m = 829.6px!! Magnificent wide cutaway!
   const xBow = 648;
   const yBase = 414; // Bottom of landing skids (Y = 0)
@@ -1055,7 +1055,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     'K-11 全機上面平面図（全長 34,000 × ナセル全幅 11,600 mm）',
     'SCALE 1/200', '#0369a1',
   );
-  const p3 = bp.layerGroups.furniture;
+  const p3 = bp.layerGroups.exterior;
   const scT = 14.2; // 34m = 482.8px, 11.6m = 164.7px!
   const tBowX = 618;
   const tMidY = 626;
@@ -1091,7 +1091,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     'K-11 正面横断面図 B-B\'（室内 W4,500×H3,200）',
     'SCALE 1/125', '#b45309',
   );
-  const p4 = bp.layerGroups.furniture;
+  const p4 = bp.layerGroups.exterior;
   const scF = 16.5; // 11.8m H = 194.7px, 11.6m W = 191.4px!
   const fCx = 1368;
   const fGl = 720;
@@ -1137,7 +1137,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
     '精鋭技術部隊「tecnica forces」開発記 ＆ K-11 搭載 4大技術的ブレイクスルー設計仕様',
     'FOUNDER + 9 VOLUNTEERS  |  2-YEAR R&D', '#0f172a',
   );
-  const p5 = bp.layerGroups.furniture;
+  const p5 = bp.layerGroups.exterior;
   // Story Header Banner
   p5.appendChild(el('rect', { x: 576, y: 810, width: 978, height: 32, rx: 3, fill: '#0f172a' }));
   p5.appendChild(el('text', { x: 588, y: 825, 'font-size': 8.2, 'font-weight': 800, fill: '#fde68a' },
@@ -1252,17 +1252,17 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
   gSpec.appendChild(el('text', { x: tbX + 12, y: bY + 53, 'font-size': 8.6, 'font-weight': 800, fill: '#0284c7' }, '図面名称 : 住み込み船室平面(1/45) ＋ 全機縦断面A-A\'(1/130) ＋ 上面図(1/200) ＋ 正面断面B-B\'(1/125)'));
   gSpec.appendChild(el('text', { x: tbX + 12, y: bY + 69, 'font-size': 7.2, fill: '#475569' }, '全25図面・SHEET 25/25 ｜ 図面番号: TF-K11-M01 ｜ 格納拠点: NULL EREA 地下40m SILO-40 ｜ 単位: mm'));
   gSpec.appendChild(el('text', { x: tbX + 12, y: bY + 96, 'font-size': 7.4, 'font-weight': 700, fill: '#059669' }, '主要性能 : 無風最高250km/h ｜ 1L/3km (100L=300km) ｜ 室内4.5×15×3.2m ｜ マップ自動航行 ｜ RV無人自動呼出'));
-  // Graphic Scale Bar (1/45 Cabin Plan: 1m = 50px)
+  // Graphic Scale Bar matched strictly to bp.scale (1m = 48.5px)
   const sbX = tbX + 14;
   const sbY = bY + 124;
   gSpec.appendChild(el('text', { x: sbX, y: sbY + 3, 'font-size': 7.0, 'font-weight': 700, 'font-family': 'monospace', fill: '#334155' }, 'CABIN SCALE 1/45 :'));
   [0, 1, 2, 3].forEach((k) => {
-    gSpec.appendChild(el('rect', { x: sbX + 102 + k * 50, y: sbY - 4, width: 50, height: 6, fill: k % 2 === 0 ? '#0f172a' : '#ffffff', stroke: '#0f172a', 'stroke-width': 0.7 }));
+    gSpec.appendChild(el('rect', { x: sbX + 102 + k * sc, y: sbY - 4, width: sc, height: 6, fill: k % 2 === 0 ? '#0f172a' : '#ffffff', stroke: '#0f172a', 'stroke-width': 0.7 }));
   });
   gSpec.appendChild(el('text', { x: sbX + 102, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '0m'));
-  gSpec.appendChild(el('text', { x: sbX + 152, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '1m'));
-  gSpec.appendChild(el('text', { x: sbX + 202, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '2m'));
-  gSpec.appendChild(el('text', { x: sbX + 302, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '4m'));
+  gSpec.appendChild(el('text', { x: sbX + 102 + sc, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '1m'));
+  gSpec.appendChild(el('text', { x: sbX + 102 + sc * 2, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '2m'));
+  gSpec.appendChild(el('text', { x: sbX + 102 + sc * 4, y: sbY + 11, 'font-size': 6.0, 'font-family': 'monospace', fill: '#334155' }, '4m'));
   gSpec.appendChild(el('text', { x: tbX + tbW - 14, y: bY + 128, 'text-anchor': 'end', 'font-size': 7.4, 'font-weight': 700, fill: '#b91c1c' }, '赤点 = 現在地 (K-11 船内6区画リアルタイム連動)'));
 
   // Live Camera Marker on Panel ① (Exact Cabin Floor Plan)

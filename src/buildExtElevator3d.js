@@ -354,16 +354,22 @@ export function buildExtElevator3D(ctx) {
     selectFloor(fl) {
       const st = this.getStopByFloor(fl);
       if (!st) return;
-      if (st.floor === this.currentStopFloor && (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING')) {
+      if (st.floor === this.currentStopFloor && this.phase !== 'RUNNING') {
+        if (this.phase === 'DOOR_CLOSING' || this.phase === 'IDLE_CLOSED') {
+          this.phase = 'DOOR_OPENING';
+        }
+        this.targetFloor = st.floor;
         this.doorHoldTimer = 5.0;
+        this._syncButtonGlow();
         return;
       }
       if (this.phase === 'RUNNING') {
         this.queuedFloor = st.floor;
+        this._syncButtonGlow();
         return;
       }
       this.targetFloor = st.floor;
-      this.phase = 'DOOR_CLOSING';
+      this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
       this._syncButtonGlow();
     },
 
@@ -379,9 +385,12 @@ export function buildExtElevator3D(ctx) {
 
     closeDoorsNow() {
       if (this.phase === 'IDLE_OPEN' || this.phase === 'DOOR_OPENING') {
-        if (this.targetFloor !== this.currentStopFloor) {
-          this.phase = 'DOOR_CLOSING';
+        if (this.targetFloor === this.currentStopFloor && this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
+          this.targetFloor = this.queuedFloor;
+          this.queuedFloor = null;
         }
+        this.phase = 'DOOR_CLOSING';
+        this._syncButtonGlow();
       }
     },
 
@@ -389,23 +398,27 @@ export function buildExtElevator3D(ctx) {
       const st = this.getStopByFloor(fl);
       this.currentStopFloor = st.floor;
       this.targetFloor = st.floor;
+      this.queuedFloor = null;
       this.cabY = st.y;
       this.prevCabY = st.y;
       this.velY = 0;
       this.doorProgress = open ? 1.0 : 0.0;
-      this.phase = 'IDLE_OPEN';
+      this.phase = open ? 'IDLE_OPEN' : 'IDLE_CLOSED';
       this._syncMechanics();
       this._syncDoorMeshes();
       this._syncButtonGlow();
     },
 
-    update(dt) {
+    update(rawDt) {
+      const dt = Math.max(0, Math.min(0.05, Number.isFinite(rawDt) ? rawDt : 0));
+      const minCabY = EXT_ELEVATOR.stops[0]?.y ?? 0;
+      const maxCabY = EXT_ELEVATOR.stops[EXT_ELEVATOR.stops.length - 1]?.y ?? 16.10;
       this.prevCabY = this.cabY;
       if (this.phase === 'DOOR_CLOSING') {
         this.doorProgress = Math.max(0, this.doorProgress - dt * 1.15);
         if (this.doorProgress <= 0.001) {
           this.doorProgress = 0;
-          this.phase = 'RUNNING';
+          this.phase = this.targetFloor !== this.currentStopFloor ? 'RUNNING' : 'IDLE_CLOSED';
         }
       } else if (this.phase === 'RUNNING') {
         const tgt = this.getStopByFloor(this.targetFloor);
@@ -420,8 +433,9 @@ export function buildExtElevator3D(ctx) {
         if (Math.abs(targetVel - this.velY) <= accelStep) this.velY = targetVel;
         else this.velY += Math.sign(targetVel - this.velY) * accelStep;
 
-        this.cabY += this.velY * dt;
-        if (dist < 0.035 && Math.abs(this.velY) < 0.35) {
+        this.cabY = Math.max(minCabY, Math.min(maxCabY, this.cabY + this.velY * dt));
+        const postDiff = tgt.y - this.cabY;
+        if ((Math.abs(postDiff) < 0.035 && Math.abs(this.velY) < 0.35) || (dir !== 0 && Math.sign(postDiff) === -dir)) {
           this.cabY = tgt.y;
           this.velY = 0;
           this.currentStopFloor = tgt.floor;
@@ -435,20 +449,20 @@ export function buildExtElevator3D(ctx) {
           this.phase = 'IDLE_OPEN';
           this._syncButtonGlow();
         }
-      } else if (this.phase === 'IDLE_OPEN') {
+      } else if (this.phase === 'IDLE_OPEN' || this.phase === 'IDLE_CLOSED') {
         if (this.queuedFloor !== null && this.queuedFloor !== this.currentStopFloor) {
           this.doorHoldTimer -= dt;
-          if (this.doorHoldTimer <= 0) {
+          if (this.phase === 'IDLE_CLOSED' || this.doorHoldTimer <= 0) {
             this.targetFloor = this.queuedFloor;
             this.queuedFloor = null;
-            this.phase = 'DOOR_CLOSING';
+            this.phase = this.doorProgress <= 0.001 ? 'RUNNING' : 'DOOR_CLOSING';
             this._syncButtonGlow();
           }
         }
       }
       this._syncMechanics();
       this._syncDoorMeshes();
-      return this.phase !== 'IDLE_OPEN';
+      return this.phase !== 'IDLE_OPEN' && this.phase !== 'IDLE_CLOSED';
     },
   };
 
