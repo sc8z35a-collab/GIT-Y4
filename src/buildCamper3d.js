@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAMPER, CAMPER_1F, CAMPER_2F } from './camperData.js';
 import { makeSurfaceMat, makeFrontMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
+import { attachVehicleJetEngines } from './buildVehicleJets.js';
 
 /**
  * Builds the Movable Giant Overland Expedition Camper ("CAMPER-75"):
@@ -623,6 +624,20 @@ export function buildCamper3D(ctx) {
   });
 
   // =========================================================================
+  // 6b. QUAD VECTORED VTOL/AFTERBURNER JET ENGINES (4基 — CAMPER-75)
+  // =========================================================================
+  const jetSys = attachVehicleJetEngines(
+    camperDynamic,
+    [
+      { x: rx(-0.26), y: yRoof - 0.24, z: rz(2.35), pylonX: 0.26 },
+      { x: rx(2.96),  y: yRoof - 0.24, z: rz(2.35), pylonX: -0.26 },
+      { x: rx(-0.26), y: yRoof - 0.24, z: rz(5.90), pylonX: 0.26 },
+      { x: rx(2.96),  y: yRoof - 0.24, z: rz(5.90), pylonX: -0.26 },
+    ],
+    { name: 'CamperJetRig_4x', radius: 0.22, length: 1.32, accentColor: 0x38bdf8, lightRange: 18.0 },
+  );
+
+  // =========================================================================
   // 7. INTERNAL UV-BAKED STATIC BATCHING INSIDE MOVABLE CAMPER ROOT
   // =========================================================================
   const { batchedGroup: camperBatched, stats: camperBatchStats } = batchStaticGroups([camperStatic]);
@@ -656,6 +671,10 @@ export function buildCamper3D(ctx) {
     steerWheelGroup,
     driveProp,
     localCollidersByLevel,
+    jetCount: jetSys.jetCount,
+    jetRig: jetSys.jetRig,
+    jetPods: jetSys.jetPods,
+    updateJetVisuals: jetSys.updateJetVisuals,
     batchStats: camperBatchStats,
   };
 }

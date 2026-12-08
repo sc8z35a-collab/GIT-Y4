@@ -121,19 +121,27 @@ class MinHeap {
 }
 
 const DEFAULT_VEHICLE_PROFILES = {
+  kei: {
+    maxSpeed: 38.0,
+    minSpeed: 3.8,
+    lookaheadMin: 8.5,
+    lookaheadMax: 24.0,
+    steerGain: 2.20,
+    arriveDist: 3.8,
+  },
   camper: {
-    maxSpeed: 18.0,
-    minSpeed: 3.4,
-    lookaheadMin: 10.5,
-    lookaheadMax: 26.0,
+    maxSpeed: 36.0,
+    minSpeed: 3.6,
+    lookaheadMin: 11.5,
+    lookaheadMax: 30.0,
     steerGain: 2.05,
     arriveDist: 4.5,
   },
   armor: {
-    maxSpeed: 16.5,
-    minSpeed: 3.2,
-    lookaheadMin: 14.0,
-    lookaheadMax: 34.0,
+    maxSpeed: 33.0,
+    minSpeed: 3.4,
+    lookaheadMin: 15.0,
+    lookaheadMax: 38.0,
     steerGain: 1.85,
     arriveDist: 5.5,
   },
@@ -933,9 +941,10 @@ export function createTerrenoAutopilot(geomorph, storm) {
    */
   function validateCamperDestination(vehicleKey, startX, startZ, goalX, goalZ, opts = {}) {
     const isArmor = vehicleKey === 'armor';
-    const maxFordDepth = isArmor ? 1.15 : 0.72;
-    const maxClimbSlope = isArmor ? 0.49 : 0.42;
-    const cliffHardSlope = isArmor ? 0.60 : 0.52;
+    const isKei = vehicleKey === 'kei';
+    const maxFordDepth = isArmor ? 1.15 : (isKei ? 0.58 : 0.72);
+    const maxClimbSlope = isArmor ? 0.49 : (isKei ? 0.46 : 0.42);
+    const cliffHardSlope = isArmor ? 0.60 : (isKei ? 0.56 : 0.52);
 
     if (
       !Number.isFinite(goalX) || !Number.isFinite(goalZ) ||
@@ -945,6 +954,25 @@ export function createTerrenoAutopilot(geomorph, storm) {
     ) {
       return { valid: false, reason: 'bounds', reasonJp: '呼出不可：マップ範囲外の地点です' };
     }
+
+    const directDist = Math.hypot(goalX - startX, goalZ - startZ);
+    if (opts.jetPermitted) {
+      return {
+        valid: true,
+        points: computeJetFlightRoute(startX, startZ, goalX, goalZ),
+        distM: directDist,
+        isJetFlight: true,
+      };
+    }
+
+    const jetFallback = (reason, reasonJp) => ({
+      valid: false,
+      reason,
+      reasonJp,
+      canJetFallback: true,
+      jetPoints: computeJetFlightRoute(startX, startZ, goalX, goalZ),
+      distM: directDist,
+    });
 
     const onFlatSettlement = isInsideFlatSettlement(goalX, goalZ);
 
@@ -961,10 +989,10 @@ export function createTerrenoAutopilot(geomorph, storm) {
     const effectiveDepth = Math.max(riverDepth, floodInfo.depth || 0, lakeDepth);
 
     if (!onFlatSettlement && distRiv < rvGoal.halfWidth * 1.12 && (yGoal < rvGoal.waterY + 0.55 || riverDepth > 0.25)) {
-      return { valid: false, reason: 'river', reasonJp: '呼出不可：川の上には呼び出せません' };
+      return jetFallback('river', '呼出不可：川の上には呼び出せません');
     }
     if (!onRoadBridge && !onFlatSettlement && effectiveDepth > maxFordDepth * 0.80) {
-      return { valid: false, reason: 'water', reasonJp: '呼出不可：水域・浸水地帯のため到達不可' };
+      return jetFallback('water', '呼出不可：水域・浸水地帯のため到達不可');
     }
     if (isNearSubterraneanPortal(goalX, goalZ, 4.0)) {
       return { valid: false, reason: 'portal', reasonJp: '呼出不可：地下世界への大縦穴ポータル上です' };
@@ -974,7 +1002,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
     if (!onFlatSettlement) {
       const nGoal = geomorph.getMacroNormalAt(goalX, goalZ, 4.0);
       if (nGoal.slope > maxClimbSlope) {
-        return { valid: false, reason: 'slope', reasonJp: '呼出不可：急斜面のため車両が進入できません' };
+        return jetFallback('slope', '呼出不可：急斜面のため車両が進入できません');
       }
     }
 
@@ -1004,7 +1032,6 @@ export function createTerrenoAutopilot(geomorph, storm) {
     }
 
     // 4. Strict Mathematical Hard-Barrier A* Connectivity Verification
-    const directDist = Math.hypot(goalX - startX, goalZ - startZ);
     const floodRise = storm ? storm.getFloodRise() : 0;
     let needDirectLineCheck = directDist < 45.0 && directDist > 4.0;
     if (directDist >= 45.0) {
@@ -1084,7 +1111,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
         }
       }
       if (!reached) {
-        return { valid: false, reason: 'unreachable', reasonJp: '呼出不可：経路計算により到達不可能な地点です' };
+        return jetFallback('unreachable', '呼出不可：経路計算により到達不可能な地点です');
       }
     }
 
@@ -1104,13 +1131,13 @@ export function createTerrenoAutopilot(geomorph, storm) {
         const lakeDepthS = (Number.isFinite(natWs) && natWs > -1e5) ? Math.max(0, natWs - ys) : 0.0;
         const effDepthS = Math.max(rivDepthS, floodS ? (floodS.depth || 0) : 0, lakeDepthS);
         if (!onFlat && effDepthS > maxFordDepth) {
-          return { valid: false, reason: 'river_between', reasonJp: '呼出不可：間に渡れない水域・浸水地帯があります' };
+          return jetFallback('river_between', '呼出不可：間に渡れない水域・浸水地帯があります');
         }
         if (isNearSubterraneanPortal(sx, sz, 4.0)) {
           return { valid: false, reason: 'portal_between', reasonJp: '呼出不可：経路上に地下大縦穴があります' };
         }
         if (!onFlat && geomorph.getMacroNormalAt(sx, sz, 3.0).slope > cliffHardSlope) {
-          return { valid: false, reason: 'cliff_between', reasonJp: '呼出不可：経路上に登坂不能な崖があります' };
+          return jetFallback('cliff_between', '呼出不可：経路上に登坂不能な崖があります');
         }
       }
     }
@@ -1137,6 +1164,24 @@ export function createTerrenoAutopilot(geomorph, storm) {
   }
 
   /**
+   * Direct Terrain-Clearing Aerial Jet Flight Corridor Planner for Jet-Equipped Ground Vehicles!
+   */
+  function computeJetFlightRoute(startX, startZ, goalX, goalZ) {
+    const sx = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, Number.isFinite(startX) ? startX : 0));
+    const sz = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, Number.isFinite(startZ) ? startZ : 0));
+    const gx = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, Number.isFinite(goalX) ? goalX : sx));
+    const gz = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, Number.isFinite(goalZ) ? goalZ : sz));
+    const dist = Math.hypot(gx - sx, gz - sz);
+    const segs = Math.max(2, Math.min(64, Math.ceil(dist / 420.0)));
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      pts.push([sx + (gx - sx) * u, sz + (gz - sz) * u]);
+    }
+    return pts;
+  }
+
+  /**
    * TERRENO 9.0 — Ultra-Fast Coupled Real-Time Vehicle <-> 2D Map Trajectory Predictor (< 0.04 ms!)
    *
    * Directly fuses:
@@ -1153,9 +1198,11 @@ export function createTerrenoAutopilot(geomorph, storm) {
 
     const pts = route.points;
     const isK11 = vehicleKey === 'k11';
+    const isJetFlight = Boolean(route.isJetFlight);
     const isArmor = vehicleKey === 'armor';
-    const wheelbase = isArmor ? 7.80 : 4.55;
-    const maxSteer = isArmor ? 0.42 : 0.46;
+    const isKei = vehicleKey === 'kei';
+    const wheelbase = isArmor ? 7.80 : (isKei ? 1.98 : 4.55);
+    const maxSteer = isArmor ? 0.42 : (isKei ? 0.54 : 0.46);
 
     // 1. Find exact closest progress index along global route (fast local window around route.cursor!)
     let bestIdx = Math.max(0, Math.min(pts.length - 1, route.cursor || 0));
@@ -1174,13 +1221,13 @@ export function createTerrenoAutopilot(geomorph, storm) {
     let stitchIdx = bestIdx;
     let stitchAnchor = [pose.cx, pose.cz];
 
-    if (isK11) {
-      // High-altitude smooth inertial heading arc for Airship K-11 following actual intermediate waypoints
+    if (isK11 || isJetFlight) {
+      // High-altitude smooth inertial heading arc for Airship K-11 or Jet-Flight Vehicle!
       let x = pose.cx, z = pose.cz, yaw = wrapAngleSafe(pose.yaw);
       let wpIdx = Math.min(pts.length - 1, bestIdx + 1);
       const goal = pts[pts.length - 1];
       const remDirect = Math.hypot(goal[0] - x, goal[1] - z);
-      const stepLen = Math.min(45.0, Math.max(12.0, remDirect / 14.0));
+      const stepLen = Math.min(45.0, Math.max(10.0, remDirect / 14.0));
       for (let s = 0; s < 14; s++) {
         while (wpIdx < pts.length - 1 && Math.hypot(pts[wpIdx][0] - x, pts[wpIdx][1] - z) < stepLen * 1.2) {
           wpIdx++;
@@ -1192,7 +1239,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
         if (wpIdx === pts.length - 1 && d < stepLen) { nearPts.push([goal[0], goal[1]]); break; }
         const targetYaw = Math.atan2(-dx, -dz);
         const dyaw = wrapAngleSafe(targetYaw - yaw);
-        yaw = wrapAngleSafe(yaw + Math.max(-0.22, Math.min(0.22, dyaw * 0.42)));
+        yaw = wrapAngleSafe(yaw + Math.max(-0.28, Math.min(0.28, dyaw * 0.48)));
         x -= Math.sin(yaw) * stepLen;
         z -= Math.cos(yaw) * stepLen;
         nearPts.push([x, z]);
@@ -1309,7 +1356,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
       remDist += Math.hypot(farPts[i][0] - farPts[i - 1][0], farPts[i][1] - farPts[i - 1][1]);
     }
     const spdAbs = Math.abs(speed || 0);
-    const brakeDist = isK11 ? (spdAbs * 1.8) : Math.min(45.0, (spdAbs * spdAbs) / 11.0);
+    const brakeDist = (isK11 || isJetFlight) ? (spdAbs * 1.6) : Math.min(65.0, (spdAbs * spdAbs) / 14.0);
     const activeBrakePoly = (speed < -0.1 && revPts.length > 1) ? revPts : (nearPts.length > 1 ? nearPts : revPts);
     let stopPt = [pose.cx, pose.cz];
     let acc = 0;
@@ -1327,7 +1374,8 @@ export function createTerrenoAutopilot(geomorph, storm) {
       stopPt = activeBrakePoly[i];
     }
 
-    const cruiseSpd = isK11 ? Math.max(12.0, spdAbs) : Math.max(6.5, spdAbs);
+    const jetNominal = isArmor ? 52.0 : (isKei ? 60.0 : 56.0);
+    const cruiseSpd = isK11 ? Math.max(18.0, spdAbs) : (isJetFlight ? Math.max(jetNominal * 0.75, spdAbs) : Math.max(12.0, spdAbs));
     const computeMs = typeof performance !== 'undefined' ? (performance.now() - t0) : 0;
 
     return {
@@ -1339,7 +1387,9 @@ export function createTerrenoAutopilot(geomorph, storm) {
       goalPt: pts[pts.length - 1],
       remainingDistM: remDist,
       etaSec: remDist / cruiseSpd,
-      mode: route.pickupPhase || route.mode || 'CRUISE',
+      mode: route.pickupPhase || (isJetFlight ? 'JET_FLIGHT' : (route.mode || 'CRUISE')),
+      isJetFlight,
+      jetTrigger: route.jetTrigger || null,
       isPickupMode: Boolean(route.isPickupMode),
       isEmergencyStop: route.pickupPhase === 'EMERGENCY_STOP',
       hasSe2LocalPlan: Boolean(route.se2Plan && route.se2Plan.samples && route.se2Plan.samples.length > 2),
@@ -1359,6 +1409,7 @@ export function createTerrenoAutopilot(geomorph, storm) {
     evaluateApexControl: localPlanner.evaluateApexControl,
     validateCamperDestination,
     computeAirshipRoute,
+    computeJetFlightRoute,
     predictLiveTrajectory,
   };
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, TRIBUTARIES, evalMainRiver } from './terrenoConfig.js';
-import { evalClosestTributary, isInsideSouthRect } from './terrenoGeomorphology.js';
+import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, TRIBUTARIES, evalMainRiver, evalRegionWeights } from './terrenoConfig.js';
+import { evalClosestTributary, isInsideSouthRect, evalBiomeAt } from './terrenoGeomorphology.js';
 import { isInsideVillageClearing } from '../villageData.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
@@ -784,8 +784,52 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
 
   const TILE_SIZE = 64.0;
   const TILE_RAD = 2; // 5×5 tiles = ±160m around player!
-  const MAX_CACHE = 140;
+  const MAX_CACHE = 240;
   const tileCache = new Map();
+
+  // Precompute conservative world-space AABBs for tributaries to skip 12-tributary checks on distant tiles
+  const ECO_TRIB_BOUNDS = (TRIBUTARIES || []).map((tr) => {
+    const rv0 = evalMainRiver(tr.z0);
+    const x0 = rv0.x;
+    const z0 = tr.z0;
+    const wetLen = tr.len * 0.72;
+    const x1 = x0 + tr.dirX * wetLen;
+    const z1 = z0 + tr.dirZ * wetLen;
+    const pad = 260.0 + (tr.width || 60.0);
+    return {
+      minX: Math.min(x0, x1) - pad,
+      maxX: Math.max(x0, x1) + pad,
+      minZ: Math.min(z0, z1) - pad,
+      maxZ: Math.max(z0, z1) + pad,
+    };
+  });
+
+  function tileMayHitWetTrib(ox, oz) {
+    const x1 = ox + TILE_SIZE;
+    const z1 = oz + TILE_SIZE;
+    for (let i = 0; i < ECO_TRIB_BOUNDS.length; i++) {
+      const b = ECO_TRIB_BOUNDS[i];
+      if (x1 >= b.minX && ox <= b.maxX && z1 >= b.minZ && oz <= b.maxZ) return true;
+    }
+    return false;
+  }
+
+  function computeEcoTileHysteresis(pos, curIdx) {
+    const raw = Math.floor(pos / TILE_SIZE);
+    if (curIdx === 999999 || raw === curIdx) return raw;
+    const center = (curIdx + 0.5) * TILE_SIZE;
+    if (Math.abs(pos - center) < TILE_SIZE * 0.56) return curIdx;
+    return raw;
+  }
+
+  function markEcoAttrRange(attr, count) {
+    if (!attr || count <= 0) return;
+    if (typeof attr.clearUpdateRanges === 'function' && typeof attr.addUpdateRange === 'function') {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0, count * 4);
+    }
+    attr.needsUpdate = true;
+  }
 
   // Pre-sorted center-outward tile offsets so instances near the player are uploaded first
   const ECO_TILE_OFFSETS = [];
@@ -870,6 +914,14 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     const ox = tx * TILE_SIZE;
     const oz = tz * TILE_SIZE;
     const out = { wildlife: [], aquatic: [], flora: [], geo: [] };
+    if (
+      ox + TILE_SIZE < TERRENO_WORLD.minX || ox > TERRENO_WORLD.maxX ||
+      oz + TILE_SIZE < TERRENO_WORLD.minZ || oz > TERRENO_WORLD.maxZ
+    ) {
+      return out;
+    }
+
+    const mayWetTrib = tileMayHitWetTrib(ox, oz);
 
     const pushItem = (sp, x, y, z, yaw, scaleMul = 1.0) => {
       const jitter = 0.78 + rng() * 0.46;
@@ -901,7 +953,7 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       const groundY = geomorph.getTerrainHeightAt(wx, wz);
       const rv = evalMainRiver(wz);
       const dxRiv = Math.abs(wx - rv.x);
-      const wetTrib = dxRiv > rv.halfWidth * 1.15 ? evalWetTributaryAt(wx, wz) : null;
+      const wetTrib = (mayWetTrib && dxRiv > rv.halfWidth * 1.15) ? evalWetTributaryAt(wx, wz) : null;
       // Require truly submerged riverbed (groundY < waterY - 0.05) and exact wet tributary ribbon domain
       const inMainRiver = dxRiv < rv.halfWidth * 1.15 && groundY < rv.waterY - 0.05;
       const inTributary = !inMainRiver && Boolean(wetTrib);
@@ -1006,9 +1058,19 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       }
 
       // C. ALL 24 BIOME-SPECIALIZED FLORA, FAUNA & MICRO-FORMATIONS (64 types!)
-      // Read flat bInfo.biomeId (geomorph.getBiomeInfoAt returns { biomeId, biomeJp, ... }, NOT bInfo.biome.id!)
-      const bInfo = geomorph.getBiomeInfoAt(wx, wz);
-      const biomeId = bInfo?.biomeId || bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
+      // Reuse already-computed groundY & slope directly via evalBiomeAt (3-4× faster than getBiomeInfoAt!)
+      let biomeId = 'kurosugi_oldgrowth_valley';
+      if (geomorph.sampleGeoBilinear && geomorph.getLithoAt) {
+        const asl = TERRENO_WORLD.baseElevationASL + groundY;
+        const g = geomorph.sampleGeoBilinear(wx, wz);
+        const litho = geomorph.getLithoAt(wx, wz);
+        const rw = evalRegionWeights(wx, wz);
+        const biome = evalBiomeAt(asl, slope, g ? g.wetness : 0.4, litho, rw, false);
+        if (biome && biome.id) biomeId = biome.id;
+      } else if (geomorph.getBiomeInfoAt) {
+        const bInfo = geomorph.getBiomeInfoAt(wx, wz);
+        biomeId = bInfo?.biomeId || bInfo?.biome?.id || 'kurosugi_oldgrowth_valley';
+      }
       const specList = BIOME_SPECIES_MAP.get(biomeId) || BIOME_SPECIES_MAP.get('kurosugi_oldgrowth_valley');
       if (!specList || specList.length === 0) continue;
 
@@ -1081,26 +1143,15 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     batch.geo.instanceCount = count;
     batch.mesh.visible = count > 0;
     if (count > 0) {
-      batch.attrPos.needsUpdate = true;
-      batch.attrScl.needsUpdate = true;
-      batch.attrCA.needsUpdate = true;
-      batch.attrCB.needsUpdate = true;
+      markEcoAttrRange(batch.attrPos, count);
+      markEcoAttrRange(batch.attrScl, count);
+      markEcoAttrRange(batch.attrCA, count);
+      markEcoAttrRange(batch.attrCB, count);
     }
     return count;
   }
 
-  let lastTx = 999999;
-  let lastTz = 999999;
-  let activeCounts = { wildlife: 0, aquatic: 0, flora: 0, geo: 0 };
-
-  function update(cameraPos) {
-    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
-    const tx = Math.floor(cameraPos.x / TILE_SIZE);
-    const tz = Math.floor(cameraPos.z / TILE_SIZE);
-    if (tx === lastTx && tz === lastTz) return;
-    lastTx = tx;
-    lastTz = tz;
-
+  function commitEcoRing(tx, tz) {
     const wLists = [];
     const aLists = [];
     const fLists = [];
@@ -1118,6 +1169,83 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     activeCounts.aquatic  = uploadBatch(aquaticBatch, aLists);
     activeCounts.flora    = uploadBatch(floraBatch, fLists);
     activeCounts.geo      = uploadBatch(geoBatch, gLists);
+  }
+
+  let lastTx = 999999;
+  let lastTz = 999999;
+  let activeCounts = { wildlife: 0, aquatic: 0, flora: 0, geo: 0 };
+
+  function update(cameraPos, frameBudget = null) {
+    if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
+    const isInitial = lastTx === 999999;
+    const forceSync = isInitial || Boolean(frameBudget && frameBudget.forceSync);
+
+    if (forceSync) {
+      const tx = Math.floor(cameraPos.x / TILE_SIZE);
+      const tz = Math.floor(cameraPos.z / TILE_SIZE);
+      if (tx === lastTx && tz === lastTz) return;
+      lastTx = tx;
+      lastTz = tz;
+      commitEcoRing(tx, tz);
+      return;
+    }
+
+    const now = performance.now();
+    const deadline = (frameBudget && Number.isFinite(frameBudget.deadline)) ? frameBudget.deadline : (now + 1.4);
+    const budget = frameBudget || { deadline, committedLayer: false, velX: 0, velZ: 0 };
+
+    const tx = computeEcoTileHysteresis(cameraPos.x, lastTx);
+    const tz = computeEcoTileHysteresis(cameraPos.z, lastTz);
+    const dirty = tx !== lastTx || tz !== lastTz;
+
+    if (dirty) {
+      // Time-slice missing ecosystem tiles (max 2 per frame, respecting shared budget deadline)
+      let allCached = true;
+      let built = 0;
+      for (let oi = 0; oi < ECO_TILE_OFFSETS.length; oi++) {
+        const off = ECO_TILE_OFFSETS[oi];
+        const key = `${tx + off.dx},${tz + off.dz}`;
+        if (!tileCache.has(key)) {
+          if (built >= 2 || (built > 0 && performance.now() >= deadline) || (budget.committedLayer && performance.now() >= deadline)) {
+            allCached = false;
+            break;
+          }
+          getOrBakeTile(tx + off.dx, tz + off.dz);
+          built++;
+        }
+      }
+      if (allCached && !budget.committedLayer) {
+        lastTx = tx;
+        lastTz = tz;
+        commitEcoRing(tx, tz);
+        budget.committedLayer = true;
+      }
+      return;
+    }
+
+    // Idle predictive ahead prefetching along movement velocity (1 tile/frame within spare budget)
+    if (!budget.committedLayer && performance.now() < deadline - 0.35) {
+      const vx = budget.velX || 0;
+      const vz = budget.velZ || 0;
+      const speed = Math.hypot(vx, vz);
+      if (speed > 0.25) {
+        const invS = 1.0 / speed;
+        const stepX = Math.round(vx * invS);
+        const stepZ = Math.round(vz * invS);
+        if (stepX !== 0 || stepZ !== 0) {
+          const nextTx = lastTx + stepX;
+          const nextTz = lastTz + stepZ;
+          for (let oi = 0; oi < ECO_TILE_OFFSETS.length; oi++) {
+            const off = ECO_TILE_OFFSETS[oi];
+            const k = `${nextTx + off.dx},${nextTz + off.dz}`;
+            if (!tileCache.has(k)) {
+              getOrBakeTile(nextTx + off.dx, nextTz + off.dz);
+              break;
+            }
+          }
+        }
+      }
+    }
   }
 
   function getActiveEcosystemAt(wx, wz) {
@@ -1143,6 +1271,10 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       lakeSpecies: lake ? LAKE_ECOSYSTEM_16.map((s) => s.nameJp) : [],
       biomeSpecies: specList.map((s) => s.nameJp),
     };
+  }
+
+  function getWarmupMeshes() {
+    return [wildlifeBatch.mesh, floraBatch.mesh, geoBatch.mesh];
   }
 
   function getStats() {
@@ -1181,6 +1313,7 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
     biomeCatalog: BIOME_SPECIALIST_CATALOG_64,
     update,
     dispose,
+    getWarmupMeshes,
     getActiveEcosystemAt,
     getStats,
   };

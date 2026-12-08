@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TERRENO_WORLD } from './terrenoConfig.js';
-import { GEOLOGY_PROCESS_CATALOG_100 } from './terrenoGeologyEngine.js';
+import { GEOLOGY_PROCESS_CATALOG_230 } from './terrenoGeologyEngine.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
   TERRENO_ATMO_FUNCTIONS_GLSL,
@@ -311,6 +311,8 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     dammed:  { deepCol: new THREE.Color(0.03, 0.20, 0.26), shallowCol: new THREE.Color(0.16, 0.48, 0.48), absorb: new THREE.Vector3(0.84, 0.28, 0.26), maxOpacity: 0.94 },
     kettle:  { deepCol: new THREE.Color(0.04, 0.16, 0.18), shallowCol: new THREE.Color(0.15, 0.36, 0.34), absorb: new THREE.Vector3(0.90, 0.38, 0.34), maxOpacity: 0.92 },
     bog:     { deepCol: new THREE.Color(0.06, 0.12, 0.10), shallowCol: new THREE.Color(0.18, 0.26, 0.20), absorb: new THREE.Vector3(1.15, 0.65, 0.58), maxOpacity: 0.90 },
+    oasis:   { deepCol: new THREE.Color(0.03, 0.34, 0.36), shallowCol: new THREE.Color(0.18, 0.70, 0.62), absorb: new THREE.Vector3(0.88, 0.22, 0.24), maxOpacity: 0.95 },
+    alkali:  { deepCol: new THREE.Color(0.05, 0.30, 0.44), shallowCol: new THREE.Color(0.32, 0.68, 0.72), absorb: new THREE.Vector3(0.74, 0.22, 0.18), maxOpacity: 0.96 },
   };
   const waterMats = {};
   function getWaterMat(kind) {
@@ -408,16 +410,37 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     return g;
   }
 
-  function update(cameraPos) {
+  let warmupGeo = null;
+  let warmupMeshes = null;
+  function getWarmupMeshes() {
+    if (!warmupMeshes) {
+      warmupGeo = new THREE.PlaneGeometry(0.01, 0.01, 1, 1);
+      const wmWater = new THREE.Mesh(warmupGeo, getWaterMat('dammed'));
+      wmWater.name = 'WARMUP_NATURAL_WATER';
+      wmWater.visible = false;
+      const wmVapor = new THREE.Mesh(warmupGeo, getVaporMat());
+      wmVapor.name = 'WARMUP_GEOTHERMAL_VAPOR';
+      wmVapor.visible = false;
+      warmupMeshes = [wmWater, wmVapor];
+    }
+    return warmupMeshes;
+  }
+
+  function update(cameraPos, forceSync = false) {
     if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
+    let builtThisFrame = 0;
     for (let i = 0; i < visEntries.length; i++) {
       const e = visEntries[i];
       const dx = cameraPos.x - e.x;
       const dz = cameraPos.z - e.z;
       const inRange = (dx * dx + dz * dz) < e.maxVisDist2;
       if (inRange) {
-        const obj = ensureEntryBuilt(e);
-        obj.visible = true;
+        if (!e.obj) {
+          if (!forceSync && builtThisFrame >= 1) continue;
+          ensureEntryBuilt(e);
+          builtThisFrame++;
+        }
+        e.obj.visible = true;
       } else if (e.obj) {
         e.obj.visible = false;
       }
@@ -436,6 +459,11 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
       sharedVaporGeo.dispose();
       sharedVaporGeo = null;
     }
+    if (warmupGeo) {
+      warmupGeo.dispose();
+      warmupGeo = null;
+    }
+    warmupMeshes = null;
     for (const key in waterMats) {
       if (waterMats[key]) waterMats[key].dispose();
       delete waterMats[key];
@@ -449,16 +477,20 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
 
   return {
     group: root,
-    locations: GEOLOGY_PROCESS_CATALOG_100,
+    locations: GEOLOGY_PROCESS_CATALOG_230,
     waterBasins,
     vaporSites,
     update,
+    getWarmupMeshes,
     dispose,
     getStats: () => ({
-      totalLandforms: GEOLOGY_PROCESS_CATALOG_100.length,
-      newLandformsV5: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV5).length,
-      newLandformsV6: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV6).length,
-      newLandformsV7: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV7).length,
+      totalLandforms: GEOLOGY_PROCESS_CATALOG_230.length,
+      newLandformsV5: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV5).length,
+      newLandformsV6: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV6).length,
+      newLandformsV7: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV7).length,
+      newLandformsV8: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV8).length,
+      newLandformsV9: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV9).length,
+      curatedWorldLocations: (geoState.curatedWorldLocations || []).length,
       activeProcessCount: geoState.activeProcessCount || 0,
       multiOccurrenceFeatures: (geoState.features || []).length,
       naturalWaterBasins: waterBasins.length,

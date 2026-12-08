@@ -1,11 +1,11 @@
 /* NARROW-50 3-Story + Attic Offline PWA Service Worker */
-const CACHE_NAME = 'narrow50-tower-dev-Bs1W_YVtcss-dev-DfeCUEkN';
+const CACHE_NAME = 'narrow50-tower-dev-DPFr1RUXcss-dev-DZeBrO2i';
 
 // Replaced automatically by scripts/postbuild.mjs during npm run build
 const BUILT_ASSETS = [
-  './assets/dev-Bs1W_YVt.css',
-  './assets/dev-DfeCUEkN.js',
-  './assets/three-vendor-C0m_lnVa.js',
+  './assets/dev-DPFr1RUX.css',
+  './assets/dev-DZeBrO2i.js',
+  './assets/three-vendor-C3V8L0HI.js',
 ];
 
 const CORE_PRECACHE = [

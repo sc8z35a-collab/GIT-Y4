@@ -956,7 +956,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       }
       spdAbs = clamp((startSpd + endSpd) * 0.5, 3.6, 15.5);
     } else if (dir > 0) {
-      const curveCap = absSt > 0.58 ? 10.6 : Math.min(spec.maxSpeed, 15.6);
+      const curveCap = absSt > 0.58 ? Math.min(spec.maxSpeed, 14.8) : Math.min(spec.maxSpeed, Math.max(15.6, spec.maxSpeed * 0.92));
       spdAbs = clamp(Math.abs(estSpeed), 4.8, curveCap);
       endSpd = spdAbs;
     } else {

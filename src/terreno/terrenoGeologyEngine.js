@@ -19,6 +19,7 @@ import {
   OROGENIC_CHAINS,
   SUBTERRANEAN_PORTALS,
   TRIBUTARIES,
+  WORLD_STOCK_LOCATIONS,
   evalMainRiver,
   evalRegionWeights,
 } from './terrenoConfig.js';
@@ -341,14 +342,38 @@ export const GEOLOGY_PROCESS_CATALOG_160 = [
   { index: 208, id: 'sub_amethyst_hydrothermal_vault', kind: 'sub_amethyst_hydrothermal_vault', category: 'subterranean', isNewV8: true, nameJp: '地下-1,620m 熱水鉱脈巨晶空洞', shortJp: '深部巨晶空洞', subDepthRange: [-1500, -1720] },
   { index: 209, id: 'sub_superheated_geyser_chamber', kind: 'sub_superheated_geyser_chamber', category: 'subterranean', isNewV8: true, nameJp: '地下-1,780m 超臨界地熱蒸気空洞', shortJp: '超臨界地熱洞', subDepthRange: [-1680, -1840], hasHotSpring: true },
   { index: 210, id: 'sub_ultra_abyss_2600_trench', kind: 'sub_ultra_abyss_2600_trench', category: 'subterranean', isNewV8: true, nameJp: '最深-1,900m 地殻マントル深淵裂谷', shortJp: '最深-1900m裂谷', subDepthRange: [-1780, -1900], hasHotSpring: true },
+
+  // --- 211..230: V9 +20 BRAND-NEW NON-OVERLAPPING LOCATION TYPES (Astrobleme, Aeolian Dunes, Paleoshorelines, Subglacial Tuya, Salt Diapirs, Stone Forest, Tepui, Tufa Towers & Blue-Ice Cavern!) ---
+  { index: 211, id: 'impact_crater_ring',           kind: 'impact_crater_ring',           category: 'tectonic',     isNewV9: true, nameJp: '隕石衝突クレーター・中央丘盆地湖',     shortJp: '隕石クレーター',   hasLake: true },
+  { index: 212, id: 'ring_dike_complex',            kind: 'ring_dike_complex',            category: 'tectonic',     isNewV9: true, nameJp: '環状岩脈リングダイク大円山脈',         shortJp: '環状リング山脈' },
+  { index: 213, id: 'star_dune_erg_field',          kind: 'star_dune_erg_field',          category: 'erosion',      isNewV9: true, nameJp: '星状砂丘・放射稜線大砂原（エルグ）',   shortJp: '星状大砂丘原' },
+  { index: 214, id: 'barchan_crescent_dunes',       kind: 'barchan_crescent_dunes',       category: 'erosion',      isNewV9: true, nameJp: 'バルハン三日月砂丘列（風成移動丘）',   shortJp: '三日月砂丘列' },
+  { index: 215, id: 'desert_oasis_wadis',           kind: 'desert_oasis_wadis',           category: 'wetland',      isNewV9: true, nameJp: 'ワジ枯れ谷オアシス・湧水砂礫泉',       shortJp: 'ワジオアシス泉',   hasLake: true },
+  { index: 216, id: 'paleolake_strandline_terrace', kind: 'paleolake_strandline_terrace', category: 'fluvial',      isNewV9: true, nameJp: '古湖汀線・水平波食段丘連帯',           shortJp: '古湖汀線段丘' },
+  { index: 217, id: 'birdsfoot_delta_distributaries', kind: 'birdsfoot_delta_distributaries', category: 'fluvial',  isNewV9: true, nameJp: '鳥趾状デルタ・分流自然堤防湿地',       shortJp: '鳥趾状デルタ',     hasBogPools: true },
+  { index: 218, id: 'tidal_salt_marsh_creeks',      kind: 'tidal_salt_marsh_creeks',      category: 'wetland',      isNewV9: true, nameJp: '樹枝状塩性湿地・蛇行干潟クリーク',     shortJp: '塩性湿地干潟',     hasBogPools: true },
+  { index: 219, id: 'tuya_subglacial_table',        kind: 'tuya_subglacial_table',        category: 'volcano',      isNewV9: true, nameJp: 'トゥヤ氷底火山・垂直卓状玄武岩峰',     shortJp: '氷底火山トゥヤ' },
+  { index: 220, id: 'hornito_spatter_rampart',      kind: 'hornito_spatter_rampart',      category: 'volcano',      isNewV9: true, nameJp: 'ホルニート溶岩尖丘・スパッター堤列',   shortJp: '溶岩ホルニート',   hasHotSpring: true },
+  { index: 221, id: 'diatreme_kimberlite_pipe',     kind: 'diatreme_kimberlite_pipe',     category: 'volcano',      isNewV9: true, nameJp: 'ダイアトレーム火道・深部角礫岩縦穴',   shortJp: '火道ダイアトレーム', hasLake: true },
+  { index: 222, id: 'salt_diapir_glacier_dome',     kind: 'salt_diapir_glacier_dome',     category: 'tectonic',     isNewV9: true, nameJp: '岩塩ダイアピル・塩河流動ドーム山',     shortJp: '岩塩ダイアピル' },
+  { index: 223, id: 'stone_forest_shilin_karst',    kind: 'stone_forest_shilin_karst',    category: 'karst',        isNewV9: true, nameJp: '石林（シーリン）密集剣状石灰岩迷宮',   shortJp: '石林石灰岩迷宮' },
+  { index: 224, id: 'tafoni_honeycomb_bluff',       kind: 'tafoni_honeycomb_bluff',       category: 'erosion',      isNewV9: true, nameJp: 'タフォニ蜂の巣風化・海綿状砂岩絶壁',   shortJp: 'タフォニ蜂巣崖' },
+  { index: 225, id: 'thermokarst_alas_lakes',       kind: 'thermokarst_alas_lakes',       category: 'glacial',      isNewV9: true, nameJp: 'サーモカルスト・アラス永久凍土融解湖群', shortJp: '凍土アラス湖群',   hasLake: true },
+  { index: 226, id: 'megaflood_scabland_coulee',    kind: 'megaflood_scabland_coulee',    category: 'fluvial',      isNewV9: true, nameJp: '巨大氷河決壊洪水クーリー・スキャブランド', shortJp: '洪水スキャブランド', hasLake: true },
+  { index: 227, id: 'flower_structure_pop_up',      kind: 'flower_structure_pop_up',      category: 'tectonic',     isNewV9: true, nameJp: 'トランスプレッション隆起・フラワー断層山塊', shortJp: 'フラワー隆起帯' },
+  { index: 228, id: 'tepui_quartzite_tabletop',     kind: 'tepui_quartzite_tabletop',     category: 'cliff',        isNewV9: true, nameJp: 'テプイ珪岩巨大テーブルマウンテン絶壁', shortJp: 'テプイ大絶壁',     hasWaterfall: true },
+  { index: 229, id: 'tufa_tower_alkali_shoal',      kind: 'tufa_tower_alkali_shoal',      category: 'karst',        isNewV9: true, nameJp: 'トゥファ石灰華奇塔群・アルカリ湖岸塔林', shortJp: 'トゥファ奇塔湖',   hasLake: true },
+  { index: 230, id: 'sub_glacier_ice_cavern',       kind: 'sub_glacier_ice_cavern',       category: 'subterranean', isNewV9: true, nameJp: '地下-860m 永久氷結ブルーアイス氷穴大聖堂', shortJp: '地底青氷大聖堂', subDepthRange: [-805, -940] },
 ];
 
 // Backwards-compatible exports
+export const GEOLOGY_PROCESS_CATALOG_230 = GEOLOGY_PROCESS_CATALOG_160;
 export const GEOLOGY_PROCESS_CATALOG_210 = GEOLOGY_PROCESS_CATALOG_160;
 export const GEOLOGY_PROCESS_CATALOG_100 = GEOLOGY_PROCESS_CATALOG_160;
 export const GEOLOGY_PROCESS_CATALOG_62 = GEOLOGY_PROCESS_CATALOG_160;
 export const GEOLOGY_BY_INDEX = new Map(GEOLOGY_PROCESS_CATALOG_160.map((g) => [g.index, g]));
 export const GEOLOGY_BY_ID = new Map(GEOLOGY_PROCESS_CATALOG_160.map((g) => [g.id, g]));
+export { WORLD_STOCK_LOCATIONS };
 
 // ============================================================================
 // CONTINUOUS GEOLOGICAL PROVINCE FIELDS (Fast LUT-backed!)
@@ -775,7 +800,28 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
   spawnSuite('subalpine_peat_tarn_plateau', 8, 400, 660, 1.00, 1.30, pickSubalpineWetland, () => ({ lakeKind: 'bog' }));
   spawnSuite('bamboo_mist_ravine_terrace', 8, 340, 580, 1.02, 1.32, () => pickRiverFlank(110, 460));
 
-  // Subterranean Deep Geological Processes (93..100 + 157..160 + 205..210 = 18 deep subterranean strata types down to -2,600m!)
+  // --- F. ALL 20 BRAND-NEW V9 NON-OVERLAPPING STOCKED LOCATION TYPES (211..230) ---
+  spawnSuite('impact_crater_ring', 6, 480, 760, 1.18, 1.46, pickSlopeMid, () => ({ lakeKind: 'caldera' }));
+  spawnSuite('ring_dike_complex', 6, 560, 860, 1.16, 1.44, pickHighAlpine);
+  spawnSuite('star_dune_erg_field', 7, 460, 740, 1.06, 1.36, pickRedRock);
+  spawnSuite('barchan_crescent_dunes', 7, 440, 700, 1.02, 1.32, pickRedRock);
+  spawnSuite('desert_oasis_wadis', 7, 340, 560, 1.08, 1.38, pickRedRock, () => ({ lakeKind: 'oasis' }));
+  spawnSuite('paleolake_strandline_terrace', 7, 480, 760, 1.04, 1.34, pickSlopeMid);
+  spawnSuite('birdsfoot_delta_distributaries', 7, 460, 740, 1.00, 1.28, pickLowWetland, () => ({ lakeKind: 'oxbow' }));
+  spawnSuite('tidal_salt_marsh_creeks', 7, 460, 740, 1.00, 1.28, pickRift, () => ({ lakeKind: 'bog' }));
+  spawnSuite('tuya_subglacial_table', 7, 420, 680, 1.18, 1.48, pickGlacialPeak);
+  spawnSuite('hornito_spatter_rampart', 7, 340, 580, 1.10, 1.40, pickVolcanic);
+  spawnSuite('diatreme_kimberlite_pipe', 6, 300, 500, 1.20, 1.50, pickVolcanic, () => ({ lakeKind: 'maar' }));
+  spawnSuite('salt_diapir_glacier_dome', 7, 460, 740, 1.14, 1.44, pickRift);
+  spawnSuite('stone_forest_shilin_karst', 7, 380, 640, 1.18, 1.48, pickKarst);
+  spawnSuite('tafoni_honeycomb_bluff', 7, 360, 620, 1.12, 1.42, pickRedRock);
+  spawnSuite('thermokarst_alas_lakes', 7, 420, 700, 1.04, 1.34, pickSubalpineWetland, () => ({ lakeKind: 'kettle' }));
+  spawnSuite('megaflood_scabland_coulee', 7, 520, 820, 1.16, 1.46, pickTributaryCliff, () => ({ lakeKind: 'dammed' }));
+  spawnSuite('flower_structure_pop_up', 7, 480, 780, 1.16, 1.46, pickSlopeMid);
+  spawnSuite('tepui_quartzite_tabletop', 6, 440, 700, 1.22, 1.52, pickHighAlpine);
+  spawnSuite('tufa_tower_alkali_shoal', 7, 380, 620, 1.12, 1.42, pickRift, () => ({ lakeKind: 'alkali' }));
+
+  // Subterranean Deep Geological Processes (93..100 + 157..160 + 205..210 + 230 = 19 deep subterranean strata types down to -1,900m!)
   const subTypes = [
     'sub_karst_cenote_hall',
     'sub_phreatic_river_gorge',
@@ -795,12 +841,31 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
     'sub_amethyst_hydrothermal_vault',
     'sub_superheated_geyser_chamber',
     'sub_ultra_abyss_2600_trench',
+    'sub_glacier_ice_cavern',
   ];
   for (let si = 0; si < subTypes.length; si++) {
     const id = subTypes[si];
     const portal = SUBTERRANEAN_PORTALS[si % SUBTERRANEAN_PORTALS.length];
     addFeat(id, portal.x, portal.z, 460 + (si % 3) * 140, 1.2, { isSubterranean: true });
     spawnSuite(id, 5, 380, 720, 1.0, 1.3, si >= 8 ? pickRift : pickWild, () => ({ isSubterranean: true }));
+  }
+
+  // --- G. 50 CURATED WORLD STOCKED LOCATIONS (48 Surface + 2 Subterranean covering ALL 20 V9 + 30 existing stocked types!) ---
+  for (let ci = 0; ci < WORLD_STOCK_LOCATIONS.length; ci++) {
+    const loc = WORLD_STOCK_LOCATIONS[ci];
+    if (!loc || !GEOLOGY_BY_ID.has(loc.kindId)) continue;
+    const isSub = Boolean(loc.isSubterranean);
+    if (!isSub && !isSafeFromSettlements(loc.x, loc.z, loc.radius)) continue;
+    addFeat(loc.kindId, loc.x, loc.z, loc.radius, loc.strength, {
+      angle: loc.angle,
+      aspect: loc.aspect,
+      lakeKind: loc.lakeKind,
+      isSubterranean: isSub,
+      isCuratedStock: true,
+      locationId: loc.id,
+      locationNameJp: loc.nameJp,
+      shortJp: loc.shortJp || loc.nameJp,
+    });
   }
 
   return features;
@@ -989,7 +1054,13 @@ export function runContinuousGeologyEngine({
     OP_SINTER = 37, OP_RIA_BASIN = 38,
     // V8 +8 BRAND-NEW Distinct Geomorphological Operators (4,100m Glaciers, -2,000m Abyss, Red-Rock, Cenotes & Twin Calderas!)
     OP_ARETE_SPINE = 39, OP_SERAC_ICEFALL = 40, OP_ABYSSAL_BRINE_FLAT = 41, OP_ABYSSAL_STEP_RIFT = 42,
-    OP_REDROCK_TEMPLE = 43, OP_CENOTE_CHAIN = 44, OP_TWIN_CALDERA = 45, OP_COLORED_BADLANDS = 46;
+    OP_REDROCK_TEMPLE = 43, OP_CENOTE_CHAIN = 44, OP_TWIN_CALDERA = 45, OP_COLORED_BADLANDS = 46,
+    // V9 +19 BRAND-NEW Dedicated Operators (Impact Crater, Ring Dike, Dunes, Oasis, Strandlines, Delta, Salt Marsh, Tuya, Hornito, Diatreme, Diapir, Stone Forest, Tafoni, Thermokarst, Scabland, Flower Pop-Up, Tepui & Tufa Towers!)
+    OP_IMPACT_CRATER = 47, OP_RING_COMPLEX = 48, OP_STAR_DUNE = 49, OP_BARCHAN_DUNE = 50,
+    OP_WADI_OASIS = 51, OP_STRANDLINES = 52, OP_BIRDSFOOT_DELTA = 53, OP_SALT_MARSH_CREEKS = 54,
+    OP_TUYA_VOLCANO = 55, OP_SPATTER_CHAIN = 56, OP_DIATREME_PIPE = 57, OP_SALT_DIAPIR = 58,
+    OP_STONE_FOREST = 59, OP_TAFONI_BLUFF = 60, OP_THERMOKARST_ALAS = 61, OP_SCABLAND_COULEE = 62,
+    OP_FLOWER_POPUP = 63, OP_TEPUI_TABLE = 64, OP_TUFA_TOWER_BASIN = 65;
 
   function getOpCode(kind, isSub) {
     if (isSub) return OP_SUB;
@@ -1070,6 +1141,26 @@ export function runContinuousGeologyEngine({
       case 'karst_cenote_chain': return OP_CENOTE_CHAIN;
       case 'caldera_crater_twin_lakes': return OP_TWIN_CALDERA;
       case 'multicolored_badland_stripes': return OP_COLORED_BADLANDS;
+      // V9 +19 Dedicated Operators for the 20 Brand-New Non-Overlapping Stocked Location Types!
+      case 'impact_crater_ring': return OP_IMPACT_CRATER;
+      case 'ring_dike_complex': return OP_RING_COMPLEX;
+      case 'star_dune_erg_field': return OP_STAR_DUNE;
+      case 'barchan_crescent_dunes': return OP_BARCHAN_DUNE;
+      case 'desert_oasis_wadis': return OP_WADI_OASIS;
+      case 'paleolake_strandline_terrace': return OP_STRANDLINES;
+      case 'birdsfoot_delta_distributaries': return OP_BIRDSFOOT_DELTA;
+      case 'tidal_salt_marsh_creeks': return OP_SALT_MARSH_CREEKS;
+      case 'tuya_subglacial_table': return OP_TUYA_VOLCANO;
+      case 'hornito_spatter_rampart': return OP_SPATTER_CHAIN;
+      case 'diatreme_kimberlite_pipe': return OP_DIATREME_PIPE;
+      case 'salt_diapir_glacier_dome': return OP_SALT_DIAPIR;
+      case 'stone_forest_shilin_karst': return OP_STONE_FOREST;
+      case 'tafoni_honeycomb_bluff': return OP_TAFONI_BLUFF;
+      case 'thermokarst_alas_lakes': return OP_THERMOKARST_ALAS;
+      case 'megaflood_scabland_coulee': return OP_SCABLAND_COULEE;
+      case 'flower_structure_pop_up': return OP_FLOWER_POPUP;
+      case 'tepui_quartzite_tabletop': return OP_TEPUI_TABLE;
+      case 'tufa_tower_alkali_shoal': return OP_TUFA_TOWER_BASIN;
       default: return OP_SADDLE;
     }
   }
@@ -1140,6 +1231,7 @@ export function runContinuousGeologyEngine({
     const isWaterFeature = Boolean(!f.isSubterranean && (f.hasLake || f.hasBogPools));
     const candidateCells = isWaterFeature ? [] : null;
     const fx0 = f.x, fz0 = f.z, kIdx = f.kindIndex;
+    const domBoost = f.isCuratedStock ? 1.38 : 1.0;
 
     for (let iz = iz0; iz <= iz1; iz++) {
       const wz = minZ + iz * invHm1 * worldD;
@@ -1186,7 +1278,7 @@ export function runContinuousGeologyEngine({
         const nR = nRraw * nRraw;
 
         let dh = 0.0;
-        let domWeight = env * str;
+        let domWeight = env * str * domBoost;
         let setWater = false;
 
         switch (op) {
@@ -1373,7 +1465,7 @@ export function runContinuousGeologyEngine({
           case OP_SUB: {
             // Strictly subterranean (-801m .. -1,900m): NEVER carve surface DEM or overwrite surface dominantKindId!
             dh = 0.0;
-            domWeight = env * str;
+            domWeight = env * str * domBoost;
             break;
           }
           // --- V7 +14 BRAND-NEW DISTINCT MORPHOLOGY OPERATORS ---
@@ -1598,6 +1690,234 @@ export function runContinuousGeologyEngine({
             addLithoTop(lithoRGBA, o4, 0.10 * env, 0.48 * (1.0 - rillA) * env, 0.94 * env, 0.0);
             break;
           }
+          // --- V9 +19 BRAND-NEW DEDICATED MORPHOLOGY OPERATORS (Indices 211..229) ---
+          case OP_IMPACT_CRATER: {
+            // Complex meteorite impact crater: central rebound peak + annular moat lake + overturned collar rim + ejecta rays!
+            const ang = Math.atan2(rz, rx);
+            const centralPeak = (1.0 / (1.0 + rClamped * rClamped * 42.0)) * 76.0;
+            const annularMoat = Math.exp(-((rClamped - 0.36) * (rClamped - 0.36)) * 26.0) * 105.0;
+            const rimCollar = (1.0 / (1.0 + (rClamped - 0.66) * (rClamped - 0.66) * 44.0)) * 118.0;
+            const ejectaRays = smoothstep(0.64, 0.88, rClamped) * (0.5 + 0.5 * Math.cos(ang * 7.0 + seed)) * 22.0;
+            dh = (centralPeak - annularMoat + rimCollar + ejectaRays + (nR - 0.45) * 16.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.58 * env, 0.24 * env, 0.44 * env, 0.42 * (annularMoat * 0.01));
+            if (rClamped > 0.17 && rClamped < 0.54 && annularMoat > 22.0) setWater = true;
+            break;
+          }
+          case OP_RING_COMPLEX: {
+            // Richat-style concentric bullseye ring-dike complex (3 alternating hard-rock rings + radial drainage breaches)
+            const ang = Math.atan2(rz, rx);
+            const breach = 1.0 - 0.62 * Math.pow(Math.max(0.0, Math.cos(ang * 2.0 + seed)), 10.0);
+            const r1 = 1.0 / (1.0 + (rClamped - 0.24) * (rClamped - 0.24) * 95.0);
+            const r2 = 1.0 / (1.0 + (rClamped - 0.54) * (rClamped - 0.54) * 85.0);
+            const r3 = 1.0 / (1.0 + (rClamped - 0.80) * (rClamped - 0.80) * 80.0);
+            const rings = (r1 * 88.0 + r2 * 112.0 + r3 * 94.0) * breach;
+            const troughs = -28.0 * smoothstep(0.10, 0.72, rClamped) * (1.0 - Math.min(1.0, r1 + r2 + r3));
+            dh = (rings + troughs + (nR - 0.45) * 18.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.52 * (r1 + r3) * env, 0.65 * r2 * env, 0.62 * env, 0.0);
+            break;
+          }
+          case OP_STAR_DUNE: {
+            // Multi-arm radiating pyramidal star dune erg (4 sinuous knife-crest sand arms + concave slip-face bowls)
+            const ang = Math.atan2(rz, rx) + rClamped * 0.95 + (nF - 0.5) * 0.45;
+            const armCos = Math.cos(ang * 4.0 + seed);
+            const armSharp = 1.0 - Math.abs(Math.sin(ang * 2.0 + seed * 0.5));
+            const ridge = Math.pow(armSharp, 1.55) * (1.0 - rClamped * 0.72);
+            const summit = (1.0 - rClamped) * (1.0 - rClamped) * 58.0;
+            const ripples = Math.sin((rx * 18.0 + rz * 14.0) + nF * 2.4) * 3.2;
+            dh = (ridge * 82.0 + summit + armCos * 8.0 + ripples - 14.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.14 * env, 0.96 * env, 0.0);
+            break;
+          }
+          case OP_BARCHAN_DUNE: {
+            // Asymmetric crescentic barchan sand-dune wave train (gentle windward back + sharp concave leeward slip face)
+            const bendX = rx - 0.28 * rz * rz;
+            const phase = (bendX * 2.6 + 64.0) % 1.0;
+            const windward = smoothstep(0.0, 0.72, phase);
+            const slipface = 1.0 - smoothstep(0.72, 0.92, phase);
+            const crest = windward * slipface * (1.0 - Math.min(1.0, rz * rz * 0.85));
+            dh = (crest * 64.0 + Math.sin(rz * 12.0 + nF * 3.0) * 4.5 - 8.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.12 * env, 0.94 * env, 0.0);
+            break;
+          }
+          case OP_WADI_OASIS: {
+            // Flash-flood desert wadi canyon terminating in a sheltered sunken emerald spring-fed oasis bowl!
+            const wadiPath = Math.sin(rz * 4.2 + seed) * 0.18;
+            const wadiDist = Math.abs(rx - wadiPath);
+            const wadiCut = (1.0 - smoothstep(0.08, 0.24, wadiDist)) * smoothstep(0.05, 0.75, rz);
+            const oasisDist = Math.hypot(rx, rz + 0.14);
+            const oasisBowl = 1.0 - smoothstep(0.08, 0.44, oasisDist);
+            const benchRim = (1.0 / (1.0 + (oasisDist - 0.50) * (oasisDist - 0.50) * 34.0)) * 52.0;
+            dh = (benchRim - oasisBowl * 84.0 - wadiCut * 34.0 + (nR - 0.5) * 10.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.18 * env, 0.88 * (1.0 - oasisBowl * 0.65) * env, 0.92 * oasisBowl);
+            if (oasisBowl > 0.22) setWater = true;
+            break;
+          }
+          case OP_STRANDLINES: {
+            // Ice-Age paleolake horizontal wave-cut shoreline terraces (6 crisp parallel shoreline notches)
+            const slopeRamp = clamp01((rx + 0.82) * 0.61);
+            const scaled = slopeRamp * 6.0;
+            const sIdx = scaled | 0;
+            const frac = scaled - sIdx;
+            const notch = (sIdx + smoothstep(0.0, 0.24, frac)) * (1.0 / 6.0);
+            const shoreBench = (notch - 0.5) * 115.0 + Math.sin(rz * 5.0 + nF * 2.5) * 5.5;
+            dh = shoreBench * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.48 * env, 0.44 * env, 0.24 * (1.0 - slopeRamp) * env);
+            break;
+          }
+          case OP_BIRDSFOOT_DELTA: {
+            // Digitiform bird's-foot delta: 5 radiating raised natural-levee fingers enclosing sunken marsh lagoons!
+            const ang = Math.atan2(rz, rx);
+            const digitWave = Math.cos(ang * 5.0 + nF * 1.4);
+            const leveeFinger = Math.pow(Math.max(0.0, digitWave), 2.4) * (1.0 - rClamped * 0.35);
+            const interBay = smoothstep(0.18, 0.85, rClamped) * (1.0 - smoothstep(-0.25, 0.35, digitWave));
+            dh = (leveeFinger * 16.0 - interBay * 22.0 - 5.0 * (1.0 - rClamped)) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.0, 0.28 * leveeFinger * env, 0.92 * env);
+            if (interBay > 0.34) setWater = true;
+            break;
+          }
+          case OP_SALT_MARSH_CREEKS: {
+            // Flat low-relief salt-marsh platform carved by branching sinuous tidal creeks
+            const c1 = Math.abs(rx - Math.sin(rz * 6.2 + seed) * 0.26);
+            const c2 = Math.abs(rz - Math.sin(rx * 5.8 - seed * 0.7) * 0.24);
+            const creek = Math.max(1.0 - smoothstep(0.03, 0.14, c1), 1.0 - smoothstep(0.03, 0.13, c2));
+            const flatBowl = 1.0 - smoothstep(0.35, 0.90, rClamped);
+            dh = (-flatBowl * 12.0 - creek * 18.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.32 * env, 0.20 * env, 0.94 * env);
+            if (creek > 0.30 || flatBowl > 0.72) setWater = true;
+            break;
+          }
+          case OP_TUYA_VOLCANO: {
+            // Subglacial table-mountain tuya: sheer vertical hyaloclastite walls + dead-flat lava cap + tiny vent crown!
+            const u = (0.54 - rClamped) * 24.0;
+            const table = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
+            const ventCrown = (1.0 / (1.0 + rClamped * rClamped * 48.0)) * 22.0;
+            const wallFlutes = (1.0 - Math.abs(rClamped - 0.54) * 6.0 > 0 ? (nR - 0.5) * 18.0 : 0.0);
+            dh = (table * 215.0 + ventCrown + wallFlutes) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.94 * env, 0.0, 0.12 * env, 0.24 * (1.0 - table) * env);
+            break;
+          }
+          case OP_SPATTER_CHAIN: {
+            // Linear volcanic fissure chain of 5 steep jagged agglutinated hornito spatter chimneys!
+            let spires = 0.0;
+            for (let hi = -2; hi <= 2; hi++) {
+              const cz = hi * 0.30;
+              const cx = Math.sin(hi * 1.7 + seed) * 0.08;
+              const hd = Math.hypot(rx - cx, rz - cz);
+              const cone = 1.0 / (1.0 + hd * hd * 62.0);
+              const throat = 1.0 / (1.0 + hd * hd * 260.0);
+              const hVal = cone * 118.0 - throat * 36.0;
+              if (hVal > spires) spires = hVal;
+            }
+            const fissure = (1.0 / (1.0 + rx * rx * 28.0)) * 26.0 * (1.0 - rz * rz * 0.7);
+            dh = (spires + fissure + (nR - 0.45) * 16.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.92 * env, 0.22 * env, 0.48 * env, 0.0);
+            break;
+          }
+          case OP_DIATREME_PIPE: {
+            // Deep steep-sided circular kimberlite/ultramafic volcanic diatreme pipe crater with raised breccia collar
+            const u = (0.38 - rClamped) * 20.0;
+            const shaft = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
+            const collar = (1.0 / (1.0 + (rClamped - 0.48) * (rClamped - 0.48) * 52.0)) * 78.0;
+            dh = (collar - shaft * 165.0 + (nR - 0.45) * 18.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.90 * env, 0.35 * collar * 0.01, 0.18 * env, 0.48 * shaft);
+            if (shaft > 0.35) setWater = true;
+            break;
+          }
+          case OP_SALT_DIAPIR: {
+            // Extruded piercement evaporite salt dome + downslope viscous salt-glacier tongue (namakier) with flow ripples
+            const domeDist = Math.hypot(rx, rz + 0.24);
+            const dome = (1.0 / (1.0 + domeDist * domeDist * 9.5)) * 168.0;
+            const summitKarst = -(1.0 / (1.0 + domeDist * domeDist * 65.0)) * 38.0;
+            const tongueMask = smoothstep(-0.18, 0.28, rz) * (1.0 - smoothstep(0.14, 0.46, Math.abs(rx)));
+            const flowBands = (0.55 + 0.45 * Math.sin(rz * 24.0 + rx * rx * 14.0)) * 46.0 * tongueMask;
+            dh = (dome + summitKarst + flowBands + (nR - 0.45) * 14.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.90 * env, 0.58 * env, 0.0);
+            break;
+          }
+          case OP_STONE_FOREST: {
+            // Dense Shilin / Tsingy blade-spire limestone needle karst labyrinth!
+            const gx = Math.abs(Math.sin(rx * 19.0 + nF * 3.8));
+            const gz = Math.abs(Math.cos(rz * 19.0 - nF * 3.4 + seed));
+            const needle = Math.pow(gx * gz, 0.55);
+            const corridor = smoothstep(0.18, 0.42, needle);
+            dh = ((corridor * 108.0 - 24.0) + needle * 44.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.96 * env, 0.12 * env, 0.14 * (1.0 - corridor) * env);
+            break;
+          }
+          case OP_TAFONI_BLUFF: {
+            // Steep honeycomb-weathered tafoni sandstone escarpment with cavernous cellular ribs & basal overhang
+            const side = rx + (nF - 0.5) * 0.18;
+            const u = side * 12.5;
+            const bluff = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
+            const cells = Math.sin(rx * 28.0 + seed) * Math.sin(rz * 24.0 - nF * 3.2);
+            const alcove = cells < 0.0 ? cells * 26.0 : cells * 14.0;
+            dh = ((bluff - 0.42) * 155.0 + alcove * (0.35 + 0.65 * bluff) + (nR - 0.45) * 16.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.12 * env, 0.24 * env, 0.94 * env, 0.0);
+            break;
+          }
+          case OP_THERMOKARST_ALAS: {
+            // Clustered scalloped permafrost thaw-slump alas lakes with intervening polygonal ice-wedge benches
+            const p1 = 1.0 - smoothstep(0.12, 0.30, Math.hypot(rx + 0.30, rz + 0.22));
+            const p2 = 1.0 - smoothstep(0.14, 0.32, Math.hypot(rx - 0.24, rz - 0.06));
+            const p3 = 1.0 - smoothstep(0.10, 0.26, Math.hypot(rx + 0.06, rz - 0.36));
+            const bowls = p1 > p2 ? (p1 > p3 ? p1 : p3) : (p2 > p3 ? p2 : p3);
+            const polyRim = Math.abs(Math.sin(rx * 16.0 + nF * 2.5) * Math.cos(rz * 16.0 - nF * 2.5)) * 8.0 * (1.0 - bowls);
+            dh = (-bowls * 42.0 + polyRim) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.12 * env, 0.10 * env, 0.90 * env);
+            if (bowls > 0.22) setWater = true;
+            break;
+          }
+          case OP_SCABLAND_COULEE: {
+            // Megaflood Channeled Scablands: anastomosing plucked basalt coulees + giant gravel current ripples + cataract plunge lake!
+            const chA = Math.abs(rx - 0.22 * Math.sin(rz * 5.4 + seed));
+            const chB = Math.abs(rx + 0.26 * Math.cos(rz * 4.8 - seed));
+            const cutA = 1.0 - smoothstep(0.08, 0.19, chA);
+            const cutB = 1.0 - smoothstep(0.08, 0.19, chB);
+            const coulee = cutA > cutB ? cutA : cutB;
+            const plunge = 1.0 - smoothstep(0.08, 0.32, Math.hypot(rx, rz + 0.25));
+            const ripples = Math.sin(rz * 34.0 + nF * 2.2) * 5.2 * (1.0 - coulee);
+            dh = (-coulee * 96.0 - plunge * 68.0 + ripples + (1.0 - coulee) * 28.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.88 * env, 0.0, 0.24 * env, 0.55 * plunge);
+            if (plunge > 0.24) setWater = true;
+            break;
+          }
+          case OP_FLOWER_POPUP: {
+            // Positive transpressional flower-structure strike-slip pop-up massif with symmetric stepped oblique fault splays
+            const ax = rx < 0 ? -rx : rx;
+            const coreU = (0.24 - ax) * 16.0;
+            const wingU = (0.58 - ax) * 14.0;
+            const core = 0.5 + 0.5 * (coreU / (1.0 + (coreU < 0 ? -coreU : coreU)));
+            const wing = 0.5 + 0.5 * (wingU / (1.0 + (wingU < 0 ? -wingU : wingU)));
+            const along = 1.0 - Math.min(1.0, rz * rz * 0.72);
+            dh = ((core * 124.0 + wing * 74.0) * along + (nR - 0.45) * 22.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.36 * env, 0.32 * env, 0.34 * env, 0.0);
+            break;
+          }
+          case OP_TEPUI_TABLE: {
+            // Precambrian quartzite Tepui tabletop fortress: sheer 250m vertical walls, grike-fissured summit & rim waterfall notch!
+            const ang = Math.atan2(rz, rx);
+            const polyEdge = 0.56 + 0.06 * Math.cos(ang * 5.0 + seed);
+            const u = (polyEdge - rClamped) * 26.0;
+            const fortress = 0.5 + 0.5 * (u / (1.0 + (u < 0 ? -u : u)));
+            const grike = Math.sin(rx * 22.0 + nF * 3.0) * Math.sin(rz * 22.0 - nF * 2.5) * 7.5 * fortress;
+            const fallNotch = (1.0 - smoothstep(0.04, 0.14, Math.abs(rx))) * smoothstep(0.28, 0.72, rz) * 58.0;
+            dh = (fortress * 245.0 + grike - fallNotch + (nR - 0.5) * 12.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.16 * env, 0.24 * env, 0.84 * env, 0.45 * (fallNotch > 10.0 ? 1.0 : 0.0));
+            break;
+          }
+          case OP_TUFA_TOWER_BASIN: {
+            // Sunken alkaline lake basin with clusters of emergent calcareous tufa spire towers rising out of the water!
+            const rim = (1.0 / (1.0 + (rClamped - 0.72) * (rClamped - 0.72) * 32.0)) * 56.0;
+            const basin = 1.0 - smoothstep(0.18, 0.66, rClamped);
+            const t1 = 1.0 / (1.0 + ((rx + 0.20) * (rx + 0.20) + (rz + 0.14) * (rz + 0.14)) * 90.0);
+            const t2 = 1.0 / (1.0 + ((rx - 0.18) * (rx - 0.18) + (rz - 0.16) * (rz - 0.16)) * 110.0);
+            const t3 = 1.0 / (1.0 + ((rx - 0.04) * (rx - 0.04) + (rz + 0.24) * (rz + 0.24)) * 130.0);
+            const towers = (t1 + t2 + t3) * 58.0;
+            dh = (rim - basin * 76.0 + towers + (nR - 0.5) * 8.0) * str * env;
+            addLithoTop(lithoRGBA, o4, 0.0, 0.94 * env, 0.26 * env, 0.65 * basin);
+            if (basin > 0.20 && towers < 22.0) setWater = true;
+            break;
+          }
           default: {
             dh = isSaddle
               ? ((rx * rx - rz * rz) * 52.0 * str * env)
@@ -1644,8 +1964,8 @@ export function runContinuousGeologyEngine({
     }
   }
 
-  // Ensure every single one of the 210 processes has active coverage cleanly partitioned into surface vs subterranean!
-  const TOTAL_PROCESSES = GEOLOGY_PROCESS_CATALOG_210.length;
+  // Ensure every single one of the 230 processes has active coverage cleanly partitioned into surface vs subterranean!
+  const TOTAL_PROCESSES = GEOLOGY_PROCESS_CATALOG_230.length;
   const processCellCounts = new Int32Array(TOTAL_PROCESSES + 1);
   for (let i = 0; i < N; i++) {
     const ks = dominantKindId[i];
@@ -1734,7 +2054,8 @@ export function runContinuousGeologyEngine({
   }
 
   const geoState = {
-    catalog: GEOLOGY_PROCESS_CATALOG_210,
+    catalog: GEOLOGY_PROCESS_CATALOG_230,
+    curatedWorldLocations: WORLD_STOCK_LOCATIONS,
     features,
     emergentWaterBasins,
     emergentVaporSites,

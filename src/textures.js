@@ -1,9 +1,37 @@
 import * as THREE from 'three';
 
-const loader = new THREE.TextureLoader();
 const baseCache = new Map();
 const normalBaseCache = new Map();
+const texVariantCache = new Map();
+const normalVariantCache = new Map();
 const materialCache = new Map();
+
+// Shared 1×1 tangent-space flat normal placeholder (0, 0, 1) -> keeps USE_NORMALMAP active
+// from frame 0 so attaching runtime Sobel normal maps NEVER triggers shader recompilation!
+const FLAT_NORMAL_DATA = new Uint8Array([128, 128, 255, 255]);
+const FLAT_NORMAL_TEX = new THREE.DataTexture(FLAT_NORMAL_DATA, 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+FLAT_NORMAL_TEX.colorSpace = THREE.NoColorSpace;
+FLAT_NORMAL_TEX.wrapS = THREE.RepeatWrapping;
+FLAT_NORMAL_TEX.wrapT = THREE.RepeatWrapping;
+FLAT_NORMAL_TEX.generateMipmaps = false;
+FLAT_NORMAL_TEX.minFilter = THREE.NearestFilter;
+FLAT_NORMAL_TEX.magFilter = THREE.NearestFilter;
+FLAT_NORMAL_TEX.needsUpdate = true;
+
+// Priority-ordered throttled PNG loader + off-thread decode + time-budgeted GPU upload queues
+const MAX_CONCURRENT_FETCHES = 6;
+const fetchPending = [];         // { name, url, priority }
+const fetchQueuedNames = new Set();
+const loadedImageMap = new Map(); // name -> HTMLImageElement (already off-thread decoded)
+const readyAlbedoQueue = [];     // { name, priority }
+const readyNormalQueue = [];     // { name, priority }
+const readyProcInitQueue = [];   // THREE.Texture (procedural/canvas textures awaiting initTexture)
+const uploadedTexSet = new WeakSet();
+const baseVariantsByName = new Map(); // name -> Set<THREE.Texture> (distinct wrap variants sharing source)
+const normalVariantsByName = new Map(); // name -> Set<THREE.Texture>
+const texPriorityMap = new Map(); // name -> numeric priority (higher = uploaded first)
+let inFlightFetches = 0;
+let pumpScheduled = false;
 
 // Hero architectural textures that receive runtime 256×256 Sobel Normal Map synthesis
 const NORMAL_STRENGTH = {
@@ -443,6 +471,104 @@ function buildNormalFromImage(img, strength = 1.5) {
 }
 
 const pendingNormalCallbacks = new Map();
+readyProcInitQueue.push(FLAT_NORMAL_TEX);
+
+function getPriority(name) {
+  return texPriorityMap.get(name) || 0;
+}
+
+function recordWrapVariant(map, name, tex) {
+  let slot = map.get(name);
+  if (!slot) {
+    slot = { repeat: null, clamp: null, all: [] };
+    map.set(name, slot);
+  }
+  slot.all.push(tex);
+  if (tex.wrapS === THREE.ClampToEdgeWrapping) {
+    if (!slot.clamp) slot.clamp = tex;
+  } else if (!slot.repeat) {
+    slot.repeat = tex;
+  }
+}
+
+function createSharedSourceVariant(base, name, rx, ry, clamp, rotation) {
+  // Construct directly instead of base.clone() because Texture.clone() increments source.version even when image === null!
+  const tex = new THREE.Texture();
+  tex.source = base.source;
+  tex.version = base.version;
+  tex.colorSpace = base.colorSpace;
+  tex.minFilter = base.minFilter;
+  tex.magFilter = base.magFilter;
+  tex.generateMipmaps = base.generateMipmaps;
+  tex.anisotropy = base.anisotropy;
+  tex.flipY = base.flipY;
+  const wrap = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapS = wrap;
+  tex.wrapT = wrap;
+  tex.repeat.set(rx, ry);
+  if (rotation) {
+    tex.center.set(0.5, 0.5);
+    tex.rotation = rotation;
+  }
+  tex.userData.texName = name;
+  return tex;
+}
+
+function scheduleFetchPump() {
+  if (pumpScheduled) return;
+  pumpScheduled = true;
+  queueMicrotask(() => {
+    pumpScheduled = false;
+    pumpFetchQueue();
+  });
+}
+
+function pumpFetchQueue() {
+  if (typeof Image === 'undefined') return;
+  while (inFlightFetches < MAX_CONCURRENT_FETCHES && fetchPending.length > 0) {
+    // Pick highest-priority pending texture so currently visible rooms & zones load first
+    let bestIdx = 0;
+    let bestPri = getPriority(fetchPending[0].name);
+    for (let i = 1; i < fetchPending.length; i++) {
+      const p = getPriority(fetchPending[i].name);
+      if (p > bestPri) {
+        bestPri = p;
+        bestIdx = i;
+      }
+    }
+    const item = fetchPending.splice(bestIdx, 1)[0];
+    inFlightFetches++;
+
+    const img = new Image();
+    img.decoding = 'async';
+    let settled = false;
+    const finishError = () => {
+      if (settled) return;
+      settled = true;
+      inFlightFetches = Math.max(0, inFlightFetches - 1);
+      pendingNormalCallbacks.delete(item.name);
+      pumpFetchQueue();
+    };
+    const finishReady = () => {
+      if (settled) return;
+      settled = true;
+      inFlightFetches = Math.max(0, inFlightFetches - 1);
+      loadedImageMap.set(item.name, img);
+      readyAlbedoQueue.push(item.name);
+      pumpFetchQueue();
+    };
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img.decode().then(finishReady, finishReady);
+      } else {
+        finishReady();
+      }
+    };
+    img.onerror = finishError;
+    img.src = item.url;
+  }
+}
 
 function ensureBaseTextures(name) {
   let base = baseCache.get(name);
@@ -451,91 +577,265 @@ function ensureBaseTextures(name) {
     if (procCanvas) {
       base = new THREE.CanvasTexture(procCanvas);
       base.colorSpace = THREE.SRGBColorSpace;
+      base.wrapS = THREE.RepeatWrapping;
+      base.wrapT = THREE.RepeatWrapping;
       base.minFilter = THREE.LinearMipmapLinearFilter;
       base.anisotropy = 4;
       base.needsUpdate = true;
+      base.userData.texName = name;
       baseCache.set(name, base);
+      recordWrapVariant(baseVariantsByName, name, base);
+      readyProcInitQueue.push(base);
       if (NORMAL_STRENGTH[name]) {
         try {
           const nBase = buildNormalFromImage(procCanvas, NORMAL_STRENGTH[name]);
+          nBase.userData.texName = name;
           normalBaseCache.set(name, nBase);
+          recordWrapVariant(normalVariantsByName, name, nBase);
+          readyProcInitQueue.push(nBase);
         } catch (_) {}
       }
       return base;
     }
-    const url = `./textures/${name}.png`;
-    base = loader.load(
-      url,
-      (loadedTex) => {
-        if (NORMAL_STRENGTH[name] && loadedTex.image) {
-          try {
-            const nBase = buildNormalFromImage(loadedTex.image, NORMAL_STRENGTH[name]);
-            normalBaseCache.set(name, nBase);
-            const cbs = pendingNormalCallbacks.get(name);
-            if (cbs) {
-              cbs.forEach((cb) => cb(nBase));
-              pendingNormalCallbacks.delete(name);
-            }
-          } catch (_) {
-            pendingNormalCallbacks.delete(name);
-          }
-        }
-      },
-      undefined,
-      () => {
-        // Release pending material callbacks on load error to prevent memory leaks
-        pendingNormalCallbacks.delete(name);
-      },
-    );
+
+    // Create empty THREE.Texture (source.data === null -> Three.js binds safe 1×1 default until decoded & committed).
+    // IMPORTANT: Never call tex.needsUpdate = true before the real HTMLImageElement arrives!
+    base = new THREE.Texture();
     base.colorSpace = THREE.SRGBColorSpace;
+    base.wrapS = THREE.RepeatWrapping;
+    base.wrapT = THREE.RepeatWrapping;
     base.minFilter = THREE.LinearMipmapLinearFilter;
+    base.magFilter = THREE.LinearFilter;
+    base.generateMipmaps = true;
     base.anisotropy = 4;
+    base.userData.texName = name;
     baseCache.set(name, base);
+    recordWrapVariant(baseVariantsByName, name, base);
+
+    if (!fetchQueuedNames.has(name)) {
+      fetchQueuedNames.add(name);
+      fetchPending.push({ name, url: `./textures/${name}.png` });
+      scheduleFetchPump();
+    }
   }
   return base;
 }
 
 export function loadTex(name, repeatX = 1, repeatY = 1, options = {}) {
   const base = ensureBaseTextures(name);
-  const tex = base.clone();
-  tex.needsUpdate = true;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.anisotropy = 4;
-  const wrap = options.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.wrapS = wrap;
-  tex.wrapT = wrap;
-  tex.repeat.set(repeatX, repeatY);
-  if (options.rotation) {
-    tex.center.set(0.5, 0.5);
-    tex.rotation = options.rotation;
+  const clamp = Boolean(options.clamp);
+  const rotation = Number.isFinite(options.rotation) ? options.rotation : 0;
+  const rx = Number.isFinite(repeatX) ? repeatX : 1;
+  const ry = Number.isFinite(repeatY) ? repeatY : 1;
+
+  // Canonical (1,1) repeat texture shares base directly -> ZERO redundant clones or duplicate uploads!
+  if (!clamp && rotation === 0 && rx === 1 && ry === 1) {
+    return base;
+  }
+
+  const vKey = `${name}|${rx}|${ry}|${clamp ? 1 : 0}|${rotation}`;
+  let tex = texVariantCache.get(vKey);
+  if (tex) return tex;
+
+  tex = createSharedSourceVariant(base, name, rx, ry, clamp, rotation);
+  texVariantCache.set(vKey, tex);
+  recordWrapVariant(baseVariantsByName, name, tex);
+  if (base.image && clamp && !uploadedTexSet.has(tex)) {
+    readyProcInitQueue.push(tex);
   }
   return tex;
+}
+
+function getNormalVariant(nBase, name, rx, ry, clamp, rotation) {
+  if (!clamp && rotation === 0 && rx === 1 && ry === 1) {
+    return nBase;
+  }
+  const vKey = `${name}|${rx}|${ry}|${clamp ? 1 : 0}|${rotation}`;
+  let nt = normalVariantCache.get(vKey);
+  if (nt) return nt;
+
+  nt = createSharedSourceVariant(nBase, name, rx, ry, clamp, rotation);
+  normalVariantCache.set(vKey, nt);
+  recordWrapVariant(normalVariantsByName, name, nt);
+  return nt;
 }
 
 export function attachNormalMap(mat, name, rx, ry, clamp, rotation = 0) {
   if (!NORMAL_STRENGTH[name]) return;
   const apply = (nBase) => {
-    const nt = nBase.clone();
-    nt.needsUpdate = true;
-    const wrap = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-    nt.wrapS = wrap;
-    nt.wrapT = wrap;
-    nt.repeat.set(rx, ry);
-    if (rotation) {
-      nt.center.set(0.5, 0.5);
-      nt.rotation = rotation;
-    }
+    const nt = getNormalVariant(nBase, name, rx, ry, clamp, rotation);
+    const hadNormalMap = Boolean(mat.normalMap);
     mat.normalMap = nt;
-    mat.normalScale = new THREE.Vector2(0.72, 0.72);
-    mat.needsUpdate = true;
+    if (!mat.normalScale) mat.normalScale = new THREE.Vector2(0.72, 0.72);
+    else mat.normalScale.set(0.72, 0.72);
+    // Only mark material for shader recompile if USE_NORMALMAP was not already enabled!
+    if (!hadNormalMap) mat.needsUpdate = true;
   };
   const existing = normalBaseCache.get(name);
-  if (existing) apply(existing);
-  else {
+  if (existing) {
+    apply(existing);
+  } else {
+    // Immediately attach 1×1 flat tangent normal placeholder so USE_NORMALMAP compiles ONCE on frame 0
+    // and swapping in the real Sobel normal map later NEVER stalls with shader recompilation!
+    mat.normalMap = FLAT_NORMAL_TEX;
+    if (!mat.normalScale) mat.normalScale = new THREE.Vector2(0.72, 0.72);
+    else mat.normalScale.set(0.72, 0.72);
     if (!pendingNormalCallbacks.has(name)) pendingNormalCallbacks.set(name, []);
     pendingNormalCallbacks.get(name).push(apply);
   }
+}
+
+export function prioritizeTextureName(name, priority = 10) {
+  if (!name) return;
+  const cur = texPriorityMap.get(name) || 0;
+  if (priority > cur) texPriorityMap.set(name, priority);
+}
+
+export function prioritizeTexturesForObject(root, priority = 10) {
+  if (!root || typeof root.traverse !== 'function') return;
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m) continue;
+      const tName = m.map?.userData?.texName || m.userData?.batchTex?.name;
+      if (tName) prioritizeTextureName(tName, priority);
+    }
+  });
+}
+
+export function registerStaticTextureForPreload(tex) {
+  if (!tex || uploadedTexSet.has(tex)) return;
+  if (tex.image || tex.isDataTexture) {
+    readyProcInitQueue.push(tex);
+  }
+}
+
+function popHighestPriorityName(queue) {
+  if (queue.length === 0) return null;
+  let bestIdx = 0;
+  let bestPri = getPriority(queue[0]);
+  for (let i = 1; i < queue.length; i++) {
+    const p = getPriority(queue[i]);
+    if (p > bestPri) {
+      bestPri = p;
+      bestIdx = i;
+    }
+  }
+  return queue.splice(bestIdx, 1)[0];
+}
+
+function safeInitTex(renderer, tex) {
+  if (!renderer || !tex || uploadedTexSet.has(tex)) return;
+  if (!tex.isDataTexture && !tex.image) return;
+  try {
+    renderer.initTexture(tex);
+    uploadedTexSet.add(tex);
+  } catch (_) {}
+}
+
+/**
+ * Time-budgeted incremental GPU texture uploader & Sobel normal synthesizer.
+ * Prevents frame freezes caused by uploading 20–60 textures at once when turning or walking into new areas!
+ */
+export function flushTextureUploadQueue(renderer, { budgetMs = 1.4, maxTextures = 2, maxNormals = 1, maxProc = 4 } = {}) {
+  if (!renderer || typeof renderer.initTexture !== 'function') return 0;
+  const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const deadline = tStart + Math.max(0.4, budgetMs);
+  let workDone = 0;
+
+  // 1. Pre-upload procedural / static canvas textures (e.g., FLAT_NORMAL_TEX, procedural steel, signage)
+  let procUploaded = 0;
+  while (readyProcInitQueue.length > 0 && procUploaded < maxProc) {
+    const tex = readyProcInitQueue.shift();
+    if (!tex || uploadedTexSet.has(tex)) continue;
+    safeInitTex(renderer, tex);
+    procUploaded++;
+    workDone++;
+    if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) return workDone;
+  }
+
+  // 2. Commit off-thread decoded PNG albedo textures in priority order (strictly <= maxTextures/frame!)
+  let albedoUploaded = 0;
+  while (readyAlbedoQueue.length > 0 && albedoUploaded < maxTextures) {
+    const name = popHighestPriorityName(readyAlbedoQueue);
+    if (!name) break;
+    const base = baseCache.get(name);
+    const img = loadedImageMap.get(name);
+    if (!base || !img) continue;
+
+    base.image = img;
+    base.needsUpdate = true;
+
+    // Sync all repeat/clamp variants to base.version without re-bumping source.version,
+    // then upload base (repeat) and at most one clamp variant sharing this source!
+    const variants = baseVariantsByName.get(name);
+    if (variants) {
+      for (let vi = 0; vi < variants.all.length; vi++) {
+        variants.all[vi].version = base.version;
+      }
+      if (variants.repeat) safeInitTex(renderer, variants.repeat);
+      if (variants.clamp && variants.clamp !== variants.repeat) safeInitTex(renderer, variants.clamp);
+    } else {
+      safeInitTex(renderer, base);
+    }
+
+    // Queue Sobel normal map synthesis separately so normal generation never stacks on the same frame budget
+    if (NORMAL_STRENGTH[name] && !normalBaseCache.has(name)) {
+      readyNormalQueue.push(name);
+    } else {
+      loadedImageMap.delete(name);
+    }
+    albedoUploaded++;
+    workDone++;
+    if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) return workDone;
+  }
+
+  // 3. Synthesize & GPU-upload Sobel normal maps incrementally (ZERO shader recompilation!)
+  let normalsBuilt = 0;
+  while (readyNormalQueue.length > 0 && normalsBuilt < maxNormals) {
+    const name = popHighestPriorityName(readyNormalQueue);
+    if (!name) break;
+    const img = loadedImageMap.get(name);
+    loadedImageMap.delete(name);
+    if (!img || !NORMAL_STRENGTH[name]) continue;
+    try {
+      const nBase = buildNormalFromImage(img, NORMAL_STRENGTH[name]);
+      nBase.userData.texName = name;
+      normalBaseCache.set(name, nBase);
+      recordWrapVariant(normalVariantsByName, name, nBase);
+      safeInitTex(renderer, nBase);
+
+      const cbs = pendingNormalCallbacks.get(name);
+      if (cbs) {
+        for (let i = 0; i < cbs.length; i++) cbs[i](nBase);
+        pendingNormalCallbacks.delete(name);
+      }
+      const nVars = normalVariantsByName.get(name);
+      if (nVars && nVars.clamp && nVars.clamp !== nBase) {
+        safeInitTex(renderer, nVars.clamp);
+      }
+      normalsBuilt++;
+      workDone++;
+    } catch (_) {
+      pendingNormalCallbacks.delete(name);
+    }
+    if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) break;
+  }
+
+  return workDone;
+}
+
+export function getTextureQueueStats() {
+  return {
+    pendingFetch: fetchPending.length,
+    inFlight: inFlightFetches,
+    readyAlbedo: readyAlbedoQueue.length,
+    readyNormal: readyNormalQueue.length,
+    readyProc: readyProcInitQueue.length,
+    totalPending: fetchPending.length + inFlightFetches + readyAlbedoQueue.length + readyNormalQueue.length + readyProcInitQueue.length,
+  };
 }
 
 export const TILE_SCALE = {

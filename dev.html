@@ -118,10 +118,31 @@
         </label>
 
         <label class="setting-row setting-toggle">
+          <div class="setting-title-col">
+            <span>ジェット飛行許可</span>
+            <small>車(2基) / 大型RV(4基) / 超大型(6基)</small>
+          </div>
+          <input id="toggle-jet-flight" type="checkbox" />
+          <span class="switch-track"></span>
+        </label>
+
+        <label class="setting-row setting-toggle">
           <span>嵐</span>
           <input id="toggle-storm" type="checkbox" />
           <span class="switch-track"></span>
         </label>
+
+        <div class="setting-nf-box">
+          <label class="setting-row setting-toggle">
+            <div class="setting-title-col">
+              <span>null fire</span>
+              <small>上空3000m突如出現・最大400km/h</small>
+            </div>
+            <input id="toggle-nullfire" type="checkbox" checked />
+            <span class="switch-track"></span>
+          </label>
+          <button id="btn-nullfire-spawn" class="setting-action-btn setting-action-crimson" type="button">上空3000mに即時出現</button>
+        </div>
 
         <label class="setting-row setting-toggle">
           <span>ライト</span>
@@ -154,6 +175,22 @@
             <button id="btn-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-ai-weights" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>BIO-WALKER G4 NPC (3体)</span>
+              <small id="npc-ai-meta">内蔵 BIO-WALKER 基盤</small>
+            </div>
+            <span id="npc-ai-badge" class="ai-badge">BIOMECH</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">Colab G4</a>
+            <button id="btn-npc-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
+            <button id="btn-npc-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-npc-ai-weights" type="file" accept=".json,application/json" class="hidden" />
           </div>
         </div>
 
@@ -210,6 +247,38 @@
       </div>
     </aside>
 
+    <!-- Paranormal Entity 「null fire」 Active Threat HUD (Hidden While Dormant) -->
+    <div id="nullfire-damage-fx" class="nullfire-damage-fx" aria-hidden="true"></div>
+    <div id="nullfire-pointer" class="nullfire-pointer hidden" aria-hidden="true">
+      <span id="nf-pointer-arrow" class="nf-pointer-arrow">▲</span>
+      <span id="nf-pointer-dist" class="nf-pointer-dist">3000m</span>
+    </div>
+    <aside id="nullfire-hud" class="nullfire-hud hidden" role="status" aria-label="null fire 警戒表示">
+      <span class="nf-oval-icon" aria-hidden="true"></span>
+      <strong class="nf-title">null fire</strong>
+      <span class="nf-sep">|</span>
+      <span class="nf-metric"><strong id="nf-dist-val">3000</strong>m</span>
+      <span class="nf-metric">ALT <strong id="nf-alt-val">+3000</strong>m</span>
+      <span class="nf-metric"><strong id="nf-speed-val">0</strong>km/h</span>
+      <span class="nf-sep">|</span>
+      <span class="nf-hp-group" aria-label="耐久（2発で死亡）">
+        <span id="nf-hp-1" class="nf-hp-pip"></span>
+        <span id="nf-hp-2" class="nf-hp-pip"></span>
+      </span>
+    </aside>
+
+    <!-- Player Death & Respawn Overlay (Triggered on 2nd Bullet Hit from null fire) -->
+    <section id="nullfire-death-overlay" class="nullfire-death-overlay hidden" role="dialog" aria-modal="true" aria-label="死亡画面" aria-hidden="true">
+      <div class="nf-death-card">
+        <div class="nf-death-emblem" aria-hidden="true"></div>
+        <h2 class="nf-death-title">YOU DIED</h2>
+        <p class="nf-death-sub">超常物体「null fire」の銃弾により死亡（被弾 2/2）</p>
+        <p id="nf-death-stats" class="nf-death-stats"></p>
+        <p class="nf-death-omen">復活しても、再び上空 3,000m に突如現れることがある…</p>
+        <button id="btn-nullfire-respawn" class="nf-respawn-btn" type="button">復活する</button>
+      </div>
+    </section>
+
     <!-- Minimal Driving, K-11 Flight & null force Control Bar -->
     <div id="drive-hud" class="drive-hud-bar hidden" aria-label="運転・操縦操作">
       <div id="k11-flight-controls" class="k11-flight-controls hidden">
@@ -232,13 +301,25 @@
           <span class="nf-orb-dot nf-orb-dot-sm" aria-hidden="true"></span>
           <span id="nf-phase-val" class="nf-phase-tag">自動上昇 → 2,000m</span>
           <span class="tele-sep">|</span>
-          <span class="tele-item">ALT <strong id="nf-alt-val">0</strong>m</span>
+          <span class="tele-item">ALT <strong id="nforce-alt-val">0</strong>m</span>
           <span id="nf-eta-sep" class="tele-sep hidden">|</span>
           <span id="nf-eta-val" class="tele-item hidden"></span>
         </div>
         <button id="btn-nf-dest" class="drive-action-btn drive-action-nf" type="button">絶景選択</button>
         <button id="btn-nf-orbit" class="drive-action-btn drive-action-nf hidden" type="button">周回展望</button>
         <button id="btn-nf-land" class="drive-action-btn drive-action-nf" type="button">着陸</button>
+      </div>
+      <div id="veh-jet-controls" class="k11-flight-controls hidden">
+        <button id="btn-drive-jet-perm" class="drive-action-btn drive-action-jet" type="button">ジェット許可</button>
+        <div id="veh-jet-flight-pad" class="k11-flight-controls hidden">
+          <div class="drive-tele-pill" aria-label="ジェット高度">
+            <span class="tele-item">JET <strong id="veh-jet-count-val">2</strong>基</span>
+            <span class="tele-sep">|</span>
+            <span class="tele-item">ALT <strong id="veh-jet-alt-val">0</strong>m</span>
+          </div>
+          <button id="btn-veh-jet-up" class="drive-action-btn drive-action-jet" type="button">上昇</button>
+          <button id="btn-veh-jet-down" class="drive-action-btn drive-action-jet" type="button">降下</button>
+        </div>
       </div>
       <button id="btn-drive-auto" class="drive-action-btn" type="button">自動運転</button>
       <button id="btn-drive-cam" class="drive-action-btn" type="button">視点</button>

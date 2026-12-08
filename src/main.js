@@ -24,7 +24,10 @@ const toggleSm11s = document.getElementById('toggle-sm11s');
 const selectWeather = document.getElementById('select-weather');
 const weatherMetaEl = document.getElementById('weather-meta');
 const toggleAutoWeather = document.getElementById('toggle-auto-weather');
+const toggleJetFlight = document.getElementById('toggle-jet-flight');
 const toggleStorm = document.getElementById('toggle-storm');
+const toggleNullFire = document.getElementById('toggle-nullfire');
+const btnNullFireSpawn = document.getElementById('btn-nullfire-spawn');
 const toggleLight = document.getElementById('toggle-light');
 const toggleAudio = document.getElementById('toggle-audio');
 const togglePerfCb = document.getElementById('toggle-perf');
@@ -38,11 +41,29 @@ const apexAiBadgeEl = document.getElementById('apex-ai-badge');
 const btnAiImport = document.getElementById('btn-ai-import');
 const btnAiReset = document.getElementById('btn-ai-reset');
 const inputAiWeights = document.getElementById('input-ai-weights');
+const npcAiMetaEl = document.getElementById('npc-ai-meta');
+const npcAiBadgeEl = document.getElementById('npc-ai-badge');
+const btnNpcAiImport = document.getElementById('btn-npc-ai-import');
+const btnNpcAiReset = document.getElementById('btn-npc-ai-reset');
+const inputNpcAiWeights = document.getElementById('input-npc-ai-weights');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
 
 const statusToastEl = document.getElementById('status-toast');
+const nullFireDamageFx = document.getElementById('nullfire-damage-fx');
+const nullFirePointer = document.getElementById('nullfire-pointer');
+const nfPointerArrow = document.getElementById('nf-pointer-arrow');
+const nfPointerDist = document.getElementById('nf-pointer-dist');
+const nullFireHud = document.getElementById('nullfire-hud');
+const nfDistVal = document.getElementById('nf-dist-val');
+const nfAltVal = document.getElementById('nf-alt-val');
+const nfSpeedVal = document.getElementById('nf-speed-val');
+const nfHp1 = document.getElementById('nf-hp-1');
+const nfHp2 = document.getElementById('nf-hp-2');
+const nullFireDeathOverlay = document.getElementById('nullfire-death-overlay');
+const nfDeathStats = document.getElementById('nf-death-stats');
+const btnNullFireRespawn = document.getElementById('btn-nullfire-respawn');
 const driveHudEl = document.getElementById('drive-hud');
 const driveSpeedPillEl = document.getElementById('drive-speed-pill');
 const driveSpeedValEl = document.getElementById('drive-speed-val');
@@ -59,10 +80,9 @@ const btnK11Silo = document.getElementById('btn-k11-silo');
 const btnK11Refuel = document.getElementById('btn-k11-refuel');
 const btnK11CallRv = document.getElementById('btn-k11-call-rv');
 const btnK11CallArmor = document.getElementById('btn-k11-call-armor');
-
 const nfFlightControls = document.getElementById('nf-flight-controls');
 const nfPhaseValEl = document.getElementById('nf-phase-val');
-const nfAltValEl = document.getElementById('nf-alt-val');
+const nfAltValEl = document.getElementById('nforce-alt-val');
 const nfEtaSepEl = document.getElementById('nf-eta-sep');
 const nfEtaValEl = document.getElementById('nf-eta-val');
 const btnNfDest = document.getElementById('btn-nf-dest');
@@ -82,6 +102,13 @@ const btnNfGuideNext = document.getElementById('btn-nf-guide-next');
 const btnNfGuideOrbit = document.getElementById('btn-nf-guide-orbit');
 const btnNfGuideLand = document.getElementById('btn-nf-guide-land');
 
+const vehJetControls = document.getElementById('veh-jet-controls');
+const btnDriveJetPerm = document.getElementById('btn-drive-jet-perm');
+const vehJetFlightPad = document.getElementById('veh-jet-flight-pad');
+const vehJetCountValEl = document.getElementById('veh-jet-count-val');
+const vehJetAltValEl = document.getElementById('veh-jet-alt-val');
+const btnVehJetUp = document.getElementById('btn-veh-jet-up');
+const btnVehJetDown = document.getElementById('btn-veh-jet-down');
 const autopilotStopChip = document.getElementById('autopilot-stop-chip');
 const autopilotStopLabel = document.getElementById('autopilot-stop-label');
 
@@ -104,8 +131,12 @@ let nfActiveCategory = 'all';
 let nfLastState = null;
 let perfVisible = false;
 let isDriving = false;
+let isPlayerDead = false;
+let deathShownAtMs = 0;
+let hitFlashTimer = null;
+let lastNullFireState = null;
 let hasActiveAutopilot = false;
-let selectedAutopilotVehicle = 'camper'; // 'camper' | 'armor' | 'k11' | 'null_force'
+let selectedAutopilotVehicle = 'camper'; // 'kei' | 'camper' | 'armor' | 'k11' | 'null_force'
 let terrenoMap2d = null;
 let toastTimer = null;
 let lastPose = { floor: HOUSE.spawnFloor, sheetIndex: 4, floorCode: '1F', x: 1.62, z: 6.25, yaw: Math.PI, todId: 'day', dx: 0, dz: 1 };
@@ -127,8 +158,13 @@ function releaseClimbHold() {
   }
   if (btnK11Up) btnK11Up.classList.remove('active');
   if (btnK11Down) btnK11Down.classList.remove('active');
+  if (btnVehJetUp) btnVehJetUp.classList.remove('active');
+  if (btnVehJetDown) btnVehJetDown.classList.remove('active');
   if (explorer && typeof explorer.setK11ClimbInput === 'function') {
     explorer.setK11ClimbInput(0);
+  }
+  if (explorer && typeof explorer.setVehicleJetClimbInput === 'function') {
+    explorer.setVehicleJetClimbInput(0);
   }
 }
 
@@ -178,7 +214,7 @@ function showStatusToast(message, kind = 'info') {
 }
 
 function setSelectedAutopilotVehicle(v) {
-  selectedAutopilotVehicle = (v === 'armor' || v === 'k11' || v === 'null_force') ? v : 'camper';
+  selectedAutopilotVehicle = (v === 'kei' || v === 'armor' || v === 'k11' || v === 'null_force') ? v : 'camper';
   if (explorer && explorer.setSelectedAutopilotVehicle) {
     explorer.setSelectedAutopilotVehicle(selectedAutopilotVehicle);
   }
@@ -310,6 +346,10 @@ function ensureMap2D() {
       playUi('ui_toggle');
       setSelectedAutopilotVehicle(vehKey);
     },
+    onToggleJetFlight: (enabled) => {
+      playUi('ui_toggle');
+      applyJetFlight(enabled, false);
+    },
     onSelectDynamicTarget: (kind, vehKey) => {
       if (!explorer || !kind) return;
       playUi('waypoint_set');
@@ -322,10 +362,10 @@ function ensureMap2D() {
       const key = vehKey || selectedAutopilotVehicle;
       explorer.startCamperAutopilotTo(key, wx, wz, 'custom');
     },
-    onCancelAutopilot: () => {
+    onCancelAutopilot: (vehKey) => {
       if (!explorer) return;
       playUi('ui_toggle');
-      explorer.cancelAutopilot();
+      explorer.cancelAutopilot(vehKey || null);
       if (terrenoMap2d && lastPose) requestAnimationFrame(() => terrenoMap2d.render(lastPose));
     },
     onZoomTick: (zoomIn) => {
@@ -334,11 +374,14 @@ function ensureMap2D() {
   });
   terrenoMap2d.mount(terreno2dPanel);
   terrenoMap2d.setSelectedVehicle(selectedAutopilotVehicle);
+  if (terrenoMap2d.setJetPermitted && explorer && typeof explorer.isJetFlightPermitted === 'function') {
+    terrenoMap2d.setJetPermitted(explorer.isJetFlightPermitted());
+  }
   return terrenoMap2d;
 }
 
 function syncGameplayOverlayVisibility() {
-  const hideGameplay = mapVisible;
+  const hideGameplay = mapVisible || isPlayerDead;
   if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
   if (touchLayerEl) touchLayerEl.classList.toggle('hidden', hideGameplay);
   if (reticleEl) reticleEl.classList.toggle('hidden', hideGameplay);
@@ -347,11 +390,111 @@ function syncGameplayOverlayVisibility() {
     if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
     if (driveHudEl) driveHudEl.classList.add('hidden');
     if (autopilotStopChip) autopilotStopChip.classList.add('hidden');
+    if (nullFireHud) nullFireHud.classList.add('hidden');
+    if (nullFirePointer) nullFirePointer.classList.add('hidden');
   } else {
     if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
     if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
+    if (lastNullFireState) renderNullFireUI(lastNullFireState);
   }
+}
+
+function triggerNullFireHitFlash() {
+  if (!nullFireDamageFx) return;
+  nullFireDamageFx.classList.add('nf-hit-flash');
+  if (hitFlashTimer) clearTimeout(hitFlashTimer);
+  hitFlashTimer = setTimeout(() => {
+    nullFireDamageFx.classList.remove('nf-hit-flash');
+    hitFlashTimer = null;
+  }, 240);
+}
+
+function renderNullFireUI(st) {
+  lastNullFireState = st || null;
+  const active = Boolean(st && st.active);
+  const showHud = active && !mapVisible && !isPlayerDead;
+
+  if (nullFireHud) {
+    nullFireHud.classList.toggle('hidden', !showHud);
+    if (showHud) {
+      nullFireHud.classList.toggle('nf-charging', Boolean(st.charging));
+      const d = Number.isFinite(st.distM) ? Math.round(st.distM) : 0;
+      const alt = Number.isFinite(st.altAbovePlayerM) ? Math.round(st.altAbovePlayerM) : 0;
+      const spd = Number.isFinite(st.speedKmh) ? Math.round(st.speedKmh) : 0;
+      if (nfDistVal) nfDistVal.textContent = String(d);
+      if (nfAltVal) nfAltVal.textContent = alt >= 0 ? `+${alt}` : String(alt);
+      if (nfSpeedVal) nfSpeedVal.textContent = String(spd);
+      const hp = Number.isFinite(st.hpRemaining) ? st.hpRemaining : 2;
+      if (nfHp1) nfHp1.classList.toggle('lost', hp < 1);
+      if (nfHp2) nfHp2.classList.toggle('lost', hp < 2);
+    }
+  }
+
+  if (nullFireDamageFx) {
+    const critical = active && !isPlayerDead && Number.isFinite(st.hpRemaining) && st.hpRemaining === 1;
+    nullFireDamageFx.classList.toggle('nf-critical', critical);
+    nullFireDamageFx.classList.toggle('nf-charge-lock', showHud && Boolean(st.charging));
+  }
+
+  if (nullFirePointer) {
+    const scr = st?.screen;
+    const showPtr = showHud && Boolean(scr && !scr.onScreen);
+    nullFirePointer.classList.toggle('hidden', !showPtr);
+    if (showPtr) {
+      nullFirePointer.classList.toggle('nf-charging', Boolean(st.charging));
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const rx = Math.max(60, Math.min(vw * 0.42, vw * 0.5 - 48));
+      const ry = Math.max(50, Math.min(vh * 0.36, vh * 0.5 - 66));
+      const px = vw * 0.5 + (scr.nx || 0) * rx;
+      const py = vh * 0.5 - (scr.ny || 0) * ry;
+      nullFirePointer.style.left = `${px.toFixed(1)}px`;
+      nullFirePointer.style.top = `${py.toFixed(1)}px`;
+      if (nfPointerArrow) {
+        const rotRad = (scr.angleRad || 0) + Math.PI * 0.5;
+        nfPointerArrow.style.transform = `rotate(${rotRad.toFixed(3)}rad)`;
+      }
+      if (nfPointerDist) {
+        const d = Number.isFinite(st.distM) ? st.distM : 0;
+        nfPointerDist.textContent = d >= 1000 ? `${(d / 1000).toFixed(1)}km` : `${Math.round(d)}m`;
+      }
+    }
+  }
+}
+
+function showNullFireDeath(st) {
+  isPlayerDead = true;
+  deathShownAtMs = performance.now();
+  releaseAllTouchInputs();
+  exitPointerLockSafe();
+  if (settingsVisible) toggleSettings(false);
+  if (mapVisible) toggleMap(false);
+  triggerNullFireHitFlash();
+  if (nfDeathStats && st) {
+    const sec = Math.max(1, Math.round(st.encounterElapsed || 0));
+    const maxKmh = Math.round(st.maxReachedKmh || st.speedKmh || 0);
+    const dodged = st.shotsDodged || 0;
+    const deaths = st.deathCount || 1;
+    nfDeathStats.textContent = `追跡 ${sec}秒 • 最高 ${maxKmh} km/h • 回避 ${dodged}発 • 死亡 ${deaths}回`;
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.remove('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'false');
+  }
+  syncGameplayOverlayVisibility();
+}
+
+function hideNullFireDeath() {
+  isPlayerDead = false;
+  if (nullFireDamageFx) {
+    nullFireDamageFx.classList.remove('nf-hit-flash', 'nf-critical', 'nf-charge-lock');
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.add('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'true');
+  }
+  syncGameplayOverlayVisibility();
 }
 
 function toggleSettings(force = null) {
@@ -507,6 +650,8 @@ function toggleMap(force = null) {
         setSelectedAutopilotVehicle('k11');
       } else if (explorer.drivingVehicle === 'armor' || explorer.activeBuilding === 'armor') {
         setSelectedAutopilotVehicle('armor');
+      } else if (explorer.drivingVehicle === 'kei' || explorer.activeBuilding === 'kei') {
+        setSelectedAutopilotVehicle('kei');
       } else if (explorer.drivingVehicle === 'camper' || explorer.activeBuilding === 'camper') {
         setSelectedAutopilotVehicle('camper');
       }
@@ -572,7 +717,8 @@ function updateDriveHUD(driving, state = {}) {
   hasActiveAutopilot = Boolean(state.autopilotActive);
   const isK11 = isDriving && state.vehicle === 'k11';
   const isNullForce = isDriving && state.vehicle === 'null_force';
-  if (!isK11 && activeClimbPointerId !== null) {
+  const isGroundCar = isDriving && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor');
+  if (!isK11 && !isGroundCar && activeClimbPointerId !== null) {
     releaseClimbHold();
   }
   if (!isNullForce) {
@@ -591,6 +737,7 @@ function updateDriveHUD(driving, state = {}) {
   }
   if (k11FlightControls) k11FlightControls.classList.toggle('hidden', !isK11);
   if (nfFlightControls) nfFlightControls.classList.toggle('hidden', !isNullForce);
+  if (vehJetControls) vehJetControls.classList.toggle('hidden', !isGroundCar);
   if (driveSpeedPillEl) {
     driveSpeedPillEl.classList.toggle('nf-hyper', isNullForce && (state.speedKmh ?? 0) >= 350);
   }
@@ -636,9 +783,21 @@ function updateDriveHUD(driving, state = {}) {
       if (k11WindValEl) k11WindValEl.textContent = String(state.windKmh ?? 0);
       if (btnK11Silo) btnK11Silo.classList.toggle('hidden', !state.nearSilo);
       if (btnK11Refuel) btnK11Refuel.classList.toggle('hidden', !state.canRefuel);
+    } else if (isGroundCar) {
+      const jetPerm = Boolean(state.jetPermitted);
+      const jetAct = Boolean(state.jetActive);
+      if (btnDriveJetPerm) {
+        btnDriveJetPerm.classList.toggle('active', jetPerm || jetAct);
+        btnDriveJetPerm.textContent = jetAct ? '✈ ジェット飛行中' : (jetPerm ? '✈ ジェット許可ON' : '✈ ジェット許可');
+      }
+      if (vehJetFlightPad) {
+        vehJetFlightPad.classList.toggle('hidden', !jetPerm && !jetAct);
+      }
+      if (vehJetCountValEl) vehJetCountValEl.textContent = String(state.jetCount ?? (state.vehicle === 'armor' ? 6 : (state.vehicle === 'kei' ? 2 : 4)));
+      if (vehJetAltValEl) vehJetAltValEl.textContent = String(state.jetAltAgl ?? 0);
     }
     if (btnDriveAuto) {
-      const canAuto = state.canAutopilot !== false && (state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
+      const canAuto = state.canAutopilot !== false && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
       btnDriveAuto.classList.toggle('hidden', !canAuto);
       btnDriveAuto.classList.toggle('active', Boolean(state.autopilotActive));
       btnDriveAuto.textContent = state.autopilotActive ? (isK11 ? '自動航行ON' : '自動ON') : (isK11 ? '自動航行' : '自動運転');
@@ -657,12 +816,15 @@ function updateDriveHUD(driving, state = {}) {
     if (toggleLight) toggleLight.checked = Boolean(state.headlightsOn);
   } else {
     if (autopilotStopLabel && hasActiveAutopilot) {
+      const autoCount = [state.autopilotKei, state.autopilotCamper, state.autopilotArmor, state.autopilotK11].filter(Boolean).length;
       if (state.ridingAutopilot === 'k11') autopilotStopLabel.textContent = 'K-11 自動飛行中（乗船中）・停止';
       else if (state.ridingAutopilot === 'armor') autopilotStopLabel.textContent = 'ARMOR-155 自動走行中（乗車中）・停止';
       else if (state.ridingAutopilot === 'camper') autopilotStopLabel.textContent = 'キャンピングカー自動走行中（乗車中）・停止';
+      else if (state.ridingAutopilot === 'kei') autopilotStopLabel.textContent = 'KEI-340 自動走行中（乗車中）・停止';
+      else if (autoCount >= 2) autopilotStopLabel.textContent = '複数車両 自動運行中・停止';
       else if (state.autopilotK11) autopilotStopLabel.textContent = 'K-11 自動飛行中・停止';
-      else if (state.autopilotArmor && state.autopilotCamper) autopilotStopLabel.textContent = '複数車両 自動走行中・停止';
       else if (state.autopilotArmor) autopilotStopLabel.textContent = 'ARMOR-155 自動走行中・停止';
+      else if (state.autopilotKei) autopilotStopLabel.textContent = 'KEI-340 自動走行中・停止';
       else autopilotStopLabel.textContent = 'キャンピングカー自動走行中・停止';
     }
     if (toggleLight && explorer) toggleLight.checked = Boolean(explorer.flashlightOn);
@@ -719,8 +881,29 @@ try {
     onSurfaceSuperChange: (on) => {
       if (toggleSm11s) toggleSm11s.checked = Boolean(on);
     },
+    onJetPermissionChange: (on) => {
+      const enabled = Boolean(on);
+      if (toggleJetFlight) toggleJetFlight.checked = enabled;
+      if (terrenoMap2d && terrenoMap2d.setJetPermitted) terrenoMap2d.setJetPermitted(enabled);
+    },
     onStormChange: (on) => {
       if (toggleStorm) toggleStorm.checked = Boolean(on);
+    },
+    onNullFireEnabledChange: (on) => {
+      if (toggleNullFire) toggleNullFire.checked = Boolean(on);
+    },
+    onNullFireUpdate: (st) => {
+      renderNullFireUI(st);
+    },
+    onNullFireHit: () => {
+      triggerNullFireHitFlash();
+    },
+    onPlayerDeath: (st) => {
+      showNullFireDeath(st);
+    },
+    onPlayerRespawn: (st) => {
+      hideNullFireDeath();
+      renderNullFireUI(st);
     },
     onWeatherChange: (st) => {
       if (!st) return;
@@ -777,6 +960,17 @@ function applyStorm(enabled, instant = false) {
   if (explorer) explorer.setStormEnabled(on, instant);
 }
 
+function applyJetFlight(enabled, silent = false) {
+  const on = Boolean(enabled);
+  if (toggleJetFlight) toggleJetFlight.checked = on;
+  if (explorer && typeof explorer.setJetFlightPermitted === 'function') {
+    explorer.setJetFlightPermitted(on, silent);
+  }
+  if (terrenoMap2d && terrenoMap2d.setJetPermitted) {
+    terrenoMap2d.setJetPermitted(on);
+  }
+}
+
 function syncWeatherUi(st) {
   if (!st) return;
   if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
@@ -807,15 +1001,40 @@ function syncApexAiUi() {
   }
 }
 
+function syncNpcAiUi() {
+  if (!explorer || !explorer.getBioWalkerMeta) return;
+  const meta = explorer.getBioWalkerMeta();
+  if (!meta) return;
+  if (npcAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}`;
+  }
+  if (npcAiBadgeEl) {
+    npcAiBadgeEl.textContent = meta.isCustom ? 'G4-RL' : 'BIOMECH';
+    npcAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnNpcAiReset) {
+    btnNpcAiReset.classList.toggle('hidden', !meta.isCustom);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncApexAiUi();
+  syncNpcAiUi();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
     ? explorer.getWeatherState()
     : explorer.terreno?.weather?.getState?.(explorer.floorY);
   if (wState) syncWeatherUi(wState);
   if (toggleStorm) toggleStorm.checked = Boolean(explorer.terreno?.storm?.enabled);
+  if (toggleJetFlight && typeof explorer.isJetFlightPermitted === 'function') {
+    toggleJetFlight.checked = Boolean(explorer.isJetFlightPermitted());
+  }
+  if (toggleNullFire) toggleNullFire.checked = Boolean(explorer.nullFire?.enabled ?? true);
   if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted;
   if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
 }
@@ -862,10 +1081,43 @@ if (toggleAutoWeather) {
     if (explorer && explorer.setAutoWeather) explorer.setAutoWeather(toggleAutoWeather.checked);
   });
 }
+if (toggleJetFlight) {
+  toggleJetFlight.addEventListener('change', () => {
+    playUi('ui_toggle');
+    applyJetFlight(toggleJetFlight.checked, false);
+  });
+}
 if (toggleStorm) {
   toggleStorm.addEventListener('change', () => {
     playUi('ui_toggle');
     applyStorm(toggleStorm.checked, false);
+  });
+}
+if (toggleNullFire) {
+  toggleNullFire.addEventListener('change', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.setNullFireEnabled) {
+      explorer.setNullFireEnabled(toggleNullFire.checked);
+    }
+  });
+}
+if (btnNullFireSpawn) {
+  btnNullFireSpawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.spawnNullFire) {
+      if (isPlayerDead) explorer.respawnPlayer();
+      explorer.audio?.init?.();
+      explorer.spawnNullFire();
+      toggleSettings(false);
+    }
+  });
+}
+if (btnNullFireRespawn) {
+  btnNullFireRespawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.respawnPlayer) {
+      explorer.respawnPlayer();
+    }
   });
 }
 if (toggleLight) {
@@ -952,6 +1204,51 @@ if (btnAiReset) {
   });
 }
 
+let npcAiImporting = false;
+if (btnNpcAiImport && inputNpcAiWeights) {
+  btnNpcAiImport.addEventListener('click', () => {
+    if (!npcAiImporting) inputNpcAiWeights.click();
+  });
+  inputNpcAiWeights.addEventListener('change', async () => {
+    const file = inputNpcAiWeights.files && inputNpcAiWeights.files[0];
+    inputNpcAiWeights.value = '';
+    if (!file || !explorer || npcAiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`NPC重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    npcAiImporting = true;
+    try {
+      const text = await file.text();
+      explorer.loadBioWalkerWeights(text);
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPC重み読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      npcAiImporting = false;
+    }
+  });
+}
+if (btnNpcAiReset) {
+  btnNpcAiReset.addEventListener('click', () => {
+    if (!explorer) return;
+    try {
+      explorer.resetBioWalkerWeights();
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPCリセットエラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+
+if (btnDriveJetPerm) {
+  btnDriveJetPerm.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    const cur = explorer && typeof explorer.isJetFlightPermitted === 'function' ? explorer.isJetFlightPermitted() : false;
+    applyJetFlight(!cur, false);
+  });
+}
 if (btnDriveAuto) {
   btnDriveAuto.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1039,7 +1336,7 @@ if (btnNfGuideLand) {
   });
 }
 
-function bindClimbHold(btn, dir) {
+function bindClimbHold(btn, dir, isVehicleJet = false) {
   if (!btn) return;
   const start = (e) => {
     if (activeClimbPointerId !== null && activeClimbPointerId !== e.pointerId) return;
@@ -1049,7 +1346,13 @@ function bindClimbHold(btn, dir) {
     activeClimbBtn = btn;
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('active');
-    if (explorer) explorer.setK11ClimbInput(dir);
+    if (explorer) {
+      if (isVehicleJet && typeof explorer.setVehicleJetClimbInput === 'function') {
+        explorer.setVehicleJetClimbInput(dir);
+      } else {
+        explorer.setK11ClimbInput(dir);
+      }
+    }
   };
   const stop = (e) => {
     if (e && e.pointerId !== activeClimbPointerId) return;
@@ -1061,8 +1364,10 @@ function bindClimbHold(btn, dir) {
   btn.addEventListener('pointercancel', stop);
   btn.addEventListener('lostpointercapture', stop);
 }
-bindClimbHold(btnK11Up, 1);
-bindClimbHold(btnK11Down, -1);
+bindClimbHold(btnK11Up, 1, false);
+bindClimbHold(btnK11Down, -1, false);
+bindClimbHold(btnVehJetUp, 1, true);
+bindClimbHold(btnVehJetDown, -1, true);
 
 if (btnK11Silo) {
   btnK11Silo.addEventListener('click', (e) => {
@@ -1103,6 +1408,14 @@ if (mobCrouch) {
 
 // ---- Overlay Dismiss & Lifecycle Guards (Desktop Escape / Outside Tap / Blur / Pagehide) ----
 window.addEventListener('keydown', (e) => {
+  if (isPlayerDead) {
+    const k = e.key.toLowerCase();
+    if (!e.repeat && (k === 'r' || k === 'enter' || k === ' ') && (performance.now() - deathShownAtMs) > 850) {
+      e.preventDefault();
+      if (explorer && explorer.respawnPlayer) explorer.respawnPlayer();
+    }
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (nfDestVisible) {
     e.preventDefault();
@@ -1132,6 +1445,10 @@ window.addEventListener('pagehide', (e) => {
     clearTimeout(toastTimer);
     toastTimer = null;
   }
+  if (hitFlashTimer) {
+    clearTimeout(hitFlashTimer);
+    hitFlashTimer = null;
+  }
   releaseAllTouchInputs();
   if (!e.persisted && explorer && typeof explorer.dispose === 'function') {
     explorer.dispose();
@@ -1143,7 +1460,7 @@ const getJoyMaxR = () => Math.max(48, ((joyBase && joyBase.offsetWidth) || 285) 
 
 if (joyZone && joyBase && joyKnob) {
   joyZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || settingsVisible || joyTouchId !== null || !explorer) return;
+    if (mapVisible || settingsVisible || isPlayerDead || joyTouchId !== null || !explorer) return;
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const rect = joyZone.getBoundingClientRect();
     if (!(rect.width > 0) || !(rect.height > 0)) return;
@@ -1195,7 +1512,7 @@ if (joyZone && joyBase && joyKnob) {
 
 if (lookZone) {
   lookZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || lookTouchId !== null || !explorer) return;
+    if (mapVisible || isPlayerDead || lookTouchId !== null || !explorer) return;
     if (settingsVisible) {
       toggleSettings(false);
       return;
@@ -1247,6 +1564,7 @@ if (explorer) {
   const sensParam = parseFiniteParam(params.get('sens'));
   if (sensParam !== null) applySensitivity(sensParam, false);
   if (params.get('sm11s') === '1') applySm11s(true, false);
+  if (params.get('jet') === '1') applyJetFlight(true, true);
   if (params.get('storm') === '1') applyStorm(true, true);
   const ef = parseFiniteParam(params.get('elvFloor'));
   if (ef !== null) {
@@ -1407,6 +1725,23 @@ if (explorer) {
     if (params.get('nfDest')) explorer.selectNullForceDestination(params.get('nfDest'));
   }
   if (params.get('flash') === '1') explorer.toggleFlashlight(true);
+  const npcParam = params.get('npc');
+  if (npcParam !== null) {
+    const nIdx = parseFiniteParam(npcParam);
+    // ?npc=1 -> NPC #0 (健太), ?npc=2 -> NPC #1 (美咲), ?npc=3 -> NPC #2 (蓮), ?npc=0 -> NPC #0
+    const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
+    explorer.teleportNearNpc(targetIdx);
+  }
+  if (params.get('nullFire') === 'off' || params.get('nullFire') === '0') {
+    explorer.setNullFireEnabled(false);
+  } else if (params.get('nullFire') === '1') {
+    const nfAlt = parseFiniteParam(params.get('nullFireAlt'));
+    const nfHoriz = parseFiniteParam(params.get('nullFireHoriz'));
+    const opts = {};
+    if (nfAlt !== null) opts.altitudeOffsetM = nfAlt;
+    if (nfHoriz !== null) opts.horizOffsetM = nfHoriz;
+    explorer.spawnNullFire(opts);
+  }
 }
 syncAllSettingsUi();
 
@@ -1433,8 +1768,18 @@ window.__FPS_APP__ = {
   toggleNfDestPanel,
   applySensitivity,
   applySm11s,
+  applyJetFlight,
   applyStorm,
   showStatusToast,
+  getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
+  teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
   getMap2D: () => ensureMap2D(),
   setMapZoom: (z, wx = null, wz = null) => ensureMap2D()?.setView(z, wx, wz),
+  nullFire: {
+    spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
+    dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
+    setEnabled: (on) => explorer?.setNullFireEnabled?.(on) ?? false,
+    getState: () => explorer?.getNullFireState?.() ?? null,
+    respawn: () => explorer?.respawnPlayer?.() ?? false,
+  },
 };

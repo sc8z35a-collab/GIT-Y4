@@ -528,6 +528,21 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
     portalCenterUniform.value.set(nearest.portal.x, nearest.surfaceY, nearest.portal.z);
   }
 
+  let warmupGeo = null;
+  let warmupMeshes = null;
+  function getWarmupMeshes() {
+    if (!warmupMeshes) {
+      warmupGeo = new THREE.BufferGeometry();
+      warmupGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+      warmupGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+      const m = new THREE.Mesh(warmupGeo, caveMat);
+      m.name = 'WARMUP_SUB_CAVERN';
+      m.visible = false;
+      warmupMeshes = [m];
+    }
+    return warmupMeshes;
+  }
+
   function dispose() {
     for (let i = 0; i < portalStates.length; i++) {
       if (portalStates[i].meta && portalStates[i].meta.geo) {
@@ -536,6 +551,11 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
       }
       portalStates[i].mesh = null;
     }
+    if (warmupGeo) {
+      warmupGeo.dispose();
+      warmupGeo = null;
+    }
+    warmupMeshes = null;
     portalMeshes.length = 0;
     caveMat.dispose();
     group.clear();
@@ -562,6 +582,7 @@ export function createTerrenoSubterranean(geomorph, atmoUniforms) {
       maxDepthM: TERRENO_WORLD.maxSubterraneanDepthM,
       activePortalId: activePortalState?.portal?.id || null,
     }),
+    getWarmupMeshes,
     update,
     dispose,
     getActivePortal: () => activePortalState?.portal || null,
