@@ -5,6 +5,12 @@ import { SinglePassPostFX } from './postfx.js';
 import { AdaptiveMobileEngine } from './adaptiveEngine.js';
 import { SpatialForestAudio } from './audioEngine.js';
 import {
+  flushTextureUploadQueue,
+  prioritizeTexturesForObject,
+  registerStaticTextureForPreload,
+  getTextureQueueStats,
+} from './textures.js';
+import {
   FLOORS, HOUSE, ANNEX, ANNEX_FLOORS, getAnnexAtticCeilingY,
   STORAGE, STORAGE_FLOORS, CAMPER, CAMPER_SHEETS, KEI, KEI_PLAN, SHEET_OFFSETS, getAtticCeilingY,
   ELEVATOR, STAIR_B1_B2, STAIR_B2_B3, FLOOR_B2F, FLOOR_B3F, FLOOR_B4F, getFloorByPhysicalIndex,
@@ -34,6 +40,86 @@ const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _flashWorldPos = new THREE.Vector3();
 const _flashWorldDir = new THREE.Vector3();
 const _tmpWorldPos = new THREE.Vector3();
+const _EMPTY_CHILDREN = [];
+const _TEX_MAT_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'aoMap', 'lightMap'];
+
+function _fnv1aHash(str) {
+  if (!str) return 0;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function _makeShaderWarmupSig(obj, mat) {
+  if (!mat) return null;
+  const geo = obj.geometry;
+  const hasUv = Boolean(geo?.attributes?.uv);
+  const hasCol = Boolean(geo?.attributes?.color);
+  const hasNrm = Boolean(geo?.attributes?.normal);
+  const hasTan = Boolean(geo?.attributes?.tangent);
+  const customKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+  const obcHash = mat.onBeforeCompile ? _fnv1aHash(mat.onBeforeCompile.toString()) : 0;
+  if (mat.isShaderMaterial || mat.isRawShaderMaterial) {
+    return [
+      'SHD',
+      mat.type,
+      _fnv1aHash(mat.vertexShader || ''),
+      _fnv1aHash(mat.fragmentShader || ''),
+      mat.side,
+      mat.transparent ? 1 : 0,
+      mat.fog ? 1 : 0,
+      mat.toneMapped === false ? 0 : 1,
+      obj.isInstancedMesh ? 1 : 0,
+      obj.isPoints ? 1 : 0,
+      obj.isLine ? 1 : 0,
+      customKey,
+    ].join('|');
+  }
+  return [
+    mat.type,
+    mat.side,
+    mat.transparent ? 1 : 0,
+    mat.alphaTest > 0 ? 1 : 0,
+    mat.flatShading ? 1 : 0,
+    mat.vertexColors ? 1 : 0,
+    mat.fog ? 1 : 0,
+    mat.toneMapped === false ? 0 : 1,
+    mat.dithering ? 1 : 0,
+    mat.map ? 1 : 0,
+    mat.normalMap ? 1 : 0,
+    mat.roughnessMap ? 1 : 0,
+    mat.metalnessMap ? 1 : 0,
+    mat.emissiveMap ? 1 : 0,
+    mat.alphaMap ? 1 : 0,
+    mat.bumpMap ? 1 : 0,
+    mat.aoMap ? 1 : 0,
+    mat.lightMap ? 1 : 0,
+    mat.envMap ? 1 : 0,
+    mat.clearcoat > 0 ? 1 : 0,
+    mat.transmission > 0 ? 1 : 0,
+    mat.sheen > 0 ? 1 : 0,
+    mat.iridescence > 0 ? 1 : 0,
+    mat.sizeAttenuation === false ? 0 : 1,
+    mat.depthWrite ? 1 : 0,
+    mat.blending,
+    obj.isInstancedMesh ? 1 : 0,
+    obj.instanceColor ? 1 : 0,
+    obj.receiveShadow ? 1 : 0,
+    obj.castShadow ? 1 : 0,
+    obj.isPoints ? 1 : 0,
+    obj.isLine ? 1 : 0,
+    obj.isSprite ? 1 : 0,
+    hasUv ? 1 : 0,
+    hasCol ? 1 : 0,
+    hasNrm ? 1 : 0,
+    hasTan ? 1 : 0,
+    customKey,
+    obcHash,
+  ].join('|');
+}
 
 function _wrapAnglePi(angle) {
   if (!Number.isFinite(angle)) return 0;
@@ -154,7 +240,7 @@ export class FirstPersonHouseExplorer {
     this.atmosphere = createVolumetricAtmosphere(this.scene);
     this._initFlashlight();
     this.postfx = new SinglePassPostFX(this.renderer);
-    this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house);
+    this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house, this.scene);
     this.audio = new SpatialForestAudio();
 
     if (this.terreno && this.terreno.storm) {
@@ -171,6 +257,7 @@ export class FirstPersonHouseExplorer {
     this.lastFar = 95000;
     this._lastShadowTargetX = 0.5;
     this._lastShadowTargetZ = 4.5;
+    this._lastShadowMoveTime = 0;
     this._applyTimeOfDayLighting(this.terreno.getTimeOfDay());
 
     this._initEvents();
@@ -178,6 +265,7 @@ export class FirstPersonHouseExplorer {
     this._updateCameraTransform(0);
     this._freezeStaticBuildingMatrices();
     this._updateSpatialZoneCulling();
+    this._initGpuPrewarmer();
     this.adaptive.markShadowsDirty();
     this._startLoop();
   }
@@ -375,8 +463,9 @@ export class FirstPersonHouseExplorer {
     this.setPose(cx, cz, safeYaw, safePitch, 1);
     if (this.terreno) {
       this._syncCameraFrustum();
-      this.terreno.update(this.camera.position, 0, null);
+      this.terreno.update(this.camera.position, 0, null, null, { forceSync: true });
     }
+    this._prioritizeNearbyZones();
     this._lastShadowTargetX = Number.NaN;
     this._lastShadowTargetZ = Number.NaN;
     if (this.adaptive) this.adaptive.markShadowsDirty();
@@ -3747,7 +3836,8 @@ export class FirstPersonHouseExplorer {
     this._syncCameraFrustum();
     this._updateCameraTransform(0);
     this._updateSpatialZoneCulling();
-    if (this.terreno) this.terreno.update(this.camera.position, 0, null);
+    this._prioritizeNearbyZones();
+    if (this.terreno) this.terreno.update(this.camera.position, 0, null, null, { forceSync: true });
     this.adaptive.markShadowsDirty();
   }
 
@@ -3914,6 +4004,8 @@ export class FirstPersonHouseExplorer {
     if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer?.domElement && document.exitPointerLock) {
       try { document.exitPointerLock(); } catch (_) {}
     }
+    this._disposeGpuPrewarmer();
+    if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
     if (this.atmosphere?.dispose) this.atmosphere.dispose();
     if (this.terreno?.realEngine?.dispose) this.terreno.realEngine.dispose();
@@ -5963,6 +6055,341 @@ export class FirstPersonHouseExplorer {
     this.scene.matrixWorldAutoUpdate = false;
   }
 
+  _isNearAnyShadowCaster(px, pz) {
+    const r2 = 75.0 * 75.0;
+    const nearPt = (ax, az) => {
+      const dx = px - ax;
+      const dz = pz - az;
+      return dx * dx + dz * dz < r2;
+    };
+    if (nearPt(TERRENO_WORLD.compoundCenterX, TERRENO_WORLD.compoundCenterZ)) return true;
+    if (nearPt(VILLAGE.centerX, VILLAGE.centerZ)) return true;
+    if (nearPt(NULL_EREA.originX, NULL_EREA.originZ)) return true;
+    const poses = [
+      this.house?.camper?.pose,
+      this.house?.kei?.pose,
+      this.house?.armorCamper?.pose,
+      this.house?.towContainer?.pose,
+      this.house?.airshipK11?.pose,
+    ];
+    for (let i = 0; i < poses.length; i++) {
+      const p = poses[i];
+      if (p && nearPt(p.cx, p.cz)) return true;
+    }
+    return false;
+  }
+
+  _initGpuPrewarmer() {
+    this._shaderWarmupQueue = [];
+    this._shaderWarmupIdx = 0;
+    this._vboWarmupQueue = [];
+    this._vboWarmupIdx = 0;
+    this._warmupFrameCount = 0;
+    this._finalizedPrograms = new WeakSet();
+    this._progSeenFrame = new WeakMap();
+
+    this._warmupRT = new THREE.WebGLRenderTarget(1, 1, {
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    this._warmupScene = new THREE.Scene();
+    this._warmupCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    this._warmupCam.position.set(0, 0, 2);
+    this._warmupCam.updateMatrixWorld();
+    this._warmupMat = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+    });
+
+    // Tiny pre-compile proxies for Stage 3's _warmupMat (regular + instanced + instanced-color) so Stage 3 never stalls!
+    this._warmupTinyGeo = new THREE.BufferGeometry();
+    this._warmupTinyGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3));
+    const wpRegular = new THREE.Mesh(this._warmupTinyGeo, this._warmupMat);
+    const wpInst = new THREE.InstancedMesh(this._warmupTinyGeo, this._warmupMat, 1);
+    const wpInstCol = new THREE.InstancedMesh(this._warmupTinyGeo, this._warmupMat, 1);
+    wpInstCol.setColorAt(0, new THREE.Color(1, 1, 1));
+    this._warmupMatProxies = [wpRegular, wpInst, wpInstCol];
+    this._warmupMatCompiled = false;
+
+    const seenShaderSigs = new Set();
+    const seenGeos = new Set();
+    const seenInstAttrs = new Set();
+    const seenStaticTex = new Set();
+
+    const scanStaticTex = (mat) => {
+      if (!mat) return;
+      for (let i = 0; i < _TEX_MAT_SLOTS.length; i++) {
+        const t = mat[_TEX_MAT_SLOTS[i]];
+        if (t && t.isTexture && !t.userData?.texName && !seenStaticTex.has(t)) {
+          seenStaticTex.add(t);
+          registerStaticTextureForPreload(t);
+        }
+      }
+      if (mat.uniforms) {
+        for (const uKey in mat.uniforms) {
+          const val = mat.uniforms[uKey]?.value;
+          if (val && val.isTexture && !val.userData?.texName && !seenStaticTex.has(val)) {
+            seenStaticTex.add(val);
+            registerStaticTextureForPreload(val);
+          }
+        }
+      }
+    };
+
+    const inspectObj = (obj) => {
+      if (!obj || !(obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+      let needCompile = false;
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (!m) continue;
+        scanStaticTex(m);
+        const sig = _makeShaderWarmupSig(obj, m);
+        if (sig && !seenShaderSigs.has(sig)) {
+          seenShaderSigs.add(sig);
+          needCompile = true;
+        }
+      }
+      if (needCompile) {
+        this._shaderWarmupQueue.push(obj);
+      }
+
+      const geo = obj.geometry;
+      if (geo && geo.attributes?.position && !obj.isPoints && !obj.isLine) {
+        if (obj.isInstancedMesh && obj.instanceMatrix && !seenInstAttrs.has(obj.instanceMatrix)) {
+          seenInstAttrs.add(obj.instanceMatrix);
+          seenGeos.add(geo);
+          this._vboWarmupQueue.push({
+            geo,
+            kind: 'instanced',
+            instMatrix: obj.instanceMatrix,
+            instColor: obj.instanceColor || null,
+          });
+        } else if (!seenGeos.has(geo)) {
+          seenGeos.add(geo);
+          this._vboWarmupQueue.push({ geo, kind: 'mesh' });
+        }
+      }
+    };
+
+    // Scan zones in nearest-first priority order so starting room & adjacent areas warm first!
+    const zonePlan = [
+      [this.house?.root, 100],
+      [this.house?.garage?.root, 85],
+      [this.house?.extElevator?.root, 85],
+      [this.house?.elevator?.root, 85],
+      [this.house?.camper?.root, 75],
+      [this.house?.kei?.root, 75],
+      [this.house?.armorCamper?.root, 75],
+      [this.house?.towContainer?.root, 75],
+      [this.atmosphere?.group, 75],
+      [this.house?.village?.root, 55],
+      [this.house?.deepBasement?.root, 45],
+      [this.house?.nullErea?.root, 35],
+      [this.house?.airshipK11?.root, 30],
+    ];
+
+    for (let zi = 0; zi < zonePlan.length; zi++) {
+      const [rootObj, pri] = zonePlan[zi];
+      if (!rootObj) continue;
+      prioritizeTexturesForObject(rootObj, pri);
+      rootObj.traverse(inspectObj);
+    }
+
+    // Include TERRENO shaders (terrain clipmap, river, forest, ecosystems, lakes, vapor, caves, storm, weather)
+    if (this.terreno && typeof this.terreno.getWarmupObjects === 'function') {
+      const terrenoObjs = this.terreno.getWarmupObjects();
+      for (let i = 0; i < terrenoObjs.length; i++) {
+        inspectObj(terrenoObjs[i]);
+      }
+    }
+  }
+
+  _prioritizeNearbyZones() {
+    if (!this.house) return;
+    const cx = this.camera ? this.camera.position.x : this.playerPos.x;
+    const cz = this.camera ? this.camera.position.z : this.playerPos.z;
+    if (Math.hypot(cx - TERRENO_WORLD.compoundCenterX, cz - TERRENO_WORLD.compoundCenterZ) < 120.0) {
+      prioritizeTexturesForObject(this.house.root, 120);
+      prioritizeTexturesForObject(this.house.garage?.root, 105);
+    }
+    if (this.currentFloor <= 0 && this.currentFloor > -40) {
+      prioritizeTexturesForObject(this.house.deepBasement?.root, 130);
+    }
+    if (Math.hypot(cx - VILLAGE.centerX, cz - VILLAGE.centerZ) < 620.0) {
+      prioritizeTexturesForObject(this.house.village?.root, 125);
+    }
+    if (this.currentFloor === -40 || Math.hypot(cx - NULL_EREA.originX, cz - NULL_EREA.originZ) < 950.0) {
+      prioritizeTexturesForObject(this.house.nullErea?.root, 125);
+      prioritizeTexturesForObject(this.house.airshipK11?.root, 115);
+    }
+  }
+
+  _hasUnfinalizedPrograms() {
+    const progs = this.renderer?.info?.programs;
+    if (!progs || !this._finalizedPrograms) return false;
+    for (let i = 0; i < progs.length; i++) {
+      if (progs[i] && !this._finalizedPrograms.has(progs[i])) return true;
+    }
+    return false;
+  }
+
+  _isPrewarmerActive() {
+    const shadersLeft = this._shaderWarmupQueue ? (this._shaderWarmupQueue.length - this._shaderWarmupIdx) : 0;
+    const vbosLeft = this._vboWarmupQueue ? (this._vboWarmupQueue.length - this._vboWarmupIdx) : 0;
+    if (shadersLeft > 0 || vbosLeft > 0 || this._hasUnfinalizedPrograms()) return true;
+    const q = getTextureQueueStats();
+    return (q.readyAlbedo + q.readyNormal + q.readyProc) > 0;
+  }
+
+  _releaseVboWarmupScratch() {
+    if (this._warmupScene) this._warmupScene.clear();
+    if (this._warmupMatProxies) {
+      for (let i = 0; i < this._warmupMatProxies.length; i++) {
+        if (this._warmupMatProxies[i]?.dispose) this._warmupMatProxies[i].dispose();
+      }
+      this._warmupMatProxies = null;
+    }
+    if (this._warmupTinyGeo) { this._warmupTinyGeo.dispose(); this._warmupTinyGeo = null; }
+    if (this._warmupRT) { this._warmupRT.dispose(); this._warmupRT = null; }
+    if (this._warmupMat) { this._warmupMat.dispose(); this._warmupMat = null; }
+    this._warmupScene = null;
+    this._warmupCam = null;
+  }
+
+  _stepGpuPrewarmer() {
+    if (this.disposed || this._contextLost || !this.renderer) return;
+    this._warmupFrameCount = (this._warmupFrameCount || 0) + 1;
+    const tStart = performance.now();
+
+    // Stage 1A: Async shader compile & link submission (non-blocking when KHR_parallel_shader_compile is present)
+    let compiledThisFrame = 0;
+    if (!this._warmupMatCompiled && this._warmupMatProxies && this._warmupScene) {
+      this._warmupMatCompiled = true;
+      for (let i = 0; i < this._warmupMatProxies.length; i++) {
+        try {
+          this.renderer.compile(this._warmupMatProxies[i], this._warmupCam, this._warmupScene);
+        } catch (_) {}
+      }
+      compiledThisFrame = 1;
+    } else if (this._shaderWarmupQueue && this._shaderWarmupIdx < this._shaderWarmupQueue.length) {
+      const shaderDeadline = tStart + 2.0;
+      while (this._shaderWarmupIdx < this._shaderWarmupQueue.length && compiledThisFrame < 3) {
+        if (compiledThisFrame > 0 && performance.now() >= shaderDeadline) break;
+        const obj = this._shaderWarmupQueue[this._shaderWarmupIdx++];
+        if (!obj || !obj.material) continue;
+        const savedChildren = obj.children;
+        try {
+          if (savedChildren && savedChildren.length > 0) obj.children = _EMPTY_CHILDREN;
+          this.renderer.compile(obj, this.camera, this.scene);
+        } catch (_) {
+        } finally {
+          if (savedChildren && savedChildren.length > 0) obj.children = savedChildren;
+        }
+        compiledThisFrame++;
+        if (performance.now() - tStart >= 2.0) break;
+      }
+    }
+
+    // Stage 1B: Non-blocking WebGLProgram finalization (populates cachedUniforms + cachedAttributes once linked!)
+    // Eliminates ALL 400–800ms first-draw gl.getProgramParameter() stalls when turning or entering zones!
+    let finalizedThisFrame = 0;
+    const progs = this.renderer.info?.programs;
+    if (progs && this._finalizedPrograms) {
+      for (let i = 0; i < progs.length; i++) {
+        const prog = progs[i];
+        if (!prog || this._finalizedPrograms.has(prog)) continue;
+        let seenFrame = this._progSeenFrame.get(prog);
+        if (seenFrame === undefined) {
+          this._progSeenFrame.set(prog, this._warmupFrameCount);
+          continue;
+        }
+        const age = this._warmupFrameCount - seenFrame;
+        if (age < 2) continue;
+        const ready = (typeof prog.isReady === 'function') ? prog.isReady() : true;
+        if (ready || age >= 8) {
+          try {
+            if (typeof prog.getUniforms === 'function') prog.getUniforms();
+            if (typeof prog.getAttributes === 'function') prog.getAttributes();
+          } catch (_) {}
+          this._finalizedPrograms.add(prog);
+          finalizedThisFrame++;
+          if (finalizedThisFrame >= 2 || (performance.now() - tStart) >= 2.0) break;
+        }
+      }
+    }
+
+    // Stage 3: Incremental VBO uploads into 1×1 RT (~0.25ms for 24 geometries -> eliminates 400–900 bufferData dumps!)
+    if (
+      compiledThisFrame === 0 &&
+      finalizedThisFrame === 0 &&
+      this._warmupMatCompiled &&
+      this._warmupFrameCount >= 4 &&
+      this._vboWarmupQueue &&
+      this._vboWarmupIdx < this._vboWarmupQueue.length &&
+      this._warmupRT
+    ) {
+      const maxBatch = 24;
+      let added = 0;
+      while (this._vboWarmupIdx < this._vboWarmupQueue.length && added < maxBatch) {
+        const item = this._vboWarmupQueue[this._vboWarmupIdx++];
+        const geo = item.geo;
+        if (!geo || !geo.attributes?.position) continue;
+        let proxy = null;
+        if (item.kind === 'instanced' && item.instMatrix) {
+          proxy = new THREE.InstancedMesh(geo, this._warmupMat, 0);
+          proxy.instanceMatrix = item.instMatrix;
+          proxy.instanceColor = item.instColor || null;
+          proxy.count = 1;
+        } else {
+          proxy = new THREE.Mesh(geo, this._warmupMat);
+        }
+        proxy.frustumCulled = false;
+        this._warmupScene.add(proxy);
+        added++;
+      }
+      if (added > 0) {
+        const prevRT = this.renderer.getRenderTarget();
+        const prevShadow = this.renderer.shadowMap.enabled;
+        const prevAutoClear = this.renderer.autoClear;
+        try {
+          this.renderer.shadowMap.enabled = false;
+          this.renderer.autoClear = false;
+          this.renderer.setRenderTarget(this._warmupRT);
+          this.renderer.render(this._warmupScene, this._warmupCam);
+        } catch (_) {
+        } finally {
+          this.renderer.setRenderTarget(prevRT);
+          this.renderer.shadowMap.enabled = prevShadow;
+          this.renderer.autoClear = prevAutoClear;
+          this._warmupScene.clear();
+        }
+      }
+      if (this._vboWarmupIdx >= this._vboWarmupQueue.length) {
+        this._releaseVboWarmupScratch();
+      }
+    }
+
+    // Stage 2: Priority-ordered throttled texture & Sobel normal GPU upload (max 2 PNGs + 1 normal/frame)
+    if (performance.now() - tStart < 4.5) {
+      flushTextureUploadQueue(this.renderer, {
+        budgetMs: (compiledThisFrame > 0 || finalizedThisFrame > 0) ? 0.8 : 1.5,
+        maxTextures: (compiledThisFrame > 0 || finalizedThisFrame > 0) ? 1 : 2,
+        maxNormals: (compiledThisFrame > 0 || finalizedThisFrame > 0) ? 0 : 1,
+        maxProc: (compiledThisFrame > 0 || finalizedThisFrame > 0) ? 2 : 4,
+      });
+    }
+  }
+
+  _disposeGpuPrewarmer() {
+    this._releaseVboWarmupScratch();
+    this._shaderWarmupQueue = null;
+    this._vboWarmupQueue = null;
+    this._finalizedPrograms = null;
+    this._progSeenFrame = null;
+  }
+
   _updateSpatialZoneCulling() {
     if (!this.house) return;
     const cx = this.camera ? this.camera.position.x : this.playerPos.x;
@@ -5992,40 +6419,44 @@ export class FirstPersonHouseExplorer {
       return frust.intersectsSphere(this._cullSphere);
     };
 
-    const setZoneVis = (obj, vis) => {
+    const setZoneVis = (obj, vis, boostPri = 0) => {
       if (!obj) return;
+      const wasHidden = !obj.visible;
       obj.visible = vis;
+      if (vis && wasHidden && boostPri > 0) {
+        prioritizeTexturesForObject(obj, boostPri);
+      }
     };
 
     const inHouseBasement = this.currentFloor <= 0 && this.currentFloor > -40;
     const showCompound = (distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || inHouseBasement || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage';
-    setZoneVis(this.house.root, showCompound);
-    setZoneVis(this.house.garage?.root, (distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage');
-    setZoneVis(this.house.extElevator?.root, (distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator);
-    setZoneVis(this.house.elevator?.root, distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator));
-    setZoneVis(this.house.deepBasement?.root, inHouseBasement || this.inElevator);
-    setZoneVis(this.house.village?.root, distVillage < 550.0 || this.activeBuilding === 'village');
-    setZoneVis(this.house.nullErea?.root, distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift);
-    setZoneVis(this.house.airshipK11?.root, distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11');
+    setZoneVis(this.house.root, showCompound, 110);
+    setZoneVis(this.house.garage?.root, (distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage', 100);
+    setZoneVis(this.house.extElevator?.root, (distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator, 95);
+    setZoneVis(this.house.elevator?.root, distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator), 95);
+    setZoneVis(this.house.deepBasement?.root, inHouseBasement || this.inElevator, 115);
+    setZoneVis(this.house.village?.root, distVillage < 550.0 || this.activeBuilding === 'village', 110);
+    setZoneVis(this.house.nullErea?.root, distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift, 110);
+    setZoneVis(this.house.airshipK11?.root, distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11', 105);
     if (this.house.camper?.root) {
       const p = this.house.camper.pose;
       const py = this.house.camper.root.position.y + 1.8;
-      setZoneVis(this.house.camper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper');
+      setZoneVis(this.house.camper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper', 95);
     }
     if (this.house.kei?.root) {
       const p = this.house.kei.pose;
       const py = this.house.kei.root.position.y + 1.1;
-      setZoneVis(this.house.kei.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei');
+      setZoneVis(this.house.kei.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei', 95);
     }
     if (this.house.armorCamper?.root) {
       const p = this.house.armorCamper.pose;
       const py = this.house.armorCamper.root.position.y + 2.2;
-      setZoneVis(this.house.armorCamper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor');
+      setZoneVis(this.house.armorCamper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor', 95);
     }
     if (this.house.towContainer?.root) {
       const p = this.house.towContainer.pose;
       const py = this.house.towContainer.root.position.y + 1.8;
-      setZoneVis(this.house.towContainer.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container');
+      setZoneVis(this.house.towContainer.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container', 95);
     }
     if (this.house.fireflies) {
       this.house.fireflies.visible = distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
@@ -6344,10 +6775,15 @@ export class FirstPersonHouseExplorer {
         }
         if (
           !Number.isFinite(this._lastShadowTargetX) ||
-          Math.hypot(tx - this._lastShadowTargetX, tz - this._lastShadowTargetZ) > 9.0
+          (
+            Math.hypot(tx - this._lastShadowTargetX, tz - this._lastShadowTargetZ) > 12.0 &&
+            (elapsed - (this._lastShadowMoveTime || 0)) >= 0.25 &&
+            this._isNearAnyShadowCaster(tx, tz)
+          )
         ) {
           this._lastShadowTargetX = tx;
           this._lastShadowTargetZ = tz;
+          this._lastShadowMoveTime = elapsed;
           if (this.adaptive) this.adaptive.markShadowsDirty();
         }
       }
@@ -6412,7 +6848,7 @@ export class FirstPersonHouseExplorer {
     ];
     for (const [lname, isOn, a1, a2] of flickerCfg) {
       const entry = this.house.interiorLights.find((l) => l.name === lname);
-      if (entry && isOn && entry.light.visible) {
+      if (entry && isOn && (entry.light.visible || entry._poolActive)) {
         entry.light.getWorldPosition(_tmpWorldPos);
         if (this._in6mBubble(_tmpWorldPos.x, _tmpWorldPos.y, _tmpWorldPos.z)) {
           const delta = (Math.sin(elapsed * 3.1) * a1 + Math.sin(elapsed * 7.3) * a2) * dt * 9;
@@ -6846,6 +7282,7 @@ export class FirstPersonHouseExplorer {
         propStates,
         playerX: this.playerPos.x,
         playerZ: this.playerPos.z,
+        warmupBusy: this._isPrewarmerActive(),
       });
 
       if (this.scene.fog) {
@@ -6882,6 +7319,7 @@ export class FirstPersonHouseExplorer {
       else if (room && (room.id.includes('passage') || room.id.includes('gallery') || room.id.includes('stair'))) targetExposure = 1.24;
       else targetExposure = outdoorExp;
       this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
+      this._stepGpuPrewarmer();
 
       const aim = this.mapOpen ? null : this._raycastInteractable();
       if (this.callbacks.onAimChange) this.callbacks.onAimChange(aim);

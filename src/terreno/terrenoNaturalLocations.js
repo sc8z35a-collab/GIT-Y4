@@ -408,16 +408,37 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     return g;
   }
 
-  function update(cameraPos) {
+  let warmupGeo = null;
+  let warmupMeshes = null;
+  function getWarmupMeshes() {
+    if (!warmupMeshes) {
+      warmupGeo = new THREE.PlaneGeometry(0.01, 0.01, 1, 1);
+      const wmWater = new THREE.Mesh(warmupGeo, getWaterMat('dammed'));
+      wmWater.name = 'WARMUP_NATURAL_WATER';
+      wmWater.visible = false;
+      const wmVapor = new THREE.Mesh(warmupGeo, getVaporMat());
+      wmVapor.name = 'WARMUP_GEOTHERMAL_VAPOR';
+      wmVapor.visible = false;
+      warmupMeshes = [wmWater, wmVapor];
+    }
+    return warmupMeshes;
+  }
+
+  function update(cameraPos, forceSync = false) {
     if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
+    let builtThisFrame = 0;
     for (let i = 0; i < visEntries.length; i++) {
       const e = visEntries[i];
       const dx = cameraPos.x - e.x;
       const dz = cameraPos.z - e.z;
       const inRange = (dx * dx + dz * dz) < e.maxVisDist2;
       if (inRange) {
-        const obj = ensureEntryBuilt(e);
-        obj.visible = true;
+        if (!e.obj) {
+          if (!forceSync && builtThisFrame >= 1) continue;
+          ensureEntryBuilt(e);
+          builtThisFrame++;
+        }
+        e.obj.visible = true;
       } else if (e.obj) {
         e.obj.visible = false;
       }
@@ -436,6 +457,11 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
       sharedVaporGeo.dispose();
       sharedVaporGeo = null;
     }
+    if (warmupGeo) {
+      warmupGeo.dispose();
+      warmupGeo = null;
+    }
+    warmupMeshes = null;
     for (const key in waterMats) {
       if (waterMats[key]) waterMats[key].dispose();
       delete waterMats[key];
@@ -453,6 +479,7 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     waterBasins,
     vaporSites,
     update,
+    getWarmupMeshes,
     dispose,
     getStats: () => ({
       totalLandforms: GEOLOGY_PROCESS_CATALOG_100.length,

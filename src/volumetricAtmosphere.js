@@ -12,6 +12,7 @@ const SHAFT_VERT = /* glsl */ `
   varying vec3 vViewPos;
   varying vec3 vWorldPos;
   varying float vShaftOpacity;
+  #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
     vUv = uv;
@@ -83,6 +84,7 @@ const SHAFT_FRAG = /* glsl */ `
 const MIST_VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldPos;
+  #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
     vUv = uv;
