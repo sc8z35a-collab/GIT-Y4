@@ -2532,19 +2532,22 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
-    // 2i-b. Live BIO-WALKER G4 Walking NPCs (3 simultaneous articulated humanoids!)
-    if (Array.isArray(state?.npcs) && state.npcs.length > 0 && subLayer === 0) {
+    // 2i-b. Live BIO-WALKER G4 Walking NPCs (3 simultaneous articulated humanoids — surface & 1000km/h pod transit!)
+    if (Array.isArray(state?.npcs) && state.npcs.length > 0) {
       ctx.save();
       for (let i = 0; i < state.npcs.length; i++) {
         const n = state.npcs[i];
         if (!n || !Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
+        const isPodOrSub = Boolean(n.inPod || n.floor === -60);
+        const isFlee = n.activity === 'NULL_FIRE_ESCAPE';
+        if (subLayer !== 0 && !isPodOrSub) continue;
         const p = worldToPx(n.x, n.z);
         if (p.px < -36 * dpr || p.px > CW + 36 * dpr || p.py < -36 * dpr || p.py > CH + 36 * dpr) continue;
         const r = (zoom >= 24 ? 5.0 : 4.2) * dpr;
         // Crisp directional heading pointer tick
         const hx = -Math.sin(n.yaw || 0);
         const hz = -Math.cos(n.yaw || 0);
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = isFlee ? '#f87171' : (isPodOrSub ? '#38bdf8' : '#ffffff');
         ctx.lineWidth = 2.0 * dpr;
         ctx.beginPath();
         ctx.moveTo(p.px, p.py);
@@ -2552,7 +2555,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         ctx.stroke();
 
         // Colored NPC badge with crisp outer ring
-        ctx.fillStyle = n.color || '#38bdf8';
+        ctx.fillStyle = isFlee ? '#ef4444' : (n.color || '#38bdf8');
         ctx.strokeStyle = '#071018';
         ctx.lineWidth = 2.2 * dpr;
         ctx.beginPath();
@@ -2560,20 +2563,21 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         ctx.fill();
         ctx.stroke();
 
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.1 * dpr;
+        ctx.strokeStyle = isPodOrSub ? '#38bdf8' : '#ffffff';
+        ctx.lineWidth = 1.2 * dpr;
         ctx.beginPath();
         ctx.arc(p.px, p.py, r + 0.8 * dpr, 0, Math.PI * 2);
         ctx.stroke();
 
-        if (zoom >= 6) {
+        if (zoom >= 6 || isPodOrSub || isFlee) {
           ctx.font = `700 ${Math.round(8.2 * dpr)}px sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
           ctx.lineWidth = 2.6 * dpr;
           ctx.strokeStyle = 'rgba(7, 12, 20, 0.92)';
-          ctx.fillStyle = '#e0f2fe';
-          const lbl = `🚶${n.shortJp || n.nameJp || 'NPC'}`;
+          ctx.fillStyle = isFlee ? '#fecaca' : (isPodOrSub ? '#7dd3fc' : '#e0f2fe');
+          const icon = isFlee ? '⚡' : (isPodOrSub ? '🚇' : '🚶');
+          const lbl = `${icon}${n.shortJp || n.nameJp || 'NPC'}`;
           ctx.strokeText(lbl, p.px, p.py + r + 3.0 * dpr);
           ctx.fillText(lbl, p.px, p.py + r + 3.0 * dpr);
         }

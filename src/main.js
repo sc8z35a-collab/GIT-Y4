@@ -566,7 +566,7 @@ function updatePodHUD(active, state = null) {
       DOOR_CLOSING: '気密ドア閉鎖中',
       LEVITATING: '超電導磁気浮上',
       ACCELERATING: 'リニア超加速中',
-      CRUISING: '500km/h 巡航中',
+      CRUISING: '1000km/h 巡航中',
       DECELERATING: '回生ブレーキ減速中',
       DOOR_OPENING: '到着・気密解除中',
     };
@@ -580,7 +580,7 @@ function updatePodHUD(active, state = null) {
     } else if (state.phase === 'DOCKED_HOME' || state.phase === 'DOCKED_NULL') {
       btnPodAction.disabled = false;
       btnPodAction.classList.remove('is-skip');
-      btnPodAction.textContent = state.phase === 'DOCKED_HOME' ? '500km/h 発進 → NULL駅' : '500km/h 帰還 → 自宅駅';
+      btnPodAction.textContent = state.phase === 'DOCKED_HOME' ? '1000km/h 発進 → NULL駅' : '1000km/h 帰還 → 自宅駅';
     } else {
       btnPodAction.disabled = true;
       btnPodAction.classList.remove('is-skip');

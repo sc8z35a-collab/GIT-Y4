@@ -1286,7 +1286,7 @@ export function createTerrenoMap3D(geomorph) {
         (HYPER_POD_LINE.startZ + HYPER_POD_LINE.endZ) * 0.5,
         (hyperHomeB60Y + hyperNullB60Y) * 0.5
       );
-      pushProjected(midP.x, midP.y + 3.2, midP.z, '超高速ポッド線 (500km/h)', '地下60m直結 29.9km', '#7dd3fc', 1);
+      pushProjected(midP.x, midP.y + 3.2, midP.z, '超高速ポッド線 (1000km/h)', '地下60m直結 29.9km', '#7dd3fc', 1);
     }
 
     return out;

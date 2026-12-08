@@ -171,7 +171,8 @@
             <span id="apex-ai-badge" class="ai-badge">BASE</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-l4" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_DRIVE_L4_GPU_Training.ipynb" target="_blank" rel="noopener noreferrer">Colab TITAN</a>
+            <a id="btn-colab-l4" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_DRIVE_L4_GPU_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-drive-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_OMNIDRIVE_G4_Drive_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
             <button id="btn-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-ai-weights" type="file" accept=".json,application/json" class="hidden" />
@@ -187,7 +188,8 @@
             <span id="npc-ai-badge" class="ai-badge">BIOMECH</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">Colab G4</a>
+            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-npc-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_NPC_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
             <button id="btn-npc-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-npc-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-npc-ai-weights" type="file" accept=".json,application/json" class="hidden" />
@@ -335,15 +337,15 @@
       <span id="autopilot-stop-label">自動走行中・停止</span>
     </button>
 
-    <!-- Futuristic HYPER-POD X-500 Maglev Transit HUD (Shown Only Inside Pod Cabin) -->
+    <!-- Futuristic HYPER-POD X-1000 Maglev Transit HUD (Shown Only Inside Pod Cabin) -->
     <div id="pod-hud" class="pod-hud-bar hidden" aria-label="超高速ポッド操作">
       <div class="pod-tele-pill">
-        <span class="pod-badge">POD X-500</span>
+        <span class="pod-badge">POD X-1000</span>
         <span id="pod-phase-val" class="pod-phase">待機中</span>
         <span class="tele-sep">|</span>
         <span class="tele-item">残 <strong id="pod-rem-val">29.9</strong>km</span>
       </div>
-      <button id="btn-pod-action" class="drive-action-btn pod-action-btn" type="button">500km/h 発進</button>
+      <button id="btn-pod-action" class="drive-action-btn pod-action-btn" type="button">1000km/h 発進</button>
       <div class="drive-speed-pill pod-speed-pill" aria-label="ポッド速度">
         <strong id="pod-speed-val">0</strong>
         <span>km/h</span>

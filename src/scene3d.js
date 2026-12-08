@@ -304,28 +304,46 @@ export class FirstPersonHouseExplorer {
       inDeepUnderground: false,
     };
 
-    // BIO-WALKER v1.0 "APEX-BIPED G4": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
+    // BIO-WALKER v1.1 "APEX-BIPED G4 PRO": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
     this.npcSystem = createBioWalkerNpcSystem(this.scene, this.terreno, {
-      onFootstep: (_npc, nx, nz, intensity, dist) => {
-        if (!this.audio || this.audio.muted || this.currentFloor <= 0 || dist > 16.0) return;
+      onFootstep: (npc, nx, nz, intensity, dist) => {
+        if (!this.audio || this.audio.muted || dist > 16.0) return;
+        if (npc.floor !== this.currentFloor && !(this.currentFloor === 1 && npc.floor === 1)) return;
         const dx = nx - this.playerPos.x;
         const dz = nz - this.playerPos.z;
         const rx = Math.cos(this.yaw);
         const rz = -Math.sin(this.yaw);
         const pan = Math.max(-0.85, Math.min(0.85, (dx * rx + dz * rz) / Math.max(2.5, dist)));
         const atten = Math.max(0.06, Math.pow(1.0 - dist / 16.5, 1.5)) * (0.42 + 0.35 * intensity);
-        this.audio.playFootstep('gravel', { gainScale: atten, pan });
+        this.audio.playFootstep(npc.floor === -60 ? 'tile' : 'gravel', { gainScale: atten, pan });
+      },
+      onShoulderBump: (_npc, amp, dist) => {
+        if (!this.audio || this.audio.muted || dist > 4.0) return;
+        if (typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
+        else this.audio.playFootstep('grass', { gainScale: Math.min(0.9, 0.45 * amp) });
+      },
+      onVehicleHit: (_npc, spd, dist) => {
+        if (!this.audio || this.audio.muted || dist > 24.0) return;
+        if (typeof this.audio.playVehicleCollision === 'function') {
+          this.audio.playVehicleCollision(Math.min(0.85, 0.25 + spd * 0.04));
+        }
       },
     });
     this._npcWorldCtx = {
       playerX: 0,
+      playerY: 0,
       playerZ: 0,
+      playerInHomeElv: false,
+      playerInNullElv: false,
+      playerInPod: false,
+      hyperPodSystem: this.house.hyperPodSystem || null,
+      nullFire: { active: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, speedMs: 0 },
       obstacles: [
-        { x: 0, z: 0, radius: 0.55, speed: 0 }, // player
-        { x: 0, z: 0, radius: 2.8, speed: 0 },  // camper
-        { x: 0, z: 0, radius: 3.4, speed: 0 },  // armor
-        { x: 0, z: 0, radius: 2.6, speed: 0 },  // container
-        { x: 0, z: 0, radius: 1.9, speed: 0 },  // kei
+        { kind: 'player', x: 0, z: 0, radius: 0.52, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 2.8, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 3.4, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 2.6, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 1.9, speed: 0 },
       ],
     };
 
@@ -519,7 +537,7 @@ export class FirstPersonHouseExplorer {
     const podSpeedKmh = (this.inHyperPod && this.house?.hyperPodSystem?.pod)
       ? (this.house.hyperPodSystem.pod.speedKmh || 0)
       : 0;
-    const podFovBoost = podSpeedKmh > 1 ? Math.min(14.0, (podSpeedKmh / HYPER_POD.maxSpeedKmh) * 14.0) : 0;
+    const podFovBoost = podSpeedKmh > 1 ? Math.min(18.0, (podSpeedKmh / HYPER_POD.maxSpeedKmh) * 18.0) : 0;
     let targetFov = this.drivingVehicle
       ? (this.driveCamMode === 'chase' ? 68 : 74)
       : (64 + podFovBoost);
@@ -3377,15 +3395,15 @@ export class FirstPersonHouseExplorer {
     const safeIdx = Math.max(0, Math.min(this.npcSystem.npcs.length - 1, Number(idx) || 0));
     const npc = this.npcSystem.npcs[safeIdx];
     if (!npc) return false;
-    // Place player 3.8m ahead-right of the NPC looking directly back at them!
+    const isSub = npc.floor === -60;
     const fx = -Math.sin(npc.yaw);
     const fz = -Math.cos(npc.yaw);
     const rx = Math.cos(npc.yaw);
     const rz = -Math.sin(npc.yaw);
-    const px = npc.x + fx * 3.4 + rx * 1.6;
-    const pz = npc.z + fz * 3.4 + rz * 1.6;
+    const px = npc.x + fx * (isSub ? 1.1 : 3.4) + rx * (isSub ? 0.5 : 1.6);
+    const pz = npc.z + fz * (isSub ? 1.1 : 3.4) + rz * (isSub ? 0.5 : 1.6);
     const lookYaw = Math.atan2(-(npc.x - px), -(npc.z - pz));
-    this.setPose(px, pz, lookYaw, -0.08, 1);
+    this.setPose(px, pz, lookYaw, -0.08, npc.floor || 1);
     return true;
   }
 
@@ -5736,7 +5754,7 @@ export class FirstPersonHouseExplorer {
         this.callbacks.onStatusToast('巡航スキップ → 目的地へ回生ブレーキ減速接近中', 'ok');
       } else {
         const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近 (B60F)' : '自宅地下60m駅 (HOME B60F)';
-        this.callbacks.onStatusToast(`超高速リニアポッド発進！最大500km/h → ${dest}`, 'ok');
+        this.callbacks.onStatusToast(`超高速リニアポッド発進！最大1000km/h → ${dest}`, 'ok');
       }
     }
     return ok;
@@ -5759,7 +5777,7 @@ export class FirstPersonHouseExplorer {
       }
       if (this.callbacks.onStatusToast) {
         const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近' : '自宅地下60m駅';
-        this.callbacks.onStatusToast(`${dest}へ接近！500km/hから回生減速を開始します`, 'ok');
+        this.callbacks.onStatusToast(`${dest}へ接近！1000km/hから回生減速を開始します`, 'ok');
       }
     }
     return ok;
@@ -5771,7 +5789,7 @@ export class FirstPersonHouseExplorer {
     this.audio.init();
     const ok = hps.pod.summonToStation(stationKey);
     if (ok && this.callbacks.onStatusToast) {
-      this.callbacks.onStatusToast('超高速リニアポッドを当駅へ500km/hで回送呼出中...', 'info');
+      this.callbacks.onStatusToast('超高速リニアポッドを当駅へ1000km/hで回送呼出中...', 'info');
     } else if (!ok && this.callbacks.onStatusToast) {
       this.callbacks.onStatusToast('ポッドは当駅ホームに停車中です（乗車できます）', 'ok');
     }
@@ -9162,17 +9180,36 @@ export class FirstPersonHouseExplorer {
 
       this.terreno.update(this.camera.position, elapsed, flashState, rps);
 
-      // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (zero-GC obstacle context)
-      if (this.npcSystem && !deepSub) {
+      // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (surface + B60F 1,000 km/h pod transit!)
+      if (this.npcSystem && (!deepSub || this.currentFloor === -60)) {
         const nctx = this._npcWorldCtx;
         nctx.playerX = this.playerPos.x;
+        nctx.playerY = this.floorY + this.jumpOffset;
         nctx.playerZ = this.playerPos.z;
+        nctx.playerInHomeElv = Boolean(this.inHyperHomeElv);
+        nctx.playerInNullElv = Boolean(this.inHyperNullElv);
+        nctx.playerInPod = Boolean(this.inHyperPod);
+        nctx.hyperPodSystem = this.house.hyperPodSystem || null;
+
+        // Live NULL FIRE threat vector for NPC panic escape sprint!
+        const nf = this.nullFire;
+        const nfActive = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive());
+        nctx.nullFire.active = nfActive;
+        if (nfActive && nf.pos) {
+          nctx.nullFire.x = nf.pos.x;
+          nctx.nullFire.y = nf.pos.y;
+          nctx.nullFire.z = nf.pos.z;
+          nctx.nullFire.vx = nf.vel ? nf.vel.x : 0;
+          nctx.nullFire.vz = nf.vel ? nf.vel.z : 0;
+          nctx.nullFire.speedMs = nf.speedMs || 0;
+        }
+
         const obs = nctx.obstacles;
-        // [0] Player (only active on ground floor outdoors)
-        obs[0].x = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.x : 1e9;
-        obs[0].z = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.z : 1e9;
+        // [0] Player (active on same level when on foot — enables left/right shoulder-bump!)
+        obs[0].x = !rps.inVehicle ? this.playerPos.x : 1e9;
+        obs[0].z = !rps.inVehicle ? this.playerPos.z : 1e9;
         obs[0].speed = Math.hypot(this.playerVel.x, this.playerVel.z);
-        // [1..4] Camper, Armor, Container, Kei
+        // [1..4] Camper, Armor, Container, Kei (enables vehicle collision & high-speed near-miss evasion!)
         const cp = this.house.camper?.pose;
         obs[1].x = cp ? cp.cx : 1e9; obs[1].z = cp ? cp.cz : 1e9; obs[1].speed = Math.abs(this.house.camper?.speed || 0);
         const ap = this.house.armorCamper?.pose;
@@ -9648,8 +9685,8 @@ export class FirstPersonHouseExplorer {
       const kmh = Math.round(p.speedKmh || 0);
       const remKm = ((p.remainingDistM || 0) / 1000).toFixed(1);
       const label = p.isMoving()
-        ? `HYPER-POD X-500 超高速走行中 (${kmh} km/h・残${remKm}km)`
-        : (p.progress > 0.5 ? 'HYPER-POD X-500 (NULL EREA 100m 地下駅停車中)' : 'HYPER-POD X-500 (自宅 B60F 地下駅停車中)');
+        ? `HYPER-POD X-1000 超高速走行中 (${kmh} km/h・残${remKm}km)`
+        : (p.progress > 0.5 ? 'HYPER-POD X-1000 (NULL EREA 100m 地下駅停車中)' : 'HYPER-POD X-1000 (自宅 B60F 地下駅停車中)');
       return { id: 'hyper_pod_cabin', code: 'POD-500', floor: -60, building: 'hyper_pod', nameJp: label };
     }
     if ((this.inHyperHomeElv && hps?.homeElevator) || (this.inHyperNullElv && hps?.nullElevator)) {
