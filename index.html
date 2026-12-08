@@ -11,9 +11,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-yQQ834G0.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/three-vendor-C-3hAyg_.js">
-  <link rel="stylesheet" crossorigin href="./assets/dev-Q_FQfthG.css">
+  <script type="module" crossorigin src="./assets/dev-DGl-TLkg.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-vendor-CyrQ8sLQ.js">
+  <link rel="stylesheet" crossorigin href="./assets/dev-DhSCboCW.css">
 </head>
 <body>
   <div id="stage" class="stage">
@@ -282,6 +282,21 @@
       <span id="autopilot-stop-label">自動走行中・停止</span>
     </button>
 
+    <!-- Futuristic HYPER-POD X-500 Maglev Transit HUD (Shown Only Inside Pod Cabin) -->
+    <div id="pod-hud" class="pod-hud-bar hidden" aria-label="超高速ポッド操作">
+      <div class="pod-tele-pill">
+        <span class="pod-badge">POD X-500</span>
+        <span id="pod-phase-val" class="pod-phase">待機中</span>
+        <span class="tele-sep">|</span>
+        <span class="tele-item">残 <strong id="pod-rem-val">29.9</strong>km</span>
+      </div>
+      <button id="btn-pod-action" class="drive-action-btn pod-action-btn" type="button">500km/h 発進</button>
+      <div class="drive-speed-pill pod-speed-pill" aria-label="ポッド速度">
+        <strong id="pod-speed-val">0</strong>
+        <span>km/h</span>
+      </div>
+    </div>
+
     <!-- Single Ultra-Minimal Crouch Icon (On-Foot Touch Only, Hidden While Driving) -->
     <div id="mobile-actions" class="mobile-actions">
       <button id="mob-crouch" class="mob-crouch-btn" type="button" aria-label="しゃがむ">
@@ -291,10 +306,69 @@
       </button>
     </div>
 
-    <!-- Edge-to-Edge Fullscreen Pinnacle 2D-Only Cartographic Map Modal -->
+    <!-- Edge-to-Edge Fullscreen Pinnacle 2D / 3D Cartographic Map Modal -->
     <section id="map-modal" class="map-modal mode-2d hidden" role="dialog" aria-modal="true" aria-label="地図" aria-hidden="true">
       <div id="terreno-2d-panel" class="terreno-2d-panel"></div>
+
+      <!-- Interactive 3D Terrain Diorama Overlay (WebGL2 #canvas-3d renders seamlessly underneath!) -->
+      <div id="terreno-3d-panel" class="terreno-3d-panel hidden">
+        <canvas id="terreno-3d-labels" class="terreno-3d-labels" aria-hidden="true"></canvas>
+
+        <div class="map2d-tl-dock">
+          <div id="map3d-veh-seg" class="map2d-veh-seg" role="group" aria-label="自動運転対象">
+            <button type="button" class="map2d-seg-btn" data-veh="kei">
+              <span class="map2d-seg-dot" style="background:#facc15;color:#facc15;"></span>軽
+            </button>
+            <button type="button" class="map2d-seg-btn active" data-veh="camper">
+              <span class="map2d-seg-dot" style="background:#f59e0b;color:#f59e0b;"></span>RV
+            </button>
+            <button type="button" class="map2d-seg-btn" data-veh="armor">
+              <span class="map2d-seg-dot" style="background:#10b981;color:#10b981;"></span>装甲
+            </button>
+            <button type="button" class="map2d-seg-btn" data-veh="k11">
+              <span class="map2d-seg-dot" style="background:#c084fc;color:#c084fc;"></span>K-11
+            </button>
+          </div>
+          <button id="btn-map3d-stop" type="button" class="map2d-stop-pill hidden">自動停止</button>
+        </div>
+
+        <div class="map2d-br-dock" role="group" aria-label="3D地図操作">
+          <button id="btn-map3d-focus" type="button" class="map2d-dock-btn" title="現在地へフォーカス" aria-label="現在地へフォーカス">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </svg>
+          </button>
+          <button id="btn-map3d-overview" type="button" class="map2d-dock-btn" title="全体俯瞰" aria-label="全体俯瞰">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 12 12 17 22 12" />
+              <polyline points="2 17 12 22 22 17" />
+            </svg>
+          </button>
+          <button id="btn-map3d-zoom-in" type="button" class="map2d-dock-btn" title="拡大" aria-label="拡大">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="btn-map3d-zoom-out" type="button" class="map2d-dock-btn" title="縮小" aria-label="縮小">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="map2d-bl-hud">
+          <div id="map3d-meta-line" class="map2d-meta-line">3D地形マップ • 60×60km</div>
+          <div class="map3d-hint-line">ドラッグ: 回転 / 右ドラッグ・2本指: 移動 / タップ: 自動運転</div>
+        </div>
+      </div>
+
       <div class="map-float-tr">
+        <div class="map-mode-seg" role="group" aria-label="地図表示切替">
+          <button id="btn-map-2d" class="map-mode-btn active" type="button" aria-pressed="true">2D</button>
+          <button id="btn-map-3d" class="map-mode-btn" type="button" aria-pressed="false">3D</button>
+        </div>
         <button id="btn-close-map" class="map-icon-btn map-close-icon" type="button" aria-label="閉じる">✕</button>
       </div>
     </section>

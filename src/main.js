@@ -1,4 +1,5 @@
 import { HOUSE } from './planData.js';
+import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from './hyperPodData.js';
 import { FirstPersonHouseExplorer } from './scene3d.js';
 
 const STORAGE_SENS_KEY = 'narrow50_cam_sens';
@@ -88,11 +89,28 @@ const btnVehJetDown = document.getElementById('btn-veh-jet-down');
 const autopilotStopChip = document.getElementById('autopilot-stop-chip');
 const autopilotStopLabel = document.getElementById('autopilot-stop-label');
 
+const podHudEl = document.getElementById('pod-hud');
+const podPhaseValEl = document.getElementById('pod-phase-val');
+const podRemValEl = document.getElementById('pod-rem-val');
+const podSpeedValEl = document.getElementById('pod-speed-val');
+const btnPodAction = document.getElementById('btn-pod-action');
+
 const mobileActionsEl = document.getElementById('mobile-actions');
 const mobCrouch = document.getElementById('mob-crouch');
 
 const mapModal = document.getElementById('map-modal');
 const terreno2dPanel = document.getElementById('terreno-2d-panel');
+const terreno3dPanel = document.getElementById('terreno-3d-panel');
+const terreno3dLabelsCanvas = document.getElementById('terreno-3d-labels');
+const btnMap2d = document.getElementById('btn-map-2d');
+const btnMap3d = document.getElementById('btn-map-3d');
+const map3dVehSeg = document.getElementById('map3d-veh-seg');
+const btnMap3dStop = document.getElementById('btn-map3d-stop');
+const btnMap3dFocus = document.getElementById('btn-map3d-focus');
+const btnMap3dOverview = document.getElementById('btn-map3d-overview');
+const btnMap3dZoomIn = document.getElementById('btn-map3d-zoom-in');
+const btnMap3dZoomOut = document.getElementById('btn-map3d-zoom-out');
+const map3dMetaLine = document.getElementById('map3d-meta-line');
 const btnCloseMap = document.getElementById('btn-close-map');
 
 const joyZone = document.getElementById('joy-zone');
@@ -101,9 +119,12 @@ const joyKnob = document.getElementById('joy-knob');
 const lookZone = document.getElementById('look-zone');
 
 let mapVisible = false;
+let mapMode = '2d'; // '2d' | '3d'
 let settingsVisible = false;
 let perfVisible = false;
 let isDriving = false;
+let inHyperPodHud = false;
+let lastPodHudState = null;
 let isPlayerDead = false;
 let deathShownAtMs = 0;
 let hitFlashTimer = null;
@@ -193,6 +214,10 @@ function setSelectedAutopilotVehicle(v) {
   }
   if (terrenoMap2d && terrenoMap2d.getSelectedVehicle && terrenoMap2d.getSelectedVehicle() !== selectedAutopilotVehicle) {
     terrenoMap2d.setSelectedVehicle(selectedAutopilotVehicle);
+  }
+  if (map3dVehSeg) {
+    const btns = map3dVehSeg.querySelectorAll('[data-veh]');
+    btns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-veh') === selectedAutopilotVehicle));
   }
 }
 
@@ -353,6 +378,190 @@ function ensureMap2D() {
   return terrenoMap2d;
 }
 
+function setMapMode(mode) {
+  const next = mode === '3d' ? '3d' : '2d';
+  if (next !== mapMode) playUi('ui_toggle');
+  mapMode = next;
+  if (mapModal) {
+    mapModal.classList.toggle('mode-2d', mapMode === '2d');
+    mapModal.classList.toggle('mode-3d', mapMode === '3d');
+  }
+  if (terreno2dPanel) terreno2dPanel.classList.toggle('hidden', mapMode !== '2d');
+  if (terreno3dPanel) terreno3dPanel.classList.toggle('hidden', mapMode !== '3d');
+  if (btnMap2d) {
+    btnMap2d.classList.toggle('active', mapMode === '2d');
+    btnMap2d.setAttribute('aria-pressed', String(mapMode === '2d'));
+  }
+  if (btnMap3d) {
+    btnMap3d.classList.toggle('active', mapMode === '3d');
+    btnMap3d.setAttribute('aria-pressed', String(mapMode === '3d'));
+  }
+  if (explorer && typeof explorer.setMapMode === 'function') {
+    explorer.setMapMode(mapMode);
+  }
+  if (mapVisible) {
+    if (mapMode === '3d') {
+      const m3d = explorer && typeof explorer.getOrCreateMap3D === 'function' ? explorer.getOrCreateMap3D() : null;
+      if (m3d && lastPose) {
+        m3d.syncPlayerPose(lastPose);
+      }
+      if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
+    } else {
+      const m2d = ensureMap2D();
+      if (m2d && lastPose) {
+        requestAnimationFrame(() => m2d.render(lastPose));
+      }
+    }
+  }
+}
+
+function renderMap3DLabels(m3d, pose) {
+  if (!terreno3dLabelsCanvas || !m3d) return;
+  const cw = terreno3dLabelsCanvas.clientWidth || window.innerWidth;
+  const ch = terreno3dLabelsCanvas.clientHeight || window.innerHeight;
+  if (!(cw > 0) || !(ch > 0)) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const bw = Math.round(cw * dpr);
+  const bh = Math.round(ch * dpr);
+  if (terreno3dLabelsCanvas.width !== bw || terreno3dLabelsCanvas.height !== bh) {
+    terreno3dLabelsCanvas.width = bw;
+    terreno3dLabelsCanvas.height = bh;
+  }
+  const ctx = terreno3dLabelsCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  const labels = m3d.getProjectedLabels ? m3d.getProjectedLabels(cw, ch) : [];
+  labels.sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
+  const placed = [];
+
+  for (let i = 0; i < labels.length; i++) {
+    const lb = labels[i];
+    ctx.font = '700 11px "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
+    const wMain = ctx.measureText(lb.text || '').width;
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    const wSub = lb.sub ? ctx.measureText(lb.sub).width : 0;
+    const boxW = Math.max(wMain, wSub) + 18;
+    const boxH = lb.sub ? 30 : 20;
+    const bx = lb.x - boxW * 0.5;
+    let by = lb.y - boxH;
+    if (bx + boxW < 8 || bx > cw - 8 || by + boxH < 8 || by > ch - 8) continue;
+
+    // De-overlap: skip crowded minor peaks; smoothly nudge primary hubs vertically so zero labels collide!
+    const collidesAny = (candY) => {
+      for (let j = 0; j < placed.length; j++) {
+        const p = placed[j];
+        if (bx < p.x + p.w + 4 && bx + boxW + 4 > p.x && candY < p.y + p.h + 4 && candY + boxH + 4 > p.y) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (collidesAny(by)) {
+      if ((lb.priority ?? 2) >= 2) continue;
+      let resolved = false;
+      for (const offset of [-(boxH + 6), boxH + 6, -(boxH * 2 + 12), boxH * 2 + 12]) {
+        const candY = by + offset;
+        if (candY >= 48 && candY + boxH <= ch - 48 && !collidesAny(candY)) {
+          by = candY;
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) continue;
+    }
+    placed.push({ x: bx, y: by, w: boxW, h: boxH });
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 13, 24, 0.72)';
+    ctx.strokeStyle = lb.color || '#38bdf8';
+    ctx.lineWidth = lb.priority === 0 ? 1.5 : 1.0;
+    const r = 7;
+    ctx.beginPath();
+    ctx.moveTo(bx + r, by);
+    ctx.lineTo(bx + boxW - r, by);
+    ctx.quadraticCurveTo(bx + boxW, by, bx + boxW, by + r);
+    ctx.lineTo(bx + boxW, by + boxH - r);
+    ctx.quadraticCurveTo(bx + boxW, by + boxH, bx + boxW - r, by + boxH);
+    ctx.lineTo(bx + r, by + boxH);
+    ctx.quadraticCurveTo(bx, by + boxH, bx, by + boxH - r);
+    ctx.lineTo(bx, by + r);
+    ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 11px "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
+    ctx.fillText(lb.text, lb.x, lb.sub ? (by + 10.5) : (by + boxH * 0.5));
+    if (lb.sub) {
+      ctx.fillStyle = lb.color || '#7dd3fc';
+      ctx.font = '600 9.5px ui-monospace, monospace';
+      ctx.fillText(lb.sub, lb.x, by + 22);
+    }
+    ctx.restore();
+  }
+
+  if (btnMap3dStop) {
+    const anyAuto = Boolean(
+      pose?.autopilotRoutes?.kei || pose?.autopilotRoutes?.camper || pose?.autopilotRoutes?.armor || pose?.autopilotRoutes?.k11 || hasActiveAutopilot,
+    );
+    btnMap3dStop.classList.toggle('hidden', !anyAuto);
+  }
+  if (map3dMetaLine && pose) {
+    const hp = pose.hyperPodPose;
+    if (hp && hp.isMoving) {
+      map3dMetaLine.textContent = `3D地形マップ • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h 走行中`;
+    } else if (pose.room && pose.room.nameJp) {
+      map3dMetaLine.textContent = `3D地形マップ • ${pose.room.nameJp}`;
+    } else {
+      map3dMetaLine.textContent = '3D地形マップ • 60×60km';
+    }
+  }
+}
+
+function updatePodHUD(active, state = null) {
+  inHyperPodHud = Boolean(active);
+  lastPodHudState = state;
+  if (podHudEl) {
+    podHudEl.classList.toggle('hidden', !inHyperPodHud || mapVisible || isPlayerDead);
+  }
+  if (!inHyperPodHud || !state) return;
+  if (podSpeedValEl) podSpeedValEl.textContent = String(state.speedKmh ?? 0);
+  if (podRemValEl) podRemValEl.textContent = ((state.remainingDistM ?? 0) / 1000).toFixed(1);
+  if (podPhaseValEl) {
+    const phaseMap = {
+      DOCKED_HOME: '自宅B60F駅 停車中',
+      DOCKED_NULL: 'NULL 100m駅 停車中',
+      DOOR_CLOSING: '気密ドア閉鎖中',
+      LEVITATING: '超電導磁気浮上',
+      ACCELERATING: 'リニア超加速中',
+      CRUISING: '500km/h 巡航中',
+      DECELERATING: '回生ブレーキ減速中',
+      DOOR_OPENING: '到着・気密解除中',
+    };
+    podPhaseValEl.textContent = phaseMap[state.phase] || '待機中';
+  }
+  if (btnPodAction) {
+    if (state.isMoving) {
+      btnPodAction.disabled = !state.canSkip;
+      btnPodAction.classList.toggle('is-skip', Boolean(state.canSkip));
+      btnPodAction.textContent = state.canSkip ? '到着接近 (スキップ)' : '到着減速中...';
+    } else if (state.phase === 'DOCKED_HOME' || state.phase === 'DOCKED_NULL') {
+      btnPodAction.disabled = false;
+      btnPodAction.classList.remove('is-skip');
+      btnPodAction.textContent = state.phase === 'DOCKED_HOME' ? '500km/h 発進 → NULL駅' : '500km/h 帰還 → 自宅駅';
+    } else {
+      btnPodAction.disabled = true;
+      btnPodAction.classList.remove('is-skip');
+      btnPodAction.textContent = '発進シーケンス中...';
+    }
+  }
+}
+
 function syncGameplayOverlayVisibility() {
   const hideGameplay = mapVisible || isPlayerDead;
   if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
@@ -363,12 +572,14 @@ function syncGameplayOverlayVisibility() {
     if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
     if (driveHudEl) driveHudEl.classList.add('hidden');
     if (autopilotStopChip) autopilotStopChip.classList.add('hidden');
+    if (podHudEl) podHudEl.classList.add('hidden');
     if (nullFireHud) nullFireHud.classList.add('hidden');
     if (nullFirePointer) nullFirePointer.classList.add('hidden');
   } else {
     if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
     if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
+    if (podHudEl) podHudEl.classList.toggle('hidden', !inHyperPodHud);
     if (lastNullFireState) renderNullFireUI(lastNullFireState);
   }
 }
@@ -508,6 +719,7 @@ function toggleMap(force = null) {
     if (settingsVisible) toggleSettings(false);
     if (explorer) {
       explorer.setMapOpen(true);
+      if (typeof explorer.setMapMode === 'function') explorer.setMapMode(mapMode);
       if (explorer.drivingVehicle === 'k11' || explorer.activeBuilding === 'k11') {
         setSelectedAutopilotVehicle('k11');
       } else if (explorer.drivingVehicle === 'armor' || explorer.activeBuilding === 'armor') {
@@ -518,9 +730,15 @@ function toggleMap(force = null) {
         setSelectedAutopilotVehicle('camper');
       }
     }
-    const m2d = ensureMap2D();
-    if (m2d && lastPose) {
-      requestAnimationFrame(() => m2d.render(lastPose));
+    if (mapMode === '3d') {
+      const m3d = explorer && typeof explorer.getOrCreateMap3D === 'function' ? explorer.getOrCreateMap3D() : null;
+      if (m3d && lastPose) m3d.syncPlayerPose(lastPose);
+      if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
+    } else {
+      const m2d = ensureMap2D();
+      if (m2d && lastPose) {
+        requestAnimationFrame(() => m2d.render(lastPose));
+      }
     }
   } else if (explorer) {
     explorer.setMapOpen(false);
@@ -652,10 +870,16 @@ try {
   explorer = new FirstPersonHouseExplorer(canvas3dEl, {
     onPoseUpdate: (pose) => {
       lastPose = pose;
-      if (mapVisible && terrenoMap2d) {
+      if (mapVisible && mapMode === '2d' && terrenoMap2d) {
         terrenoMap2d.render(pose);
       }
     },
+    onMap3DFrame: (m3d, pose) => {
+      if (mapVisible && mapMode === '3d') {
+        renderMap3DLabels(m3d, pose);
+      }
+    },
+    onHyperPodChange: (active, state) => updatePodHUD(active, state),
     onAimChange: (aim) => {
       if (isDriving || mapVisible) {
         if (reticleEl) reticleEl.classList.remove('aiming');
@@ -859,8 +1083,181 @@ try {
 // ---- Wire HUD & Settings Events ----
 if (btnMap) btnMap.addEventListener('click', () => toggleMap());
 if (btnCloseMap) btnCloseMap.addEventListener('click', () => toggleMap(false));
+if (btnMap2d) btnMap2d.addEventListener('click', () => setMapMode('2d'));
+if (btnMap3d) btnMap3d.addEventListener('click', () => setMapMode('3d'));
 if (btnSettings) btnSettings.addEventListener('click', () => toggleSettings());
 if (btnCloseSettings) btnCloseSettings.addEventListener('click', () => toggleSettings(false));
+
+if (btnPodAction) {
+  btnPodAction.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!explorer) return;
+    playUi('ui_toggle');
+    if (lastPodHudState && lastPodHudState.isMoving) {
+      explorer.skipHyperPodApproach();
+    } else {
+      explorer.launchHyperPod();
+    }
+  });
+}
+
+if (map3dVehSeg) {
+  map3dVehSeg.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-veh]');
+    if (!btn) return;
+    e.stopPropagation();
+    playUi('ui_toggle');
+    setSelectedAutopilotVehicle(btn.getAttribute('data-veh'));
+  });
+}
+if (btnMap3dStop) {
+  btnMap3dStop.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!explorer) return;
+    playUi('ui_toggle');
+    explorer.cancelAutopilot();
+  });
+}
+if (btnMap3dFocus) {
+  btnMap3dFocus.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('ui_toggle');
+    const focused = m3d.toggleFocusMode();
+    btnMap3dFocus.classList.toggle('is-active', Boolean(focused));
+  });
+}
+if (btnMap3dOverview) {
+  btnMap3dOverview.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('ui_toggle');
+    m3d.resetOverview(false);
+    if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+  });
+}
+if (btnMap3dZoomIn) {
+  btnMap3dZoomIn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('zoom_in');
+    m3d.zoomByFactor(0.76);
+  });
+}
+if (btnMap3dZoomOut) {
+  btnMap3dZoomOut.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('zoom_out');
+    m3d.zoomByFactor(1.30);
+  });
+}
+
+// ---- Interactive 3D Map Camera & Pick Controller (Orbit / Pan / Pinch-Zoom / Tap-to-Route) ----
+if (terreno3dPanel) {
+  const pointers3d = new Map();
+  let drag3dMode = 'orbit'; // 'orbit' | 'pan'
+  let drag3dMoved = 0;
+  let tap3dStart = null;
+  let prevPinchDist = 0;
+  let prevPinchMid = null;
+
+  terreno3dPanel.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  terreno3dPanel.addEventListener('pointerdown', (e) => {
+    if (!mapVisible || mapMode !== '3d' || !explorer) return;
+    if (e.target.closest('button, .map2d-tl-dock, .map2d-br-dock, .map-float-tr')) return;
+    e.preventDefault();
+    try { terreno3dPanel.setPointerCapture(e.pointerId); } catch (_) {}
+    pointers3d.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    if (pointers3d.size === 1) {
+      drag3dMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
+      drag3dMoved = 0;
+      tap3dStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+      prevPinchDist = 0;
+      prevPinchMid = null;
+    } else if (pointers3d.size === 2) {
+      tap3dStart = null;
+      const pts = Array.from(pointers3d.values());
+      prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      prevPinchMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+    }
+  });
+
+  terreno3dPanel.addEventListener('pointermove', (e) => {
+    if (!pointers3d.has(e.pointerId) || !mapVisible || mapMode !== '3d') return;
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    const prev = pointers3d.get(e.pointerId);
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    prev.x = e.clientX;
+    prev.y = e.clientY;
+    const rect = terreno3dPanel.getBoundingClientRect();
+
+    if (pointers3d.size === 1) {
+      drag3dMoved += Math.hypot(dx, dy);
+      if (drag3dMode === 'pan') {
+        m3d.panByScreenDelta(dx, dy, rect.width, rect.height);
+        if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+      } else {
+        m3d.orbitByDelta(dx, dy);
+      }
+    } else if (pointers3d.size >= 2) {
+      const pts = Array.from(pointers3d.values());
+      const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const curMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      if (prevPinchDist > 8 && curDist > 8) {
+        m3d.zoomByFactor(prevPinchDist / curDist);
+      }
+      if (prevPinchMid) {
+        m3d.panByScreenDelta(curMid.x - prevPinchMid.x, curMid.y - prevPinchMid.y, rect.width, rect.height);
+        if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+      }
+      prevPinchDist = curDist;
+      prevPinchMid = curMid;
+    }
+  });
+
+  const end3dPointer = (e, allowTap) => {
+    if (!pointers3d.has(e.pointerId)) return;
+    pointers3d.delete(e.pointerId);
+    if (allowTap && tap3dStart && tap3dStart.pointerId === e.pointerId && drag3dMoved < 8 && pointers3d.size === 0) {
+      const m3d = explorer?.getOrCreateMap3D?.();
+      if (m3d) {
+        const rect = terreno3dPanel.getBoundingClientRect();
+        const hit = m3d.pickAtScreenPoint(e.clientX, e.clientY, rect);
+        if (hit && Number.isFinite(hit.worldX) && Number.isFinite(hit.worldZ)) {
+          playUi('waypoint_set');
+          explorer.startCamperAutopilotTo(selectedAutopilotVehicle, hit.worldX, hit.worldZ, hit.id || 'custom');
+          const vLabel = selectedAutopilotVehicle === 'k11' ? '飛行船 K-11' : (selectedAutopilotVehicle === 'armor' ? 'ARMOR-155' : 'キャンピングカー');
+          showStatusToast(`${vLabel}の目的地を3Dマップで設定しました`, 'ok');
+        }
+      }
+    }
+    if (pointers3d.size < 2) {
+      prevPinchDist = 0;
+      prevPinchMid = null;
+    }
+    if (pointers3d.size === 0) tap3dStart = null;
+  };
+  terreno3dPanel.addEventListener('pointerup', (e) => end3dPointer(e, true));
+  terreno3dPanel.addEventListener('pointercancel', (e) => end3dPointer(e, false));
+  terreno3dPanel.addEventListener('lostpointercapture', (e) => end3dPointer(e, false));
+
+  terreno3dPanel.addEventListener('wheel', (e) => {
+    if (!mapVisible || mapMode !== '3d' || !explorer) return;
+    const m3d = explorer.getOrCreateMap3D?.();
+    if (!m3d) return;
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.12 : 0.89;
+    m3d.zoomByFactor(factor);
+  }, { passive: false });
+}
 
 if (inputSens) {
   inputSens.addEventListener('input', () => applySensitivity(Number(inputSens.value), true));
@@ -1349,7 +1746,51 @@ if (explorer) {
   const floorParam = parseFiniteParam(params.get('floor'));
   const yawParam = parseFiniteParam(params.get('yaw'));
   const pitchParam = parseFiniteParam(params.get('pitch'));
-  if (params.get('b40') === '1') {
+  if (params.get('hyperHome') === '1') {
+    explorer.snapHyperElevator('home', 1, true);
+    explorer.setPose(
+      HYPER_HOME_STATION.cx + 5.8,
+      HYPER_HOME_STATION.cz + 2.0,
+      yawParam !== null ? yawParam : 1.24,
+      pitchParam !== null ? pitchParam : 0.02,
+      1,
+    );
+  } else if (params.get('hyperB60') === '1') {
+    explorer.snapHyperElevator('home', -60, true);
+    explorer.snapHyperPod('home', true);
+    explorer.setPose(
+      HYPER_HOME_STATION.platform.minX + 1.15,
+      HYPER_HOME_STATION.cz,
+      yawParam !== null ? yawParam : -Math.PI * 0.5,
+      pitchParam !== null ? pitchParam : -0.02,
+      -60,
+    );
+  } else if (params.get('hyperPod') === '1') {
+    const startAtNull = params.get('hyperPodStation') === 'null';
+    explorer.snapHyperElevator(startAtNull ? 'null' : 'home', -60, true);
+    explorer.snapHyperPod(startAtNull ? 'null' : 'home', true);
+    const px = startAtNull ? HYPER_POD_LINE.endX : HYPER_POD_LINE.startX;
+    const pz = (startAtNull ? HYPER_POD_LINE.endZ : HYPER_POD_LINE.startZ) + (startAtNull ? -0.55 : 0.55);
+    explorer.setPose(
+      px,
+      pz,
+      yawParam !== null ? yawParam : (startAtNull ? 0 : Math.PI),
+      pitchParam !== null ? pitchParam : -0.05,
+      -60,
+    );
+    if (params.get('hyperPodGo') === '1') {
+      explorer.launchHyperPod(!startAtNull);
+    }
+  } else if (params.get('hyperNull') === '1') {
+    explorer.snapHyperElevator('null', 1, true);
+    explorer.setPose(
+      HYPER_NULL_STATION.cx - 4.8,
+      HYPER_NULL_STATION.cz + 6.8,
+      yawParam !== null ? yawParam : -1.12,
+      pitchParam !== null ? pitchParam : 0.02,
+      1,
+    );
+  } else if (params.get('b40') === '1') {
     explorer.snapNullElevator(-40, true);
     explorer.setPose(
       -16.5,
@@ -1455,10 +1896,11 @@ syncAllSettingsUi();
 
 if (params.get('perf') === '1') togglePerf(true);
 if (params.get('settings') === '1') toggleSettings(true);
+if (params.get('mapMode') === '3d') setMapMode('3d');
 if (params.get('map') === '1') {
   toggleMap(true);
   const mz = parseFiniteParam(params.get('mapZoom'));
-  if (mz !== null) {
+  if (mz !== null && mapMode === '2d') {
     const mcParts = params.get('mapCenter') ? params.get('mapCenter').split(',') : null;
     const mcx = mcParts ? parseFiniteParam(mcParts[0]) : null;
     const mcz = mcParts ? parseFiniteParam(mcParts[1]) : null;
@@ -1473,6 +1915,7 @@ window.__FPS_APP__ = {
   explorer,
   toggleSettings,
   toggleMap,
+  setMapMode,
   applySensitivity,
   applySm11s,
   applyJetFlight,
@@ -1481,7 +1924,10 @@ window.__FPS_APP__ = {
   getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
   teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
   getMap2D: () => ensureMap2D(),
+  getMap3D: () => explorer?.getOrCreateMap3D?.() || null,
   setMapZoom: (z, wx = null, wz = null) => ensureMap2D()?.setView(z, wx, wz),
+  launchHyperPod: (toNull = null) => explorer?.launchHyperPod?.(toNull),
+  skipHyperPodApproach: () => explorer?.skipHyperPodApproach?.(),
   nullFire: {
     spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
     dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
