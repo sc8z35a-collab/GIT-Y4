@@ -8,10 +8,9 @@ import { NULL_EREA } from './airshipData.js';
  * A seamless, pure-white ellipsoidal alien craft (presumably left behind by extraterrestrials):
  *  - Smooth ovoid hull sized intimately for 2 people inside (~2.80m W × 2.24m H × 4.40m L)
  *    with a sweeping ~200° curved panoramic viewport following the ellipsoid contour.
- *  - Boarding triggers automatic silent vertical ascent to 2,000 m AGL at up to 100 km/h (27.78 m/s).
- *  - At 2,000 m hover, opens the Major Scenic Locations guide selector across the 60 km × 60 km world.
- *  - Selecting any destination initiates supernatural inertial-dampened hyper-acceleration up to
- *    700 km/h (194.44 m/s), automatically clearing +4,000 m summits and framing the vista on arrival.
+ *  - Supports immediate free manual steering & flying at ANY altitude (even right at ground hover
+ *    without ascending into the sky!) up to 950 km/h (263.89 m/s), plus optional 2,000 m auto-ascent
+ *    (max 100 km/h) and automated Major Scenic Locations hyper-cruise up to 950 km/h!
  */
 
 export const NULL_FORCE = {
@@ -19,9 +18,9 @@ export const NULL_FORCE = {
   code: 'NF',
   name: 'null force',
   titleJp: '超常高速飛行物体「null force」',
-  subtitleJp: '純白楕円型・二人乗り湾曲パノラマ窓｜自動上昇2,000m（最大100km/h）＆超高速案内（最大700km/h）',
+  subtitleJp: '純白楕円型・二人乗り湾曲パノラマ窓｜地上から自由操縦＆自動絶景案内（最大950km/h）',
   loreJp:
-    '継ぎ目も翼も推進機構も一切見当たらない純白の楕円型飛行物体。内部は人二人ほどの静謐な空間と広大な湾曲窓を備え、搭乗すると自動で上空2,000mまで上昇（最大時速100km）し、選択した絶景ロケーションへ最大時速700kmで超高速移動する。おそらく宇宙人の忘れ物だ。',
+    '継ぎ目も翼も推進機構も一切見当たらない純白の楕円型飛行物体。内部は人二人ほどの静謐な空間と広大な湾曲窓を備え、上空に上がらなくても地上低空から自在にハンドル操縦でき、最大時速950kmの超高速移動および上空2,000m自動上昇（最大100km/h）・主要絶景ロケーション自動案内にも対応する。おそらく宇宙人の忘れ物だ。',
 
   // Exact Outer Ellipsoid Semi-Axes (Meters)
   // Full outer dimensions: Width 2.80m × Height 2.24m × Length 4.40m
@@ -52,6 +51,8 @@ export const NULL_FORCE = {
     hoodCamRel: { x: 0.0, y: 0.16, z: -2.38 },
     // Levitating alien star-orb console between the two seats
     orbRel: { x: 0.0, y: -0.22, z: -0.74 },
+    // Levitating alien magnetic steering halo directly before the left pilot seat (zero steering column!)
+    steerHaloRel: { x: -0.45, y: -0.11, z: -0.56 },
   },
 
   // Curved Panoramic Window Angular Aperture on the Ellipsoid Surface
@@ -72,7 +73,7 @@ export const NULL_FORCE = {
     yaw: 0.26, // Gently angled toward NARROW-50 mossy stepping stones
   },
 
-  // EXACT Flight Envelope Specifications (matching user request)
+  // EXACT Flight Envelope Specifications (matching user requests)
   flight: {
     autoAscentTargetAGL: 2000.0,       // Automatic climb target: 2,000 m AGL!
     maxAscentSpeedKmh: 100.0,          // Max vertical climb speed: 100 km/h!
@@ -80,19 +81,31 @@ export const NULL_FORCE = {
     ascentAccelMs2: 5.8,               // Smooth zero-G vertical ramp to 100 km/h
     ascentBrakeDecelMs2: 3.6,          // Silky S-curve hover stop at 2,000 m
 
-    maxCruiseSpeedKmh: 700.0,          // Max hyper-cruise speed: 700 km/h!
-    maxCruiseSpeedMs: 700.0 / 3.6,     // 194.4444 m/s
-    cruiseAccelMs2: 32.0,              // Supernatural rapid acceleration (0 -> 700 km/h in ~6.5s)
-    cruiseBrakeDecelMs2: 20.0,         // Smooth, overshoot-free deceleration into scenic overlook
+    maxCruiseSpeedKmh: 950.0,          // Max hyper-cruise & free-flight speed: 950 km/h!
+    maxCruiseSpeedMs: 950.0 / 3.6,     // 263.8889 m/s
+    cruiseAccelMs2: 46.0,              // Supernatural rapid acceleration (0 -> 950 km/h in ~6.2s)
+    cruiseBrakeDecelMs2: 28.0,         // Smooth, overshoot-free deceleration into scenic overlook
+
+    maxManualSpeedKmh: 950.0,          // Manual forward flight max speed: 950 km/h!
+    maxManualSpeedMs: 950.0 / 3.6,     // 263.8889 m/s
+    maxManualReverseKmh: 160.0,        // Manual reverse max speed: 160 km/h
+    maxManualReverseMs: 160.0 / 3.6,
+    manualLowAccelMs2: 24.0,           // Crisp controllable low-speed acceleration near ground/compound
+    manualHighAccelMs2: 56.0,          // Exhilarating hyper-surge acceleration up to 950 km/h
+    manualBrakeDecelMs2: 68.0,         // Confident zero-G inertial airbrake from 950 km/h
+    manualSteerYawLowRadS: 1.85,       // Agile steering rate at ground/low speed
+    manualSteerYawHighRadS: 0.95,      // Stable razor-sharp carving at 950 km/h
+    manualClimbSpeedMs: 100.0 / 3.6,   // Up to 100 km/h vertical climb on manual control
+    manualDescendSpeedMs: 140.0 / 3.6, // Responsive manual descent
 
     maxDescentSpeedKmh: 165.0,         // Smooth automated descent speed (~45.8 m/s)
     maxDescentSpeedMs: 165.0 / 3.6,
     descentBrakeDecelMs2: 6.5,
 
-    minTerrainClearanceCruiseM: 320.0, // Minimum terrain clearance during 700 km/h cruise over +4,000m peaks
+    minTerrainClearanceCruiseM: 340.0, // Minimum terrain clearance during 950 km/h cruise over +4,000m peaks
     minAltitudeAGLHover: 25.0,
     maxAltitudeASL: 7200.0,            // Supports 2,000m AGL even above +4,000m summits!
-    boardingSealSec: 0.85,             // Seamless phase-hatch closure before liftoff
+    boardingSealSec: 0.85,             // Seamless phase-hatch closure before optional auto-ascent
     orbitRadiusM: 170.0,               // Gentle panoramic scenic orbit radius when enabled
     orbitAngularSpeed: 0.085,          // Calm scenic panorama revolution (~74s / full 360°)
   },

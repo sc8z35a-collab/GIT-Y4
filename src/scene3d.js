@@ -214,10 +214,11 @@ export class FirstPersonHouseExplorer {
     this.autoJumpCooldown = 0.0;
     this.autoDoorsReadyTimer = 0.55;
 
-    this.drivingVehicle = null; // null | 'camper' | 'kei' | 'armor' | 'k11'
+    this.drivingVehicle = null; // null | 'camper' | 'kei' | 'armor' | 'k11' | 'null_force'
     this.driveCamMode = 'cockpit'; // 'cockpit' | 'hood' | 'chase'
     this.k11ClimbInput = 0; // -1 descend, 0 hold, +1 climb (touch HUD buttons)
     this.vehJetClimbInput = 0; // -1 descend, 0 hold, +1 climb (ground-vehicle jet flight touch HUD)
+    this.nfClimbInput = 0; // -1 descend, 0 hold, +1 climb (null force free flight touch HUD)
     this.bumpCooldown = 0;
     this.vehicleBlockedTimer = 0;
 
@@ -507,7 +508,7 @@ export class FirstPersonHouseExplorer {
       : (64 + podFovBoost);
     if (inNullForce && this.house?.nullForce) {
       const spdNorm = Math.max(0, Math.min(1, (this.house.nullForce.horizSpeedKmh || 0) / NULL_FORCE.flight.maxCruiseSpeedKmh));
-      targetFov += Math.pow(spdNorm, 1.35) * (this.driveCamMode === 'chase' ? 6.0 : 8.5);
+      targetFov += Math.pow(spdNorm, 1.25) * (this.driveCamMode === 'chase' ? 7.5 : 11.5);
     }
     if (this.terreno) {
       this.terreno.setVisible(!underground);
@@ -757,6 +758,7 @@ export class FirstPersonHouseExplorer {
     this.virtualMove.sprint = false;
     this.k11ClimbInput = 0;
     this.vehJetClimbInput = 0;
+    this.nfClimbInput = 0;
     this.inElevator = false;
     this.inExtElevator = false;
     this.inNullElevator = false;
@@ -1224,6 +1226,10 @@ export class FirstPersonHouseExplorer {
 
   setVehicleJetClimbInput(v) {
     this.vehJetClimbInput = Math.max(-1, Math.min(1, Number(v) || 0));
+  }
+
+  setNullForceClimbInput(v) {
+    this.nfClimbInput = Math.max(-1, Math.min(1, Number(v) || 0));
   }
 
   _getVehicleJetSpecs(vehicleKey) {
@@ -1852,15 +1858,17 @@ export class FirstPersonHouseExplorer {
       let etaSec = 0;
       if (veh.phase === 'HYPER_CRUISE' && veh.selectedDest) {
         remDistM = Math.hypot(veh.selectedDest.x - veh.pose.cx, veh.selectedDest.z - veh.pose.cz);
-        const effSpd = Math.max(35.0, veh.horizSpeedMs || 0, NULL_FORCE.flight.maxCruiseSpeedMs * 0.72);
-        etaSec = Math.max(1, Math.round(remDistM / effSpd + 3.5));
+        const effSpd = Math.max(45.0, veh.horizSpeedMs || 0, NULL_FORCE.flight.maxCruiseSpeedMs * 0.72);
+        etaSec = Math.max(1, Math.round(remDistM / effSpd + 3.0));
       } else if (veh.phase === 'AUTO_ASCENT') {
         const remY = Math.max(0, (veh.targetAscentY || 0) - (veh.pose.y || 0));
         const effClimb = Math.max(14.0, Math.abs(veh.velY || 0), NULL_FORCE.flight.maxAscentSpeedMs * 0.85);
         etaSec = Math.max(1, Math.round(remY / effClimb + 2.0));
       }
+      const isLowFreeFlight = veh.phase === 'MANUAL_FLIGHT' && (veh.altitudeAGL || 0) < 15.0;
       const phaseLabels = {
         PARKED: '待機中（着陸）',
+        MANUAL_FLIGHT: isLowFreeFlight ? '自由操縦（低空）' : '自由操縦',
         BOARDING_SEAL: '超常フィールド起動',
         AUTO_ASCENT: '自動上昇中 → 2,000m',
         HOVER_SELECT: '上空 2,000m 静止待機',
@@ -1871,6 +1879,9 @@ export class FirstPersonHouseExplorer {
       const displaySpeedKmh = veh.phase === 'AUTO_ASCENT' || veh.phase === 'DESCENDING_LAND'
         ? Math.round(Math.hypot(veh.horizSpeedKmh || 0, veh.vertSpeedKmh || 0))
         : Math.round(veh.horizSpeedKmh || Math.abs(veh.vertSpeedKmh || 0));
+      const canAutoAscent = (veh.altitudeAGL || 0) < (NULL_FORCE.flight.autoAscentTargetAGL - 60.0)
+        && veh.phase !== 'HYPER_CRUISE'
+        && veh.phase !== 'DESCENDING_LAND';
       this.callbacks.onDriveChange(true, {
         vehicle: 'null_force',
         badge: 'null force',
@@ -1889,6 +1900,7 @@ export class FirstPersonHouseExplorer {
         arrivedDest: veh.arrivedDest || null,
         orbitEnabled: Boolean(veh.orbitEnabled),
         autoDisembarkOnLand: Boolean(veh.autoDisembarkOnLand),
+        canAutoAscent,
         canAutopilot: false,
         headlightsOn: false,
         camMode: this.driveCamMode,
@@ -2119,12 +2131,15 @@ export class FirstPersonHouseExplorer {
       nf.autoDisembarkOnLand = false;
       nf.orbitEnabled = false;
       nf.landTarget = null;
+      nf.steerInput = 0;
+      nf.throttleInput = 0;
+      this.nfClimbInput = 0;
       const surfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : -0.35;
       nf.altitudeAGL = Math.max(0, nf.pose.y - surfY);
 
       if (this.audio.playNullForceChime) this.audio.playNullForceChime('board');
 
-      if (!opts.skipAutoAscent && (nf.phase === 'PARKED' || nf.phase === 'DESCENDING_LAND' || nf.altitudeAGL < 120.0)) {
+      if (opts.autoAscent && (nf.phase === 'PARKED' || nf.phase === 'MANUAL_FLIGHT' || nf.phase === 'DESCENDING_LAND' || nf.altitudeAGL < 120.0)) {
         nf.launchGroundY = surfY;
         const maxLocalY = NULL_FORCE.flight.maxAltitudeASL - TERRENO_WORLD.baseElevationASL;
         nf.targetAscentY = Math.min(maxLocalY, surfY + NULL_FORCE.flight.autoAscentTargetAGL);
@@ -2132,11 +2147,19 @@ export class FirstPersonHouseExplorer {
         nf.phaseTimer = 0;
         nf.selectedDest = null;
         nf.arrivedDest = null;
-        this._notifyStatus('null force 搭乗 — 上空 2,000m へ自動上昇開始（最大時速 100km）', 'ok');
+        this._notifyStatus('null force 搭乗 — 上空 2,000m へ自動上昇開始（最大時速 100km・WASDでいつでも自由操縦可）', 'ok');
       } else if (nf.phase === 'HOVER_SELECT') {
         if (this.callbacks.onNullForceSelectReady) {
           this.callbacks.onNullForceSelectReady(this.getNullForceScenicLocations());
         }
+      } else if (nf.phase !== 'HYPER_CRUISE') {
+        // Immediate free steering right at current altitude (even on ground hover without ascending to 2,000m!)
+        nf.phase = 'MANUAL_FLIGHT';
+        nf.phaseTimer = 0;
+        nf.selectedDest = null;
+        nf.queuedDest = null;
+        nf.arrivedDest = null;
+        this._notifyStatus('null force 搭乗 — WASD/スティックで自由操縦（最大950km/h）・「2000m上昇」や「絶景選択」も利用可能', 'ok');
       }
       this._syncCameraFrustum();
       this._notifyDriveHUD();
@@ -2144,6 +2167,7 @@ export class FirstPersonHouseExplorer {
     }
 
     // Disembarking: If still high in the air, initiate smooth automated landing first for safety!
+    this.nfClimbInput = 0;
     const surfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : -0.35;
     nf.altitudeAGL = Math.max(0, nf.pose.y - surfY);
     if (!opts.forceInstant && nf.altitudeAGL > 2.6) {
@@ -2159,6 +2183,9 @@ export class FirstPersonHouseExplorer {
     nf.velX = 0;
     nf.velY = 0;
     nf.velZ = 0;
+    nf.yawRate = 0;
+    nf.steerInput = 0;
+    nf.throttleInput = 0;
     nf.horizSpeedMs = 0;
     nf.horizSpeedKmh = 0;
     nf.vertSpeedKmh = 0;
@@ -2205,6 +2232,32 @@ export class FirstPersonHouseExplorer {
     this._notifyStatus('null force から降機しました', 'info');
   }
 
+  commandNullForceAutoAscent() {
+    const nf = this.house?.nullForce;
+    if (!nf) return false;
+    this.audio.init();
+    if (this.drivingVehicle !== 'null_force') {
+      this.toggleNullForce(true, { autoAscent: true });
+      return true;
+    }
+    const surfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : -0.35;
+    const maxLocalY = NULL_FORCE.flight.maxAltitudeASL - TERRENO_WORLD.baseElevationASL;
+    nf.launchGroundY = surfY;
+    nf.targetAscentY = Math.min(maxLocalY, surfY + NULL_FORCE.flight.autoAscentTargetAGL);
+    nf.selectedDest = null;
+    nf.arrivedDest = null;
+    nf.orbitEnabled = false;
+    nf.autoDisembarkOnLand = false;
+    nf.landTarget = null;
+    nf.phase = 'AUTO_ASCENT';
+    nf.phaseTimer = 0;
+    if (this.audio.playNullForceChime) this.audio.playNullForceChime('board');
+    if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
+    this._notifyStatus('上空 2,000m へ自動上昇開始（最大時速 100km・WASDでいつでも自由操縦へ戻せます）', 'ok');
+    this._notifyDriveHUD();
+    return true;
+  }
+
   selectNullForceDestination(destOrId) {
     const nf = this.house?.nullForce;
     if (!nf) return null;
@@ -2219,21 +2272,21 @@ export class FirstPersonHouseExplorer {
     nf.orbitEnabled = false;
     nf.landTarget = null;
 
-    // If not aboard yet, board first so automatic 2,000m ascent runs and launches cleanly!
+    // If not aboard yet, board smoothly without waiting on forced 2,000m climb!
     if (this.drivingVehicle !== 'null_force') {
       this.toggleNullForce(true);
     }
 
-    // If still ascending to 2,000m, queue the selected destination for automatic hyper-launch at 2,000m!
+    // If explicitly ascending to 2,000m via AUTO_ASCENT, queue for hyper-launch at 2,000m!
     if (nf.phase === 'BOARDING_SEAL' || nf.phase === 'AUTO_ASCENT') {
       nf.queuedDest = dest;
       if (this.audio.playNullForceChime) this.audio.playNullForceChime('board');
-      this._notifyStatus(`目的地予約：${dest.nameJp} — 上空 2,000m 到達後、最大700km/hで発進します`, 'ok');
+      this._notifyStatus(`目的地予約：${dest.nameJp} — 上空 2,000m 到達後、最大950km/hで発進します`, 'ok');
       this._notifyDriveHUD();
       return dest;
     }
 
-    // Already at 2,000m hover or scenic arrival -> engage 700 km/h supernatural hyper-cruise immediately!
+    // From MANUAL_FLIGHT, HOVER_SELECT, SCENIC_ARRIVAL, or anywhere -> launch 950 km/h hyper-cruise immediately!
     this._launchNullForceHyperCruise(dest);
     return dest;
   }
@@ -2275,14 +2328,14 @@ export class FirstPersonHouseExplorer {
     const curSurfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : 0;
     const destSurfY = this.terreno ? this.terreno.getHeightAt(dest.x, dest.z) : 0;
     const distM = Math.hypot(dest.x - nf.pose.cx, dest.z - nf.pose.cz);
-    // Maintain high scenic cruise corridor (preserve 2,000m when launching from hover, or rise above ridges if short hop)
+    // Maintain high scenic cruise corridor (preserve high altitude if already aloft, or climb cleanly over ridges from ground)
     const minCorridor = Math.max(curSurfY, destSurfY) + (distM > 2500 ? 680.0 : 220.0);
     nf.cruiseFloorY = Math.max(nf.pose.y, minCorridor);
     nf.phase = 'HYPER_CRUISE';
     nf.phaseTimer = 0;
     if (this.audio.playNullForceChime) this.audio.playNullForceChime('warp_launch');
     if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
-    this._notifyStatus(`null force 超高速発進 → ${dest.nameJp}（最大時速 700km）`, 'ok');
+    this._notifyStatus(`null force 超高速発進 → ${dest.nameJp}（最大時速 950km）`, 'ok');
     this._notifyDriveHUD();
   }
 
@@ -4845,10 +4898,11 @@ export class FirstPersonHouseExplorer {
 
   /**
    * Paranormal High-Speed Scenic Craft "null force" Physics & Guidance Engine:
-   *  1. BOARDING_SEAL -> AUTO_ASCENT: Automatic vertical climb to 2,000 m AGL at max 100 km/h (27.78 m/s).
-   *  2. HOVER_SELECT: Silent zero-G hover at 2,000 m opening Major Scenic Locations selector.
-   *  3. HYPER_CRUISE: Supernatural rapid acceleration up to 700 km/h (194.44 m/s) with dynamic +4,000 m terrain clearance.
-   *  4. SCENIC_ARRIVAL: Smooth vista framing through the ~197° curved panoramic window + optional 360° scenic orbit.
+   *  0. MANUAL_FLIGHT: Immediate free 3D steering & flight at ANY altitude (ground-skimming hover to +7,200 m ASL) up to 950 km/h!
+   *  1. AUTO_ASCENT: Optional smooth vertical rise to 2,000 m AGL strictly capped at 100 km/h (27.78 m/s).
+   *  2. HOVER_SELECT: Silent 2,000 m hover while selecting from Major Scenic Locations.
+   *  3. HYPER_CRUISE: Supernatural rapid acceleration up to 950 km/h (263.89 m/s) with dynamic +4,000 m terrain clearance.
+   *  4. SCENIC_ARRIVAL: Smooth vista framing through the ~200° curved panoramic window + optional 360° scenic orbit.
    *  5. DESCENDING_LAND: Automated safe dry-land touchdown (+ optional auto-disembark).
    */
   _stepNullForce(dt, elapsed) {
@@ -4867,6 +4921,23 @@ export class FirstPersonHouseExplorer {
     nf.pose.yaw = prevYaw;
 
     const getSurfY = (wx, wz) => (this.terreno ? this.terreno.getHeightAt(wx, wz) : -0.35);
+    const getWaterSafeSurfY = (wx, wz) => {
+      let gy = getSurfY(wx, wz);
+      const rv = evalMainRiver(wz);
+      if (rv && Math.abs(wx - rv.x) < (rv.halfWidth || 14.0) * 1.15 && gy < rv.waterY) {
+        gy = rv.waterY;
+      }
+      const basins = this.terreno?.geomorph?.geologyState?.emergentWaterBasins;
+      if (basins && basins.length > 0) {
+        for (let i = 0; i < basins.length; i++) {
+          const b = basins[i];
+          if (b && Math.abs(wx - b.cx) < b.spanX * 0.55 && Math.abs(wz - b.cz) < b.spanZ * 0.55 && gy < b.waterY) {
+            gy = b.waterY;
+          }
+        }
+      }
+      return gy;
+    };
     const surfY = getSurfY(nf.pose.cx, nf.pose.cz);
     const maxLocalY = F.maxAltitudeASL - TERRENO_WORLD.baseElevationASL;
 
@@ -4874,13 +4945,43 @@ export class FirstPersonHouseExplorer {
     let desiredRoll = 0;
     nf.phaseTimer = (nf.phaseTimer || 0) + dt;
 
-    // Gather subtle manual yaw nudge when hovering / sightseeing
-    let yawNudge = 0;
-    if (isAboard && !this.mapOpen && (nf.phase === 'HOVER_SELECT' || nf.phase === 'SCENIC_ARRIVAL' || nf.phase === 'AUTO_ASCENT')) {
-      if (this.keys.has('a') || this.keys.has('arrowleft')) yawNudge += 1;
-      if (this.keys.has('d') || this.keys.has('arrowright')) yawNudge -= 1;
-      if (Math.abs(this.virtualMove.x) > 0.12) yawNudge -= this.virtualMove.x;
-      yawNudge = Math.max(-1, Math.min(1, yawNudge));
+    // Gather full manual steering, throttle, and altitude controls whenever aboard!
+    let fwdIn = 0;
+    let steerIn = 0;
+    let altIn = 0;
+    if (isAboard && !this.mapOpen && !this.playerDead) {
+      if (this.keys.has('w') || this.keys.has('arrowup')) fwdIn += 1;
+      if (this.keys.has('s') || this.keys.has('arrowdown')) fwdIn -= 1;
+      if (this.keys.has('a') || this.keys.has('arrowleft')) steerIn += 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) steerIn -= 1;
+      if (this.keys.has(' ') || this.keys.has('r') || this.keys.has('q')) altIn += 1;
+      if (this.keys.has('shift') || this.keys.has('f')) altIn -= 1;
+      if (Math.abs(this.virtualMove.z) > 0.06) fwdIn -= this.virtualMove.z;
+      if (Math.abs(this.virtualMove.x) > 0.06) steerIn -= this.virtualMove.x;
+      altIn += this.nfClimbInput || 0;
+      fwdIn = Math.max(-1, Math.min(1, fwdIn));
+      steerIn = Math.max(-1, Math.min(1, steerIn));
+      altIn = Math.max(-1, Math.min(1, altIn));
+    }
+    nf.steerInput = steerIn;
+    nf.throttleInput = fwdIn;
+
+    // Instant seamless manual control takeover from ANY automated phase!
+    const hasManualControl = Math.abs(fwdIn) > 0.16 || Math.abs(steerIn) > 0.18 || Math.abs(altIn) > 0.16;
+    const canTakeover = nf.phase === 'PARKED'
+      || nf.phase === 'HOVER_SELECT'
+      || nf.phase === 'SCENIC_ARRIVAL'
+      || ((nf.phase === 'AUTO_ASCENT' || nf.phase === 'BOARDING_SEAL' || nf.phase === 'HYPER_CRUISE' || nf.phase === 'DESCENDING_LAND') && nf.phaseTimer > 0.35);
+    if (isAboard && !this.mapOpen && nf.phase !== 'MANUAL_FLIGHT' && hasManualControl && canTakeover) {
+      nf.phase = 'MANUAL_FLIGHT';
+      nf.phaseTimer = 0;
+      nf.selectedDest = null;
+      nf.queuedDest = null;
+      nf.orbitEnabled = false;
+      nf.autoDisembarkOnLand = false;
+      nf.landTarget = null;
+      if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
+      this._notifyDriveHUD();
     }
 
     if (nf.phase === 'PARKED') {
@@ -4889,13 +4990,148 @@ export class FirstPersonHouseExplorer {
       nf.velX = 0;
       nf.velY = 0;
       nf.velZ = 0;
+      nf.yawRate = 0;
       nf.horizSpeedMs = 0;
+    } else if (nf.phase === 'MANUAL_FLIGHT') {
+      // Free 3D Anti-Gravity Steering & Flight at ANY altitude (ground-skimming hover to +7,200m ASL!) up to 950.0 km/h!
+      const speedFrac = Math.min(1.0, (nf.horizSpeedMs || 0) / F.maxManualSpeedMs);
+      const maxYawRate = F.manualSteerYawLowRadS + (F.manualSteerYawHighRadS - F.manualSteerYawLowRadS) * Math.pow(speedFrac, 0.75);
+      const targetYawRate = steerIn * maxYawRate;
+      nf.yawRate = (nf.yawRate || 0) + (targetYawRate - (nf.yawRate || 0)) * Math.min(1, dt * 8.5);
+      nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + nf.yawRate * dt);
+
+      const fx = -Math.sin(nf.pose.yaw);
+      const fz = -Math.cos(nf.pose.yaw);
+      const rx = Math.cos(nf.pose.yaw);
+      const rz = -Math.sin(nf.pose.yaw);
+
+      let fwdSpd = (nf.velX || 0) * fx + (nf.velZ || 0) * fz;
+      let latSpd = (nf.velX || 0) * rx + (nf.velZ || 0) * rz;
+
+      // Crisp anti-gravity lateral slip vectoring (smoothly carves along nose heading!)
+      latSpd *= Math.exp(-5.8 * dt);
+      if (Math.abs(latSpd) < 0.02) latSpd = 0;
+
+      if (fwdIn > 0.04) {
+        const targetFwd = fwdIn * F.maxManualSpeedMs;
+        // Progressive surge: gentle controllable acceleration at low speed, exhilarating ramp up to exact 950.0 km/h!
+        const surgeT = Math.min(1.0, Math.max(0, fwdSpd) / 48.0);
+        const effAccel = F.manualLowAccelMs2 + (F.manualHighAccelMs2 - F.manualLowAccelMs2) * surgeT;
+        if (fwdSpd < targetFwd) {
+          fwdSpd = Math.min(targetFwd, fwdSpd + effAccel * (0.35 + 0.65 * fwdIn) * dt);
+        } else {
+          fwdSpd += (targetFwd - fwdSpd) * Math.min(1, dt * 2.4);
+        }
+      } else if (fwdIn < -0.04) {
+        if (fwdSpd > 1.2) {
+          // Strong smooth inertial airbrake from up to 950 km/h
+          fwdSpd = Math.max(0, fwdSpd - F.manualBrakeDecelMs2 * Math.abs(fwdIn) * dt);
+        } else {
+          const targetRev = fwdIn * F.maxManualReverseMs;
+          const revAccel = 22.0;
+          if (fwdSpd > targetRev) {
+            fwdSpd = Math.max(targetRev, fwdSpd - revAccel * Math.abs(fwdIn) * dt);
+          } else {
+            fwdSpd += (targetRev - fwdSpd) * Math.min(1, dt * 3.0);
+          }
+        }
+      } else {
+        // Serene zero-G coast & settle to clean hover
+        const dampRate = Math.abs(fwdSpd) < 12.0 ? 3.2 : 1.45;
+        fwdSpd *= Math.exp(-dampRate * dt);
+        if (Math.abs(fwdSpd) < 0.06) fwdSpd = 0;
+      }
+
+      // Hard physical cap at exact 950.0 km/h forward / 160.0 km/h reverse!
+      fwdSpd = Math.max(-F.maxManualReverseMs, Math.min(F.maxManualSpeedMs, fwdSpd));
+      nf.velX = fx * fwdSpd + rx * latSpd;
+      nf.velZ = fz * fwdSpd + rz * latSpd;
+      const planarSpd = Math.hypot(nf.velX, nf.velZ);
+      if (planarSpd > F.maxManualSpeedMs) {
+        const capScale = F.maxManualSpeedMs / planarSpd;
+        nf.velX *= capScale;
+        nf.velZ *= capScale;
+      }
+      nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
+
+      let nextX = Math.max(TERRENO_WORLD.playMinX + 45, Math.min(TERRENO_WORLD.playMaxX - 45, nf.pose.cx + nf.velX * dt));
+      let nextZ = Math.max(TERRENO_WORLD.playMinZ + 45, Math.min(TERRENO_WORLD.playMaxZ - 45, nf.pose.cz + nf.velZ * dt));
+
+      // Low-altitude compound building sliding safety (NARROW-50 main tower & garage)
+      if (nf.pose.y < 20.5) {
+        const pushOutBox = (minX, maxX, minZ, maxZ, roofY) => {
+          if (nf.pose.y >= roofY) return;
+          const pad = H.rx + 0.35;
+          if (nextX > minX - pad && nextX < maxX + pad && nextZ > minZ - pad && nextZ < maxZ + pad) {
+            const dL = Math.abs(nextX - (minX - pad));
+            const dR = Math.abs((maxX + pad) - nextX);
+            const dN = Math.abs(nextZ - (minZ - pad));
+            const dS = Math.abs((maxZ + pad) - nextZ);
+            const m = Math.min(dL, dR, dN, dS);
+            if (m === dL) { nextX = minX - pad; nf.velX = Math.min(0, nf.velX); }
+            else if (m === dR) { nextX = maxX + pad; nf.velX = Math.max(0, nf.velX); }
+            else if (m === dN) { nextZ = minZ - pad; nf.velZ = Math.min(0, nf.velZ); }
+            else { nextZ = maxZ + pad; nf.velZ = Math.max(0, nf.velZ); }
+          }
+        };
+        pushOutBox(-0.2, 3.8, -0.2, 12.8, 19.6);
+        pushOutBox(10.8, 23.2, -3.2, 12.2, 7.2);
+      }
+
+      nf.pose.cx = nextX;
+      nf.pose.cz = nextZ;
+
+      // Vertical manual control + intelligent ground-skimming / terrain-surfing hover cushion!
+      const targetVy = altIn > 0.04
+        ? altIn * F.manualClimbSpeedMs
+        : (altIn < -0.04 ? altIn * F.manualDescendSpeedMs : 0);
+      nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 5.2);
+      if (Math.abs(altIn) <= 0.04 && Math.abs(nf.velY) < 0.06) nf.velY = 0;
+      nf.pose.y += nf.velY * dt;
+
+      const safeSurfNow = getWaterSafeSurfY(nf.pose.cx, nf.pose.cz);
+      const speedCushion = Math.min(2.2, (nf.horizSpeedMs / F.maxManualSpeedMs) * 2.2);
+      let minHoverY = safeSurfNow + H.hoverRestClearance + speedCushion;
+
+      // Predictive terrain-surfing cushion when flying fast near slopes/cliffs (keeps you off rocks without forcing high climb!)
+      if (nf.horizSpeedMs > 12.0 && (nf.pose.y - safeSurfNow) < 48.0) {
+        const vxU = nf.velX / nf.horizSpeedMs;
+        const vzU = nf.velZ / nf.horizSpeedMs;
+        const speedSecScale = Math.max(0.25, Math.min(1.0, nf.horizSpeedMs / 180.0));
+        const probeDists = [16 * speedSecScale, 48 * speedSecScale, 105 * speedSecScale];
+        for (let i = 0; i < probeDists.length; i++) {
+          const pd = probeDists[i];
+          const sy = getWaterSafeSurfY(nf.pose.cx + vxU * pd, nf.pose.cz + vzU * pd);
+          const reqY = sy + H.hoverRestClearance + speedCushion + (i === 0 ? 1.0 : 0.0);
+          if (reqY > minHoverY) minHoverY = reqY;
+        }
+      }
+
+      if (nf.pose.y < minHoverY) {
+        const hardFloor = safeSurfNow + H.hoverRestClearance;
+        if (nf.pose.y < hardFloor) {
+          nf.pose.y = hardFloor;
+          if (nf.velY < 0) nf.velY = 0;
+        } else {
+          nf.pose.y += (minHoverY - nf.pose.y) * Math.min(1, dt * 7.5);
+          if (nf.velY < 0) nf.velY *= Math.exp(-8.0 * dt);
+        }
+      }
+      if (nf.pose.y > maxLocalY) {
+        nf.pose.y = maxLocalY;
+        if (nf.velY > 0) nf.velY = 0;
+      }
+
+      const newSpeedFrac = nf.horizSpeedMs / F.maxManualSpeedMs;
+      desiredRoll = Math.max(-0.34, Math.min(0.34, nf.yawRate * (0.14 + 0.24 * newSpeedFrac)));
+      desiredPitch = Math.max(-0.11, Math.min(0.09, -fwdIn * (0.045 + 0.045 * newSpeedFrac) + nf.velY * 0.0022));
     } else if (nf.phase === 'BOARDING_SEAL') {
       const restY = surfY + H.hoverRestClearance + 0.18 * Math.min(1, nf.phaseTimer / Math.max(0.1, F.boardingSealSec));
       nf.pose.y += (restY - nf.pose.y) * Math.min(1, dt * 5.0);
       nf.velX = 0;
       nf.velY = 0;
       nf.velZ = 0;
+      nf.yawRate = 0;
       nf.horizSpeedMs = 0;
       if (nf.phaseTimer >= F.boardingSealSec) {
         nf.phase = 'AUTO_ASCENT';
@@ -4919,11 +5155,9 @@ export class FirstPersonHouseExplorer {
       nf.pose.y += nf.velY * dt;
       nf.velX *= Math.exp(-6.0 * dt);
       nf.velZ *= Math.exp(-6.0 * dt);
+      nf.yawRate = 0;
       nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
 
-      if (Math.abs(yawNudge) > 0.01) {
-        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.72 * dt);
-      }
       desiredPitch = 0.025 * Math.min(1, nf.velY / F.maxAscentSpeedMs);
 
       if (remY <= 0.85 && nf.velY < 1.5) {
@@ -4937,7 +5171,7 @@ export class FirstPersonHouseExplorer {
         } else {
           nf.phase = 'HOVER_SELECT';
           nf.phaseTimer = 0;
-          this._notifyStatus('上空 2,000m 到達 — 行きたい絶景ロケーションを選択してください', 'ok');
+          this._notifyStatus('上空 2,000m 到達 — 行きたい絶景ロケーションを選択してください（WASDで自由操縦も可）', 'ok');
           if (this.callbacks.onNullForceSelectReady) {
             this.callbacks.onNullForceSelectReady(this.getNullForceScenicLocations());
           }
@@ -4951,10 +5185,8 @@ export class FirstPersonHouseExplorer {
       nf.pose.y += nf.velY * dt;
       nf.velX *= Math.exp(-6.0 * dt);
       nf.velZ *= Math.exp(-6.0 * dt);
+      nf.yawRate = 0;
       nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
-      if (Math.abs(yawNudge) > 0.01) {
-        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.85 * dt);
-      }
     } else if (nf.phase === 'HYPER_CRUISE') {
       const dest = nf.selectedDest;
       if (!dest) {
@@ -4966,11 +5198,14 @@ export class FirstPersonHouseExplorer {
         const dist = Math.hypot(dx, dz);
         const targetYaw = dist > 2.0 ? Math.atan2(-dx, -dz) : nf.pose.yaw;
         const yawDiff = _wrapAnglePi(targetYaw - nf.pose.yaw);
-        const maxYawStep = 2.45 * dt;
-        const yawStep = Math.max(-maxYawStep, Math.min(maxYawStep, yawDiff * Math.min(1, dt * 4.5)));
+        const maxYawStep = 2.65 * dt;
+        const yawStep = Math.max(-maxYawStep, Math.min(maxYawStep, yawDiff * Math.min(1, dt * 4.8)));
         nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawStep);
+        nf.yawRate = yawStep / Math.max(dt, 0.001);
+        nf.steerInput = Math.max(-1, Math.min(1, nf.yawRate * 0.45));
+        nf.throttleInput = Math.min(1, nf.horizSpeedMs / F.maxCruiseSpeedMs);
 
-        // Supernatural Hyper-Acceleration up to strictly 700.0 km/h (194.4444 m/s)!
+        // Supernatural Hyper-Acceleration up to strictly 950.0 km/h (263.8889 m/s)!
         const alignScale = 0.28 + 0.72 * Math.max(0, Math.cos(yawDiff));
         const vBrake = Math.sqrt(2.0 * F.cruiseBrakeDecelMs2 * Math.max(0, dist));
         const targetHoriz = Math.min(F.maxCruiseSpeedMs, vBrake) * alignScale;
@@ -4990,9 +5225,9 @@ export class FirstPersonHouseExplorer {
           nf.velX = ux * nf.horizSpeedMs;
           nf.velZ = uz * nf.horizSpeedMs;
 
-          // Dynamic +4,000m Mountain Peak Terrain Clearance Corridor!
+          // Dynamic +4,000m Mountain Peak Terrain Clearance Corridor for 950 km/h cruise!
           let maxAheadSurf = surfY;
-          const lookDists = [280, 750, 1450, 2300];
+          const lookDists = [320, 900, 1750, 2900];
           for (let i = 0; i < lookDists.length; i++) {
             const ld = Math.min(dist, lookDists[i]);
             if (ld < 40) continue;
@@ -5004,31 +5239,32 @@ export class FirstPersonHouseExplorer {
             ? (destSurfY + H.hoverRestClearance + 22.0)
             : (destSurfY + Math.max(40.0, dest.viewAGL || 150.0));
 
-          const approachSpan = 2400.0;
+          const approachSpan = 3000.0;
           const tAppRaw = Math.max(0, Math.min(1, dist / approachSpan));
           const tApp = tAppRaw * tAppRaw * (3.0 - 2.0 * tAppRaw);
           const highCruiseY = Math.min(maxLocalY, Math.max(nf.cruiseFloorY || (surfY + 1200.0), maxAheadSurf + F.minTerrainClearanceCruiseM));
-          const minSafeY = Math.max(surfY + 38.0, (dist > 550 ? maxAheadSurf + 95.0 : destViewY));
+          const minSafeY = Math.max(surfY + 38.0, (dist > 650 ? maxAheadSurf + 110.0 : destViewY));
           const desiredY = Math.min(maxLocalY, Math.max(minSafeY, destViewY + (highCruiseY - destViewY) * tApp));
           const dy = desiredY - nf.pose.y;
-          const targetVy = Math.max(-55.0, Math.min(55.0, dy * 0.95));
-          nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 3.8);
+          const targetVy = Math.max(-68.0, Math.min(68.0, dy * 1.05));
+          nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 4.2);
           nf.pose.y += nf.velY * dt;
         }
 
         const speedRatio = nf.horizSpeedMs / F.maxCruiseSpeedMs;
-        desiredRoll = Math.max(-0.16, Math.min(0.16, (yawStep / Math.max(dt, 0.001)) * 0.14 * (0.25 + speedRatio * 0.75)));
-        desiredPitch = Math.max(-0.08, Math.min(0.08, -speedRatio * 0.045 + nf.velY * 0.0018));
+        desiredRoll = Math.max(-0.22, Math.min(0.22, nf.yawRate * 0.16 * (0.25 + speedRatio * 0.75)));
+        desiredPitch = Math.max(-0.09, Math.min(0.09, -speedRatio * 0.055 + nf.velY * 0.0018));
 
         // Clamp strictly within playable world bounds
         nf.pose.cx = Math.max(TERRENO_WORLD.playMinX + 45, Math.min(TERRENO_WORLD.playMaxX - 45, nf.pose.cx));
         nf.pose.cz = Math.max(TERRENO_WORLD.playMinZ + 45, Math.min(TERRENO_WORLD.playMaxZ - 45, nf.pose.cz));
 
-        if (dist < 14.0 && nf.horizSpeedMs < 16.0) {
+        if (dist < 16.0 && nf.horizSpeedMs < 18.0) {
           nf.pose.cx = dest.x;
           nf.pose.cz = dest.z;
           nf.velX = 0;
           nf.velZ = 0;
+          nf.yawRate = 0;
           nf.horizSpeedMs = 0;
           nf.arrivedDest = dest;
           nf.selectedDest = null;
@@ -5073,10 +5309,9 @@ export class FirstPersonHouseExplorer {
       } else {
         nf.velX *= Math.exp(-5.0 * dt);
         nf.velZ *= Math.exp(-5.0 * dt);
+        nf.yawRate = 0;
         nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
-        if (Math.abs(yawNudge) > 0.01) {
-          nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.85 * dt);
-        } else if (dest && nf.phaseTimer < 3.5 && Number.isFinite(dest.focusX) && Number.isFinite(dest.focusZ)) {
+        if (dest && nf.phaseTimer < 3.5 && Number.isFinite(dest.focusX) && Number.isFinite(dest.focusZ)) {
           // Smoothly frame the scenic focal point right through the curved panoramic window on arrival!
           const focusYaw = Math.atan2(-(dest.focusX - nf.pose.cx), -(dest.focusZ - nf.pose.cz));
           const yDiff = _wrapAnglePi(focusYaw - nf.pose.yaw);
@@ -5089,6 +5324,7 @@ export class FirstPersonHouseExplorer {
       const dx = spot.x - nf.pose.cx;
       const dz = spot.z - nf.pose.cz;
       const distH = Math.hypot(dx, dz);
+      nf.yawRate = 0;
       if (distH > 0.25) {
         const horizSpd = Math.min(42.0, Math.max(2.5, distH * 0.85));
         const step = Math.min(distH, horizSpd * dt);
@@ -5123,7 +5359,7 @@ export class FirstPersonHouseExplorer {
         nf.pose.cx = spot.x;
         nf.pose.cz = spot.z;
         nf.pose.y = spot.groundY + H.hoverRestClearance;
-        nf.velX = 0; nf.velY = 0; nf.velZ = 0;
+        nf.velX = 0; nf.velY = 0; nf.velZ = 0; nf.yawRate = 0;
         nf.horizSpeedMs = 0;
         nf.phase = 'PARKED';
         nf.phaseTimer = 0;
@@ -5133,14 +5369,14 @@ export class FirstPersonHouseExplorer {
           this.toggleNullForce(false, { forceInstant: true });
           return { moved: true, totalDYaw: _wrapAnglePi(nf.pose.yaw - prevYaw) };
         }
-        this._notifyStatus('null force 着陸完了 — 「降機」で外へ出られます', 'ok');
+        this._notifyStatus('null force 着陸完了 — 「降機」で外へ出るか、WASDでそのまま再発進できます', 'ok');
         this._notifyDriveHUD();
       }
     }
 
-    // Smooth inertial-dampened attitude attitude interpolation
-    nf.pose.pitch = (nf.pose.pitch || 0) + (desiredPitch - (nf.pose.pitch || 0)) * Math.min(1, dt * 4.5);
-    nf.pose.roll = (nf.pose.roll || 0) + (desiredRoll - (nf.pose.roll || 0)) * Math.min(1, dt * 4.5);
+    // Smooth inertial-dampened attitude interpolation
+    nf.pose.pitch = (nf.pose.pitch || 0) + (desiredPitch - (nf.pose.pitch || 0)) * Math.min(1, dt * 5.0);
+    nf.pose.roll = (nf.pose.roll || 0) + (desiredRoll - (nf.pose.roll || 0)) * Math.min(1, dt * 5.5);
 
     const newSurfY = getSurfY(nf.pose.cx, nf.pose.cz);
     nf.altitudeAGL = Math.max(0, nf.pose.y - newSurfY);
@@ -5157,6 +5393,8 @@ export class FirstPersonHouseExplorer {
       altitudeAGL: nf.altitudeAGL,
       isInsideView: isAboard && this.driveCamMode === 'cockpit',
       playerDist,
+      steerInput: nf.steerInput || 0,
+      throttleInput: nf.throttleInput || 0,
     });
 
     // Subtle alien anti-gravity proximity hum when standing near parked null force on foot
@@ -5932,6 +6170,7 @@ export class FirstPersonHouseExplorer {
       this.isDragging = false;
       this.k11ClimbInput = 0;
       this.vehJetClimbInput = 0;
+      this.nfClimbInput = 0;
       this.setVirtualMove(0, 0, false);
     });
 
@@ -5971,6 +6210,7 @@ export class FirstPersonHouseExplorer {
     this.isDragging = false;
     this.k11ClimbInput = 0;
     this.vehJetClimbInput = 0;
+    this.nfClimbInput = 0;
     if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer?.domElement && document.exitPointerLock) {
       try { document.exitPointerLock(); } catch (_) {}
     }
@@ -9527,6 +9767,7 @@ export class FirstPersonHouseExplorer {
           this.virtualMove.sprint = false;
           this.k11ClimbInput = 0;
           this.vehJetClimbInput = 0;
+          this.nfClimbInput = 0;
           this.cancelAutopilot();
           if (typeof document !== 'undefined' && document.pointerLockElement && document.exitPointerLock) {
             try { document.exitPointerLock(); } catch (_) {}

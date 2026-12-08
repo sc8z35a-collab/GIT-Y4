@@ -640,7 +640,9 @@ html, body {
 .drive-hud-bar > button,
 .drive-hud-bar > .drive-speed-pill,
 .k11-flight-controls > button,
-.k11-flight-controls > .drive-tele-pill {
+.k11-flight-controls > .drive-tele-pill,
+.nf-flight-controls > button,
+.nf-flight-controls > .drive-tele-pill {
   pointer-events: auto;
 }
 
@@ -1365,7 +1367,9 @@ html, body {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 5px;
+  pointer-events: none;
 }
 
 .drive-tele-pill-nf {

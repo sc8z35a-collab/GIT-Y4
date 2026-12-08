@@ -561,6 +561,41 @@ export function buildNullForce3D(ctx) {
   orbRing2.rotation.x = -0.45;
   orbGroup.add(orbRing2);
 
+  // Levitating Alien Magnetic Steering Halo (floating column-less control yoke before the left pilot seat!)
+  const steerHaloAnchor = new THREE.Group();
+  steerHaloAnchor.position.set(C.steerHaloRel.x, C.steerHaloRel.y, C.steerHaloRel.z);
+  steerHaloAnchor.rotation.x = -0.34;
+  hullPivot.add(steerHaloAnchor);
+
+  const steerHaloGroup = new THREE.Group();
+  steerHaloAnchor.add(steerHaloGroup);
+
+  const steerOuterGeo = new THREE.TorusGeometry(0.155, 0.014, 12, 42);
+  steerOuterGeo.scale(1.22, 0.76, 1.0);
+  const steerOuterRing = new THREE.Mesh(steerOuterGeo, seatShellMat);
+  steerHaloGroup.add(steerOuterRing);
+
+  const steerInnerGeo = new THREE.TorusGeometry(0.128, 0.005, 8, 38);
+  steerInnerGeo.scale(1.22, 0.76, 1.0);
+  const steerInnerGlow = new THREE.Mesh(steerInnerGeo, accentGlowMat);
+  steerHaloGroup.add(steerInnerGlow);
+
+  // Sculpted left/right ergonomic zero-G hand grip pods on the floating halo
+  const gripGeo = new THREE.SphereGeometry(0.019, 14, 10);
+  gripGeo.scale(1.0, 2.55, 1.0);
+  const leftGrip = new THREE.Mesh(gripGeo, rimPearlMat);
+  leftGrip.position.set(-0.185, 0, 0.004);
+  steerHaloGroup.add(leftGrip);
+
+  const rightGrip = new THREE.Mesh(gripGeo, rimPearlMat);
+  rightGrip.position.set(0.185, 0, 0.004);
+  steerHaloGroup.add(rightGrip);
+
+  // Subtle floating luminous alignment beacon at the top center of the halo
+  const steerTopMark = new THREE.Mesh(new THREE.SphereGeometry(0.011, 12, 10), orbCoreMat);
+  steerTopMark.position.set(0, 0.118, 0.008);
+  steerHaloGroup.add(steerTopMark);
+
   // Recessed ceiling light halo embedded flush in the smooth overhead alabaster dome
   const ceilHaloGeo = new THREE.TorusGeometry(0.56, 0.016, 10, 44);
   ceilHaloGeo.rotateX(Math.PI * 0.5);
@@ -739,10 +774,14 @@ export function buildNullForce3D(ctx) {
     const altAgl = Number.isFinite(state.altitudeAGL) ? Math.max(0, state.altitudeAGL) : 0;
     const isInsideView = Boolean(state.isInsideView);
     const playerDist = Number.isFinite(state.playerDist) ? state.playerDist : 999;
+    const steerIn = Number.isFinite(state.steerInput) ? Math.max(-1, Math.min(1, state.steerInput)) : 0;
+    const throttleIn = Number.isFinite(state.throttleInput) ? Math.max(-1, Math.min(1, state.throttleInput)) : 0;
+    const maxKmh = NULL_FORCE.flight.maxCruiseSpeedKmh || 950.0;
 
-    // 1. Subtle zero-G levitation micro-bob when parked or hovering
+    // 1. Subtle zero-G levitation micro-bob when parked or hovering still
     hoverBobPhase += safeDt * (phase === 'PARKED' ? 1.55 : 1.15);
-    const bobAmp = phase === 'PARKED' ? 0.036 : (phase === 'HOVER_SELECT' || phase === 'SCENIC_ARRIVAL' ? 0.05 : 0.0);
+    const isGentleHover = phase === 'PARKED' || phase === 'HOVER_SELECT' || phase === 'SCENIC_ARRIVAL' || (phase === 'MANUAL_FLIGHT' && speedKmh < 6.0 && Math.abs(vertSpeedKmh) < 4.0);
+    const bobAmp = phase === 'PARKED' ? 0.036 : (isGentleHover ? 0.032 : 0.0);
     const bobOffset = Math.sin(hoverBobPhase) * bobAmp;
     syncTransform(bobOffset);
 
@@ -752,34 +791,41 @@ export function buildNullForce3D(ctx) {
     curvedWindowMat.opacity += (targetOpacity - curvedWindowMat.opacity) * Math.min(1, safeDt * 12.0 + 0.08);
     curvedWindowMat.emissiveIntensity = isInsideView ? 0.04 : 0.18;
 
-    // 3. Levitating star-nav orb & counter-rotating alien rings
-    const spinRate = 0.55 + Math.min(3.5, speedKmh / 160.0 + Math.abs(vertSpeedKmh) / 60.0);
+    // 3. Levitating star-nav orb, counter-rotating rings & tactile alien magnetic steering halo
+    const spinRate = 0.55 + Math.min(4.6, speedKmh / 165.0 + Math.abs(vertSpeedKmh) / 60.0);
     orbGroup.position.y = C.orbRel.y + Math.sin(elapsed * 2.1) * 0.016;
     orbRing1.rotation.z += safeDt * spinRate * 1.15;
     orbRing1.rotation.y += safeDt * spinRate * 0.45;
     orbRing2.rotation.x -= safeDt * spinRate * 0.85;
     orbRing2.rotation.z -= safeDt * spinRate * 0.65;
 
+    const targetSteerZ = steerIn * 0.85;
+    const targetSteerX = -0.34 - throttleIn * 0.14;
+    steerHaloGroup.rotation.z += (targetSteerZ - steerHaloGroup.rotation.z) * Math.min(1, safeDt * 11.0 + 0.08);
+    steerHaloAnchor.rotation.x += (targetSteerX - steerHaloAnchor.rotation.x) * Math.min(1, safeDt * 8.0 + 0.08);
+    steerHaloAnchor.position.y = C.steerHaloRel.y + Math.sin(elapsed * 1.9 + 0.6) * 0.006;
+
     // 4. Phase-tuned ethereal luminescence palette
-    if (phase === 'HYPER_CRUISE') _colTarget.copy(_colHyper);
+    const isHyperLook = phase === 'HYPER_CRUISE' || (phase === 'MANUAL_FLIGHT' && speedKmh >= 420.0);
+    if (isHyperLook) _colTarget.copy(_colHyper);
     else if (phase === 'AUTO_ASCENT') _colTarget.copy(_colAscent);
     else if (phase === 'SCENIC_ARRIVAL') _colTarget.copy(_colScenic);
     else _colTarget.copy(_colCalm);
 
     accentGlowMat.emissive.lerp(_colTarget, Math.min(1, safeDt * 4.5 + 0.05));
     underHaloMat.emissive.lerp(_colTarget, Math.min(1, safeDt * 4.5 + 0.05));
-    const pulse = 0.88 + 0.12 * Math.sin(elapsed * (phase === 'HYPER_CRUISE' ? 5.2 : 2.2));
-    const speedGlow = Math.min(1.0, speedKmh / 700.0);
-    accentGlowMat.emissiveIntensity = (1.15 + speedGlow * 1.35) * pulse;
-    underHaloMat.emissiveIntensity = (1.35 + speedGlow * 1.65 + (phase === 'AUTO_ASCENT' ? 0.75 : 0)) * pulse;
-    orbCoreMat.emissiveIntensity = (1.65 + speedGlow * 1.6) * pulse;
+    const pulse = 0.88 + 0.12 * Math.sin(elapsed * (isHyperLook ? 5.8 : 2.2));
+    const speedGlow = Math.min(1.0, speedKmh / maxKmh);
+    accentGlowMat.emissiveIntensity = (1.15 + speedGlow * 1.55) * pulse;
+    underHaloMat.emissiveIntensity = (1.35 + speedGlow * 1.85 + (phase === 'AUTO_ASCENT' ? 0.75 : 0)) * pulse;
+    orbCoreMat.emissiveIntensity = (1.65 + speedGlow * 1.85) * pulse;
 
     // 5. Approach glow on the seamless left phase-hatch seam
     const approachGlow = playerDist < 6.5 && !isInsideView ? Math.max(0, 1.0 - playerDist / 6.5) : 0;
     hatchSeamMat.opacity = 0.22 + approachGlow * 0.68;
     hatchSeamMat.emissiveIntensity = 0.35 + approachGlow * 2.1;
 
-    // 6. Anti-gravity ground projection aura (fades smoothly above 14m AGL)
+    // 6. Anti-gravity ground projection aura (fades smoothly above 16m AGL)
     if (altAgl < 16.0) {
       groundAuraMesh.visible = true;
       const groundFade = Math.max(0, 1.0 - altAgl / 16.0);
@@ -791,16 +837,16 @@ export function buildNullForce3D(ctx) {
       groundAuraMesh.visible = false;
     }
 
-    // 7. 700 km/h Supernatural Hyper-Cruise / Ascent Slipstream Streaks!
+    // 7. Up to 950 km/h Supernatural Hyper-Cruise / Manual Flight Slipstream Streaks!
     const totalSpeedKmh = Math.hypot(speedKmh, vertSpeedKmh);
-    const streakStrength = Math.max(0, Math.min(1, (totalSpeedKmh - 85.0) / 560.0));
+    const streakStrength = Math.max(0, Math.min(1, (totalSpeedKmh - 95.0) / (maxKmh - 110.0)));
     if (streakStrength > 0.015) {
       warpStreaks.visible = true;
-      streakMat.opacity = streakStrength * (isInsideView ? 0.42 : 0.62);
+      streakMat.opacity = streakStrength * (isInsideView ? 0.46 : 0.68);
       const isVerticalClimb = Math.abs(vertSpeedKmh) > speedKmh * 1.2;
-      warpPhase += safeDt * (1.8 + streakStrength * 9.5);
-      const span = 26.0;
-      const streakLen = 1.2 + streakStrength * 5.4;
+      warpPhase += safeDt * (1.8 + streakStrength * 12.2);
+      const span = 28.0;
+      const streakLen = 1.2 + streakStrength * 6.8;
       for (let i = 0; i < STREAK_COUNT; i++) {
         const ang = streakSeeds[i * 4 + 0];
         const rad = streakSeeds[i * 4 + 1];
@@ -809,7 +855,7 @@ export function buildNullForce3D(ctx) {
         const tCycle = (zPh + warpPhase * (0.75 + lenS * 0.45)) % 1.0;
         const o6 = i * 6;
         if (isVerticalClimb) {
-          // Vertical streaks rushing downward past the curved window during 100 km/h ascent!
+          // Vertical streaks rushing downward past the curved window during climb!
           const yHead = (1.0 - tCycle) * span - span * 0.5;
           const x = Math.cos(ang) * rad;
           const z = Math.sin(ang) * rad;
@@ -820,7 +866,7 @@ export function buildNullForce3D(ctx) {
           streakPositions[o6 + 4] = yHead + streakLen * 0.55 * lenS;
           streakPositions[o6 + 5] = z;
         } else {
-          // Horizontal hyper-cruise streaks streaming past the curved canopy at up to 700 km/h!
+          // Horizontal hyper-cruise streaks streaming past the curved canopy up to 950 km/h!
           const zHead = -span * 0.55 + tCycle * span;
           const x = Math.cos(ang) * rad;
           const y = Math.sin(ang) * (rad * 0.72);
@@ -844,12 +890,16 @@ export function buildNullForce3D(ctx) {
     pose,
     boardMesh,
     cabinLight,
+    steerHaloGroup,
     // Runtime flight state (driven by scene3d.js _stepNullForce)
-    phase: 'PARKED', // 'PARKED' | 'BOARDING_SEAL' | 'AUTO_ASCENT' | 'HOVER_SELECT' | 'HYPER_CRUISE' | 'SCENIC_ARRIVAL' | 'DESCENDING_LAND'
+    phase: 'PARKED', // 'PARKED' | 'MANUAL_FLIGHT' | 'BOARDING_SEAL' | 'AUTO_ASCENT' | 'HOVER_SELECT' | 'HYPER_CRUISE' | 'SCENIC_ARRIVAL' | 'DESCENDING_LAND'
     phaseTimer: 0,
     velX: 0,
     velY: 0,
     velZ: 0,
+    yawRate: 0,
+    steerInput: 0,
+    throttleInput: 0,
     horizSpeedMs: 0,
     horizSpeedKmh: 0,
     vertSpeedKmh: 0,
@@ -870,9 +920,9 @@ export function buildNullForce3D(ctx) {
     syncTransform,
     updateVisuals,
     batchStats: {
-      beforeMeshes: 18,
-      afterDrawCalls: 14,
-      totalTriangles: 6200,
+      beforeMeshes: 23,
+      afterDrawCalls: 19,
+      totalTriangles: 6900,
     },
   };
 }
