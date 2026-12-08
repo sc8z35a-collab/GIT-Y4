@@ -313,11 +313,11 @@ export function buildHyperPod3D(ctx) {
       isHome
         ? [
             { text: 'HYPER-POD LINE 01  //  HOME TERMINAL', font: '900 28px sans-serif', color: '#38bdf8' },
-            { text: 'B60F (-60m) EXPRESS ELV  →  NULL EREA 500km/h', font: '700 20px monospace', color: '#f8fafc' },
+            { text: 'B60F (-60m) EXPRESS ELV  →  NULL EREA 1000km/h', font: '700 20px monospace', color: '#f8fafc' },
           ]
         : [
             { text: 'HYPER-POD LINE 01  //  NULL EREA 100m', font: '900 28px sans-serif', color: '#38bdf8' },
-            { text: 'B60F (-60m) EXPRESS ELV  ⇄  HOME BASE 500km/h', font: '700 20px monospace', color: '#6ee7b7' },
+            { text: 'B60F (-60m) EXPRESS ELV  ⇄  HOME BASE 1000km/h', font: '700 20px monospace', color: '#6ee7b7' },
           ],
       '#071422', '#38bdf8', '#f8fafc', 704, 144
     );
@@ -487,13 +487,13 @@ export function buildHyperPod3D(ctx) {
       isHome
         ? [
             { text: 'ST-01  HOME UNDERGROUND TERMINAL  (B60F -60.0m)', font: '900 28px sans-serif', color: '#38bdf8' },
-            { text: 'HYPER-POD X-500  ━━━  DIRECT NON-STOP  ━━━  NULL EREA 100m', font: '700 21px monospace', color: '#ffffff' },
-            { text: 'DISTANCE: 29.92 km  |  MAX SPEED: 500 km/h  |  MAGLEV TUBE', font: '700 18px monospace', color: '#6ee7b7' },
+            { text: 'HYPER-POD X-1000  ━━━  DIRECT NON-STOP  ━━━  NULL EREA 100m', font: '700 21px monospace', color: '#ffffff' },
+            { text: 'DISTANCE: 29.92 km  |  MAX SPEED: 1000 km/h  |  MAGLEV TUBE', font: '700 18px monospace', color: '#6ee7b7' },
           ]
         : [
             { text: 'ST-02  NULL EREA 100m TERMINAL  (B60F -60.0m)', font: '900 28px sans-serif', color: '#38bdf8' },
             { text: 'EXIT VIA 60m EXPRESS ELEVATOR  →  NULL EREA SILO-40 (100m EAST)', font: '700 20px monospace', color: '#fde68a' },
-            { text: 'RETURN POD: 500 km/h DIRECT TO HOME BASE B60F', font: '700 18px monospace', color: '#6ee7b7' },
+            { text: 'RETURN POD: 1000 km/h DIRECT TO HOME BASE B60F', font: '700 18px monospace', color: '#6ee7b7' },
           ],
       '#071220', '#38bdf8', '#f8fafc', 768, 192
     );
@@ -502,9 +502,9 @@ export function buildHyperPod3D(ctx) {
     boardPlane.position.set(PL.minX + 0.04, b60y + 2.85, cz - 4.8);
     staticGrp.add(boardPlane);
 
-    // Platform Pod-Call Kiosk Button (Summons pod at 500 km/h if it is currently parked at the opposite terminal!)
+    // Platform Pod-Call Kiosk Button (Summons pod at 1000 km/h if it is currently parked at the opposite terminal!)
     const callPodOffMat = makeButtonMat('ポッド\n呼出', '#38bdf8', false);
-    const callPodLitMat = makeButtonMat('回送中\n500km/h', '#10b981', true);
+    const callPodLitMat = makeButtonMat('回送中\n1000km/h', '#10b981', true);
     addBox(staticGrp, 0.34, 1.25, 0.42, pearlWhiteMat, PL.screenDoorX - 0.24, b60y + 0.625, PL.screenDoorMaxZ + 0.85);
     const callPodBtn = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.26), callPodOffMat);
     callPodBtn.position.set(PL.screenDoorX - 0.42, b60y + 1.08, PL.screenDoorMaxZ + 0.85);
@@ -1034,7 +1034,7 @@ export function buildHyperPod3D(ctx) {
   podDynamic.add(subMonE);
 
   // ---- Physical 3D Pod Control Pedestal & Buttons (at BOTH ends so super convenient!) ----
-  const launchOffMat = makeButtonMat('発進\n500km/h', '#38bdf8', false);
+  const launchOffMat = makeButtonMat('発進\n1000km/h', '#38bdf8', false);
   const launchGoMat = makeButtonMat('巡航\nスキップ', '#f59e0b', true);
   const doorBtnMat = makeButtonMat('ドア\n開閉', '#10b981', false);
 
@@ -1197,7 +1197,7 @@ export function buildHyperPod3D(ctx) {
     c.font = '900 24px monospace';
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    c.fillText('HYPER-POD X-500  //  LINEAR MAGLEV TELEMETRY', 28, 39);
+    c.fillText('HYPER-POD X-1000  //  LINEAR MAGLEV TELEMETRY', 28, 39);
 
     // Live Phase Badge
     const phaseMap = {
@@ -1206,7 +1206,7 @@ export function buildHyperPod3D(ctx) {
       DOOR_CLOSING: { txt: 'AIRLOCK SEALING',         col: '#fbbf24' },
       LEVITATING:   { txt: 'MAGLEV ENGAGE',           col: '#38bdf8' },
       ACCELERATING: { txt: 'LINEAR BOOST ACCEL',      col: '#38bdf8' },
-      CRUISING:     { txt: 'HYPER CRUISE 500 km/h',   col: '#22d3ee' },
+      CRUISING:     { txt: 'HYPER CRUISE 1000 km/h',  col: '#22d3ee' },
       DECELERATING: { txt: 'REGEN BRAKING',           col: '#fb923c' },
       DOOR_OPENING: { txt: 'ARRIVED • OPENING',       col: '#34d399' },
     };
@@ -1244,19 +1244,20 @@ export function buildHyperPod3D(ctx) {
       c.stroke();
     }
 
-    // Giant Digital Speed Readout
+    // Giant Digital Speed Readout (fits 000..1000 cleanly!)
+    const spdRounded = Math.round(st.speedKmh);
     c.fillStyle = '#ffffff';
-    c.font = '900 72px monospace';
+    c.font = spdRounded >= 1000 ? '900 62px monospace' : '900 72px monospace';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillText(String(Math.round(st.speedKmh)).padStart(3, '0'), cxSpd, cySpd - 6);
+    c.fillText(String(spdRounded).padStart(3, '0'), cxSpd, cySpd - 6);
     c.fillStyle = '#7dd3fc';
     c.font = '800 22px monospace';
-    c.fillText('km/h  (MAX 500)', cxSpd, cySpd + 44);
+    c.fillText('km/h  (MAX 1000)', cxSpd, cySpd + 44);
 
     // Sub-readouts below Speedometer (m/s, Acceleration G, Power MW)
     const gForce = (st.accelMs2 / 9.81);
-    const powerMw = st.isMoving ? (1.2 + spdNorm * 14.8 + Math.max(0, gForce) * 18.0) : 0.2;
+    const powerMw = st.isMoving ? (2.0 + spdNorm * 34.0 + Math.max(0, gForce) * 28.0) : 0.2;
     c.fillStyle = '#94a3b8';
     c.font = '700 18px monospace';
     c.fillText(
@@ -1535,8 +1536,8 @@ export function buildHyperPod3D(ctx) {
     },
 
     getLaunchButtonLabel() {
-      if (this.phase === 'DOCKED_HOME') return '超加速発進 → NULL EREA (500km/h)';
-      if (this.phase === 'DOCKED_NULL') return '超加速帰還 → 自宅 B60F (500km/h)';
+      if (this.phase === 'DOCKED_HOME') return '超加速発進 → NULL EREA (1000km/h)';
+      if (this.phase === 'DOCKED_NULL') return '超加速帰還 → 自宅 B60F (1000km/h)';
       if (this.isMoving()) return '巡航スキップ → 到着減速へ';
       return '発進シーケンス中...';
     },
@@ -1741,7 +1742,7 @@ export function buildHyperPod3D(ctx) {
 
         if (remDist <= stopDistNow + 32.0) {
           this.phase = 'DECELERATING';
-          const desiredV = Math.sqrt(Math.max(0, 2 * decel * remDist));
+          const desiredV = Math.min(maxV, Math.sqrt(Math.max(0, 2 * decel * remDist)));
           const decelStep = (decel * 1.15) * cdt;
           if (this.speedMs > desiredV) {
             this.speedMs = Math.max(desiredV, this.speedMs - decelStep);
@@ -1750,7 +1751,7 @@ export function buildHyperPod3D(ctx) {
           }
         } else if (this.speedMs < maxV - 0.15) {
           this.phase = 'ACCELERATING';
-          // Smooth S-curve futuristic super-acceleration up to EXACT 500.0 km/h (138.89 m/s)!
+          // Smooth S-curve futuristic super-acceleration up to EXACT 1,000.0 km/h (277.78 m/s)!
           const boostFactor = 0.85 + 0.35 * Math.sin((this.speedMs / maxV) * Math.PI);
           this.speedMs = Math.min(maxV, this.speedMs + HYPER_POD.accelMs2 * boostFactor * cdt);
         } else {
