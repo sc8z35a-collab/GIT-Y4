@@ -815,6 +815,34 @@ export function createTerrenoMap3D(geomorph) {
   playerMarker.add(playerCone);
   scene.add(playerMarker);
 
+  // Live 3D Paranormal Entity 「null fire」 Beacon (Ellipsoid + Vertical Altitude Tether + Ground Shockwave)
+  const nullFireMarker = new THREE.Group();
+  const nullFireCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.58, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff1e27 })
+  );
+  nullFireCore.scale.set(1.0, 2.0, 1.0);
+  nullFireMarker.add(nullFireCore);
+
+  const nullFireRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.95, 1.45, 28),
+    new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+  );
+  nullFireRing.rotation.x = -Math.PI * 0.5;
+  nullFireMarker.add(nullFireRing);
+
+  const nullFireTetherPos = new Float32Array(6);
+  const nullFireTetherGeo = new THREE.BufferGeometry();
+  nullFireTetherGeo.setAttribute('position', new THREE.BufferAttribute(nullFireTetherPos, 3));
+  const nullFireTether = new THREE.Line(
+    nullFireTetherGeo,
+    new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.72 })
+  );
+  nullFireMarker.add(nullFireTether);
+  nullFireMarker.visible = false;
+  scene.add(nullFireMarker);
+  let lastNullFire3D = null;
+
   const placeAtWorld = (obj, wx, wz, yOff, yaw = 0) => {
     const wy = geomorph.sampleGeoBilinear(wx, wz).hMacro;
     const mp = worldToMap3D(wx, wz, wy);
@@ -1024,6 +1052,37 @@ export function createTerrenoMap3D(geomorph) {
       k11Dot.position.set(kp11.x, kp11.y + 0.95 + Math.min(5.0, kAlt * 0.025), kp11.z);
       k11Dot.rotation.y = Number.isFinite(pose.k11Pose.yaw) ? pose.k11Pose.yaw : 0;
     }
+    if (pose.nullFire && pose.nullFire.active && Number.isFinite(pose.nullFire.x) && Number.isFinite(pose.nullFire.z)) {
+      const nf = pose.nullFire;
+      const nfSurfY = geomorph.sampleGeoBilinear(nf.x, nf.z).hMacro;
+      const nfWorldY = Number.isFinite(nf.y) ? nf.y : (nfSurfY + 3000.0);
+      const nfAlt = Math.max(0, nfWorldY - nfSurfY);
+      const nfSurfMap = worldToMap3D(nf.x, nf.z, nfSurfY);
+      // Compress 0..4,000m altitude cleanly into visible 3D map height (1.6 .. 22.0 map units) with vertical ground tether
+      const elevOffset = 1.6 + Math.min(20.4, Math.sqrt(Math.max(0, nfAlt)) * 0.34);
+      nullFireMarker.position.set(nfSurfMap.x, nfSurfMap.y, nfSurfMap.z);
+      nullFireCore.position.set(0, elevOffset, 0);
+      nullFireRing.position.set(0, 0.28, 0);
+      nullFireTetherPos[0] = 0;
+      nullFireTetherPos[1] = 0.28;
+      nullFireTetherPos[2] = 0;
+      nullFireTetherPos[3] = 0;
+      nullFireTetherPos[4] = elevOffset;
+      nullFireTetherPos[5] = 0;
+      nullFireTetherGeo.attributes.position.needsUpdate = true;
+      nullFireMarker.visible = true;
+      lastNullFire3D = {
+        mx: nfSurfMap.x,
+        my: nfSurfMap.y + elevOffset,
+        mz: nfSurfMap.z,
+        speedKmh: Math.round(nf.speedKmh || 0),
+        altM: Math.round(Number.isFinite(nf.altAbovePlayerM) ? nf.altAbovePlayerM : nfAlt),
+        charging: Boolean(nf.charging),
+      };
+    } else {
+      nullFireMarker.visible = false;
+      lastNullFire3D = null;
+    }
     if (pose.autopilotRoutes) {
       updateRouteViz('camper', pose.autopilotRoutes.camper);
       updateRouteViz('armor', pose.autopilotRoutes.armor);
@@ -1182,6 +1241,14 @@ export function createTerrenoMap3D(geomorph) {
     podHalo.scale.set(podHaloScale, podHaloScale, 1);
     podHalo.material.opacity = (1.0 - podPulse) * 0.85;
 
+    if (nullFireMarker.visible) {
+      const nfPulse = (safeElapsed * (lastNullFire3D?.charging ? 3.2 : 1.65)) % 1.0;
+      const nfRingScale = 0.85 + nfPulse * 3.1;
+      nullFireRing.scale.set(nfRingScale, nfRingScale, 1);
+      nullFireRing.material.opacity = (1.0 - nfPulse) * 0.9;
+      nullFireCore.rotation.y = safeElapsed * 2.4;
+    }
+
     for (let i = 0; i < beaconMeshes.length; i++) {
       const bm = beaconMeshes[i];
       bm.orb.rotation.y = safeElapsed * 1.4 + i * 0.9;
@@ -1287,6 +1354,19 @@ export function createTerrenoMap3D(geomorph) {
         (hyperHomeB60Y + hyperNullB60Y) * 0.5
       );
       pushProjected(midP.x, midP.y + 3.2, midP.z, '超高速ポッド線 (1000km/h)', '地下60m直結 29.9km', '#7dd3fc', 1);
+    }
+
+    if (lastNullFire3D) {
+      const altTxt = lastNullFire3D.altM >= 0 ? `+${lastNullFire3D.altM}m` : `${lastNullFire3D.altM}m`;
+      pushProjected(
+        lastNullFire3D.mx,
+        lastNullFire3D.my + 2.6,
+        lastNullFire3D.mz,
+        `null fire • ${lastNullFire3D.speedKmh}km/h`,
+        `${lastNullFire3D.charging ? 'ロックオン射撃中 ' : ''}${altTxt}`,
+        '#fca5a5',
+        0
+      );
     }
 
     return out;
