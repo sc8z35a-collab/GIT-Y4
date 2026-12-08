@@ -290,6 +290,11 @@ export class FirstPersonHouseExplorer {
     this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house, this.scene);
     this.audio = new SpatialForestAudio();
     this.nullFire = new NullFireEntity(this.scene);
+    // Route null fire crimson light through AdaptiveMobileEngine's fixed GPU PointLight pool (zero shader recompiles!)
+    if (this.house && Array.isArray(this.house.exteriorFillLights) && this.nullFire.glowLight) {
+      this.nullFire.glowLight.visible = false;
+      this.house.exteriorFillLights.push({ name: 'null_fire_glow', light: this.nullFire.glowLight });
+    }
     this.nullFireWorldColliders = buildStaticWorldColliders(this.house);
     this.nullFireVehicleDescs = buildNullFireVehicleDescriptors(this.house);
     this._nullFireDynCtx = {
@@ -297,6 +302,7 @@ export class FirstPersonHouseExplorer {
       vehicles: this.nullFireVehicleDescs,
       boulders: null,
       localCols: null,
+      getCollidersNear: null,
       silo: null,
       getTerrainHeight: null,
       playerPos: null,
@@ -697,25 +703,33 @@ export class FirstPersonHouseExplorer {
     pos.y = (this.floorY || 0) + (this.jumpOffset || 0) + (this.eyeHeight || 1.56) * 0.62;
     pos.z = this.playerPos.z;
 
-    let hitRadius = 0.72;
-    if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
+    // Exact physical human body hit radius — strictly contained INSIDE every car & aircraft hull so bullets NEVER bypass vehicle armor!
+    let hitRadius = 0.48;
+    if (this.inHyperPod && this.house?.hyperPodSystem?.pod) {
+      const pod = this.house.hyperPodSystem.pod;
+      const spd = (pod.speedMs || 0) * (pod.direction || 1);
+      vel.x = HYPER_POD_LINE.dirX * spd;
+      vel.y = 0;
+      vel.z = HYPER_POD_LINE.dirZ * spd;
+      hitRadius = 0.42;
+    } else if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
       const k = this.house.airshipK11;
       vel.x = k.velX || 0;
       vel.y = k.velY || 0;
       vel.z = k.velZ || 0;
-      hitRadius = 2.35;
+      hitRadius = 0.42;
     } else if (this.drivingVehicle) {
       const v = this._getVehicleObj(this.drivingVehicle);
       vel.x = v?.velX || 0;
       vel.y = v?.jetVelY || v?.velY || 0;
       vel.z = v?.velZ || 0;
-      hitRadius = this.drivingVehicle === 'armor' ? 1.85 : 1.55;
+      hitRadius = 0.42;
     } else if (this.activeBuilding === 'k11' && this.house.airshipK11) {
       const k = this.house.airshipK11;
       vel.x = (k.velX || 0) + this.playerVel.x;
       vel.y = k.velY || 0;
       vel.z = (k.velZ || 0) + this.playerVel.z;
-      hitRadius = 1.15;
+      hitRadius = 0.45;
     } else {
       vel.x = this.playerVel.x || 0;
       vel.y = this.jumpVelY || 0;
@@ -739,7 +753,21 @@ export class FirstPersonHouseExplorer {
     this.nullFire.setEnabled(true);
     const { pos } = this._getNullFirePlayerKinematics();
     const getTerrainH = this.terreno ? (x, z) => this.terreno.getHeightAt(x, z) : null;
-    const ok = this.nullFire.spawn(pos, getTerrainH, { playerYaw: this.yaw, ...opts });
+    let forwardX = null;
+    let forwardZ = null;
+    if (this.camera) {
+      this.camera.updateMatrixWorld();
+      this.camera.getWorldDirection(_lookDir);
+      forwardX = _lookDir.x;
+      forwardZ = _lookDir.z;
+    }
+    const ok = this.nullFire.spawn(pos, getTerrainH, {
+      playerYaw: this.yaw,
+      forwardX,
+      forwardZ,
+      camera: this.camera,
+      ...opts,
+    });
     if (ok) {
       const st = this.getNullFireState();
       this._onNullFireManifested(st);
@@ -9577,19 +9605,20 @@ export class FirstPersonHouseExplorer {
       dynCtx.boulders = this.house.boulderColliders || null;
       dynCtx.silo = this.house.nullErea?.silo || null;
       if (this.terreno && this.nullFire.isActive()) {
-        const nfTerrY = this.terreno.getHeightAt ? this.terreno.getHeightAt(this.nullFire.pos.x, this.nullFire.pos.z) : 0;
+        const terr = this.terreno;
+        dynCtx.getCollidersNear = (wx, wz) => {
+          if (terr.ensureCollidersAt) terr.ensureCollidersAt(wx, wz);
+          return terr.getCollidersNear ? terr.getCollidersNear(wx, wz) : terr.getLocalColliders();
+        };
+        const nfTerrY = terr.getHeightAt ? terr.getHeightAt(this.nullFire.pos.x, this.nullFire.pos.z) : 0;
         if ((this.nullFire.pos.y - (Number.isFinite(nfTerrY) ? nfTerrY : 0)) < 85.0) {
-          if (this.terreno.ensureCollidersAt) {
-            this.terreno.ensureCollidersAt(this.nullFire.pos.x, this.nullFire.pos.z);
-          }
-          dynCtx.localCols = this.terreno.getCollidersNear
-            ? this.terreno.getCollidersNear(this.nullFire.pos.x, this.nullFire.pos.z)
-            : this.terreno.getLocalColliders();
+          dynCtx.localCols = dynCtx.getCollidersNear(this.nullFire.pos.x, this.nullFire.pos.z);
         } else {
           dynCtx.localCols = null;
         }
       } else {
         dynCtx.localCols = null;
+        dynCtx.getCollidersNear = null;
       }
 
       const nfState = this.nullFire.update(dt, elapsed, {
@@ -9625,6 +9654,13 @@ export class FirstPersonHouseExplorer {
         onCollision: (impNorm, _tag, pan) => {
           if (this.audio && typeof this.audio.playNullFireCollision === 'function') {
             this.audio.playNullFireCollision(impNorm, pan);
+          }
+        },
+        onBulletImpact: (tag, pan, impDist) => {
+          if (impDist <= 55.0 && this.audio && typeof this.audio.playNullFireCollision === 'function') {
+            const prox = Math.max(0.18, 1.0 - impDist / 55.0);
+            const metalBoost = (tag === 'vehicle' || tag === 'aircraft' || tag === 'shutter') ? 1.0 : 0.65;
+            this.audio.playNullFireCollision(prox * metalBoost, pan);
           }
         },
         onPlayerHit: (info) => {
