@@ -193,12 +193,12 @@ export function attachVehicleJetEngines(parentGroup, mounts, options = {}) {
     });
   }
 
-  // Single shared afterburner glow PointLight per vehicle (strictly off when idle!)
+  // Single shared afterburner glow PointLight per vehicle (always visible with intensity=0 when idle -> zero shader recompile!)
   const jetLight = new THREE.PointLight(0xff8c3a, 0.0, lightRange, 1.5);
   if (count > 0) {
     jetLight.position.set(sumX / count, sumY / count - radius * 0.6, sumZ / count + length * 0.9);
   }
-  jetLight.visible = false;
+  jetLight.visible = true;
   jetRig.add(jetLight);
 
   const standbyColor = new THREE.Color(accentHex);
@@ -213,6 +213,8 @@ export function attachVehicleJetEngines(parentGroup, mounts, options = {}) {
     const tGoal = Math.max(0, Math.min(1.2, Number.isFinite(targetThrust) ? targetThrust : 0));
     const vGoal = Math.max(0, Math.min(1.0, Number.isFinite(targetVtol) ? targetVtol : 0));
 
+    const prevThrust = curThrust;
+    const prevVtol = curVtol;
     const lerpT = Math.min(1, safeDt * 10.0);
     const lerpV = Math.min(1, safeDt * 6.5);
     curThrust += (tGoal - curThrust) * lerpT;
@@ -253,9 +255,14 @@ export function attachVehicleJetEngines(parentGroup, mounts, options = {}) {
       }
     }
 
-    jetLight.visible = active && clampedT > 0.08;
-    if (jetLight.visible) {
+    if (active && clampedT > 0.08) {
       jetLight.intensity = (0.8 + clampedT * 3.6) * (0.94 + 0.08 * Math.sin(elapsed * 38.0));
+    } else {
+      jetLight.intensity = 0.0;
+    }
+
+    if (active || Math.abs(curVtol - prevVtol) > 1e-4 || Math.abs(curThrust - prevThrust) > 1e-4) {
+      jetRig.updateMatrixWorld(true);
     }
   }
 
