@@ -32,10 +32,10 @@ import { createTerrenoMap2DGpu } from './terrenoMap2dGpu.js';
  */
 
 const MIN_ZOOM = 0.88;
-const MAX_ZOOM = 3000.0;
+const MAX_ZOOM = 9000.0;
 
 const SUB_LAYERS = [
-  { id: 0, labelJp: '地表 (-800m〜+4,000m)', depthTxt: '' },
+  { id: 0, labelJp: '地表 (-800m〜+1,500m)', depthTxt: '' },
   { id: 1, labelJp: '地下・石灰洞', depthTxt: '深度 -801m〜-1,150m' },
   { id: 2, labelJp: '地下・溶岩洞脈', depthTxt: '深度 -1,150m〜-1,520m' },
   { id: 3, labelJp: '深層・アビサル裂罅', depthTxt: '深度 -1,520m〜-1,900m' },
@@ -78,10 +78,10 @@ function getZoneLabelJp(wx, wz, asl) {
   if (Math.abs(wx - rv.x) < rv.halfWidth * 2.2) return '黒杉川 渓流';
   if (asl < -1350) return '深淵アビサル海溝底';
   if (asl < -200) return '深谷雲霧・沈降裂谷帯';
-  if (asl > 3450) return '4000m級極高氷壁帯';
-  if (asl > 2820) return '氷雪・万年雪カール帯';
-  if (asl > 2150) return '高山岩稜・森林限界帯';
-  if (asl > 1480) return '亜高山針葉樹連峰';
+  if (asl > 1430) return '1500m級極高氷壁帯';
+  if (asl > 1330) return '氷雪・万年雪カール帯';
+  if (asl > 1140) return '高山岩稜・森林限界帯';
+  if (asl > 880) return '亜高山針葉樹連峰';
   const rw = evalRegionWeights(wx, wz);
   const pairs = [
     [rw.valley, '黒杉渓谷 原生林'],
@@ -141,15 +141,15 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
   let lastScaleTxt = '';
   let lastHudInfoTxt = '';
 
-  let zoom = 18.0;
+  let zoom = 42.0;
   let panX = 0;
   let panY = 0;
   let cachedDpr = 1;
   let baseRect = { x: 0, y: 0, w: 1, h: 1 };
   let hasInitialFocus = false;
   let isFollowing = true;      // Live player/active-vehicle auto-follow!
-  let followZoomStage = 0;     // 0: Close (48), 1: Valley (12), 2: Basin Overview (1.05)
-  let subLayer = 0;            // 0=Surface, 1=-420m Karst, 2=-1200m LavaTube, 3=-2600m Abyss
+  let followZoomStage = 0;     // 0: Close (140), 1: Valley (32), 2: Full 150×200km Overview (1.0)
+  let subLayer = 0;            // 0=Surface, 1=-980m Karst, 2=-1260m LavaTube, 3=-1900m Abyss
 
   // Live player breadcrumb trail ring buffer
   const trailPoints = [];
@@ -290,8 +290,8 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     const floodT = Math.min(1.0, safeFlood / 7.5);
 
     // Adaptive contour step matching WebGL2 shader
-    const logZ = Math.min(11.6, Math.max(0.0, Math.log2(Math.max(1.0, curZoom))));
-    const minorStep = Math.max(0.25, Math.pow(2.0, Math.floor(Math.max(-2.0, Math.min(5.65, 5.65 - logZ * 0.72)))));
+    const logZ = Math.min(13.2, Math.max(0.0, Math.log2(Math.max(1.0, curZoom))));
+    const minorStep = Math.max(0.25, Math.pow(2.0, Math.floor(Math.max(-2.0, Math.min(6.2, 6.2 - logZ * 0.68)))));
     const invMinor = 1.0 / minorStep;
     const invMajor = invMinor * 0.2;
 
@@ -332,7 +332,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         const i01 = r1 + ix0;
         const i11 = r1 + ix1;
         const h = (heights[i00] * omx + heights[i10] * fx) * omy + (heights[i01] * omx + heights[i11] * fx) * fy;
-        const asl = baseASL + h;
+        const asl = Math.max(TERRENO_WORLD.minSurfaceASL, Math.min(TERRENO_WORLD.maxSurfaceASL, baseASL + h));
 
         if (curSubLayer > 0 && subRGBA) {
           const sx = (un * subWm1 + 0.5) | 0;
@@ -340,7 +340,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           const vByte = curSubLayer === 1 ? subRGBA[so4] : (curSubLayer === 2 ? subRGBA[so4 + 1] : subRGBA[so4 + 2]);
           const v = vByte * (1 / 255);
           const port = subRGBA[so4 + 3] * (1 / 255);
-          const lum = Math.max(0, Math.min(1, (asl + 2000) * (1 / 6100)));
+          const lum = Math.max(0, Math.min(1, (asl + 800) * (1 / 2300)));
           let rr = 10 + lum * 14;
           let gg = 17 + lum * 21;
           let bb = 27 + lum * 28;
@@ -379,7 +379,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           continue;
         }
 
-        // Bilinearly interpolated normal & slope (eliminates 58m SE jump when WebGL2 shader takes over!)
+        // Bilinearly interpolated normal & slope (eliminates SE jump when WebGL2 shader takes over!)
         const o00 = i00 << 2;
         const o10 = i10 << 2;
         const o01 = i01 << 2;
@@ -404,7 +404,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         if (sun2 < 0) sun2 = 0;
         const shade = Math.min(1.26, Math.max(0.42, (sun1 * 0.86 * castS + sun2 * 0.24 + 0.28) * skyAO));
 
-        // SwissTopo 4,800m hypsometric ramp (-800m .. +4,000m ASL)
+        // SwissTopo 2,300m hypsometric ramp (-800m .. +1,500m ASL)
         let r, g, b;
         if (asl < -400) {
           const t = Math.max(0, (asl + 800) * 0.0025);
@@ -412,26 +412,26 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         } else if (asl < 0) {
           const t = (asl + 400) * 0.0025;
           r = 29 + t * 18; g = 72 + t * 34; b = 78 + t * 2;
-        } else if (asl < 580) {
-          const t = asl * (1 / 580);
+        } else if (asl < 420) {
+          const t = asl * (1 / 420);
           r = 47 + t * 35; g = 106 + t * 24; b = 80 + t * 0;
-        } else if (asl < 1400) {
-          const t = (asl - 580) * (1 / 820);
+        } else if (asl < 820) {
+          const t = (asl - 420) * (1 / 400);
           r = 82 + t * 62; g = 130 + t * 34; b = 80 + t * 26;
-        } else if (asl < 2200) {
-          const t = (asl - 1400) * (1 / 800);
+        } else if (asl < 1140) {
+          const t = (asl - 820) * (1 / 320);
           r = 144 + t * 44; g = 164 + t * 14; b = 106 + t * 34;
-        } else if (asl < 2820) {
-          const t = (asl - 2200) * (1 / 620);
+        } else if (asl < 1320) {
+          const t = (asl - 1140) * (1 / 180);
           r = 188 - t * 24; g = 178 - t * 14; b = 140 + t * 32;
         } else {
-          const t = Math.min(1, (asl - 2820) * (1 / 720));
+          const t = Math.min(1, (asl - 1320) * (1 / 180));
           r = 164 + t * 80; g = 164 + t * 86; b = 172 + t * 82;
         }
 
         const soilD = soilEcoRGBA[eo4] * (1 / 255);
         const rockW = Math.min(1, Math.max(0, (sl + (1.0 - soilD) * 0.35 - 0.44) * 2.1));
-        if (rockW > 0.02 && asl < 3180) {
+        if (rockW > 0.02 && asl < 1380) {
           const rk = rockW * 0.72;
           r = r * (1 - rk) + 114 * rk;
           g = g * (1 - rk) + 117 * rk;
@@ -605,12 +605,22 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     if (!canvas) return;
     const CW = canvas.width;
     const CH = canvas.height;
-    const side = Math.min(CW, CH) * 0.94;
+    const worldAspect = TERRENO_WORLD.width / TERRENO_WORLD.depth; // 150km / 200km = 0.75 (exact 3:4!)
+    const availW = CW * 0.94;
+    const availH = CH * 0.94;
+    let w, h;
+    if (availW / Math.max(1, availH) > worldAspect) {
+      h = availH;
+      w = h * worldAspect;
+    } else {
+      w = availW;
+      h = w / worldAspect;
+    }
     baseRect = {
-      x: (CW - side) * 0.5,
-      y: (CH - side) * 0.5,
-      w: side,
-      h: side,
+      x: (CW - w) * 0.5,
+      y: (CH - h) * 0.5,
+      w,
+      h,
     };
   }
 
@@ -786,13 +796,13 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       // 1-tap immediately re-locks Live Follow onto player!
       isFollowing = true;
       updateFollowUi();
-      const z = zoom < 6.0 ? 28.0 : zoom;
+      const z = zoom < 12.0 ? 64.0 : zoom;
       focusOnWorld(tgt.x, tgt.z, z);
       return;
     }
     // Already following -> cycle graceful zoom presets while staying locked!
     followZoomStage = (followZoomStage + 1) % 3;
-    const targetZ = followZoomStage === 0 ? 55.0 : (followZoomStage === 1 ? 14.0 : 1.0);
+    const targetZ = followZoomStage === 0 ? 140.0 : (followZoomStage === 1 ? 32.0 : 1.0);
     if (followZoomStage === 2) {
       isFollowing = false;
       updateFollowUi();
@@ -1319,7 +1329,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     const cssPxPerMeter = pxPerMeter / Math.max(1, dpr);
 
     // Cartographic metric scale steps with hysteresis [38 px .. 140 px] -> ZERO oscillation/flicker while wheel-zooming!
-    const steps = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5];
+    const steps = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5];
     let bestM = lastScaleM;
     const curW = bestM * cssPxPerMeter;
     if (curW < 38 || curW > 140) {
@@ -1486,8 +1496,8 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
     // 2a. Subtle Adaptive Metric Coordinate Hairline Grid
     {
-      const gridSteps = [10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2];
-      let gStep = 10000;
+      const gridSteps = [50000, 25000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2];
+      let gStep = 50000;
       for (let i = 0; i < gridSteps.length; i++) {
         if (gridSteps[i] * pxPerMeter >= 96 * dpr) gStep = gridSteps[i];
       }
@@ -2527,6 +2537,98 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           const lbl = isAirborneJet ? `✈${a.code}` : a.code;
           ctx.strokeText(lbl, p.px, p.py + 7 * dpr);
           ctx.fillText(lbl, p.px, p.py + 7 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2i-a. BIO-WALKER CROWD-300: 66 Markets/Shops/Inns, 297 Living Citizens, Mini-Vehicles, Armed Airships & Communities!
+    if (subLayer === 0 && Array.isArray(state?.venues) && state.venues.length > 0 && zoom >= 4) {
+      ctx.save();
+      const vs = state.venues;
+      const showLbl = zoom >= 16;
+      const vr = (zoom >= 24 ? 4.4 : 3.0) * dpr;
+      ctx.font = `700 ${Math.round(7.4 * dpr)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let vi = 0; vi < vs.length; vi++) {
+        const v = vs[vi];
+        if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
+        const p = worldToPx(v.x, v.z);
+        if (p.px < -18 * dpr || p.px > CW + 18 * dpr || p.py < -18 * dpr || p.py > CH + 18 * dpr) continue;
+        ctx.fillStyle = v.type === 'INN' ? '#facc15' : (v.type === 'MARKET' ? '#fb923c' : '#38bdf8');
+        ctx.strokeStyle = 'rgba(7, 12, 20, 0.90)';
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.fillRect(p.px - vr, p.py - vr, vr * 2, vr * 2);
+        ctx.strokeRect(p.px - vr, p.py - vr, vr * 2, vr * 2);
+        if (showLbl) {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillText(v.type === 'INN' ? '宿' : (v.type === 'MARKET' ? '商' : '店'), p.px, p.py + 0.5 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
+    if (subLayer === 0 && Array.isArray(state?.crowdDots) && state.crowdDots.length > 0) {
+      ctx.save();
+      const dots = state.crowdDots;
+      const dotR = (zoom >= 24 ? 2.5 : 1.75) * dpr;
+      for (let i = 0; i < dots.length; i++) {
+        const c = dots[i];
+        if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.z) || c.stayingAtInnIdx >= 0) continue;
+        const p = worldToPx(c.x, c.z);
+        if (p.px < -12 * dpr || p.px > CW + 12 * dpr || p.py < -12 * dpr || p.py > CH + 12 * dpr) continue;
+        if (c.companionWithPlayer || c.inPlayerVehicleKey) {
+          const sr = 3.8 * dpr;
+          ctx.fillStyle = '#34d399';
+          ctx.strokeStyle = '#052e16';
+          ctx.lineWidth = 1.2 * dpr;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, sr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (c.hasAirship) {
+          const ar = 3.6 * dpr;
+          ctx.fillStyle = c.state === 'COMBAT' || c.state === 'HUNT_NULL_FIRE' ? '#fb7185' : '#38bdf8';
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py - ar);
+          ctx.lineTo(p.px + ar * 0.75, p.py);
+          ctx.lineTo(p.px, p.py + ar);
+          ctx.lineTo(p.px - ar * 0.75, p.py);
+          ctx.closePath();
+          ctx.fill();
+        } else if (c.mode === 'MINI_VEH') {
+          ctx.fillStyle = c.recklessDriver > 0.42 ? '#f97316' : '#22d3ee';
+          ctx.fillRect(p.px - dotR, p.py - dotR, dotR * 2, dotR * 2);
+        } else {
+          ctx.fillStyle = c.tradeFlashTimer > 0 ? '#fbbf24' : (c.state === 'COMBAT' ? '#f87171' : (c.role === 1 ? '#84cc16' : (c.role === 2 ? '#60a5fa' : (c.mapHex || '#a3e635'))));
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Active Autonomous Communities (数十体一斉出撃マーカー!)
+      if (Array.isArray(state?.communities) && state.communities.length > 0) {
+        ctx.font = `700 ${Math.round(8.2 * dpr)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        for (let ci = 0; ci < state.communities.length; ci++) {
+          const cm = state.communities[ci];
+          const gx = cm.phase === 'GATHERING' ? cm.rallyX : cm.goalX;
+          const gz = cm.phase === 'GATHERING' ? cm.rallyZ : cm.goalZ;
+          const p = worldToPx(gx, gz);
+          if (p.px < -40 * dpr || p.px > CW + 40 * dpr || p.py < -40 * dpr || p.py > CH + 40 * dpr) continue;
+          ctx.strokeStyle = cm.playerJoined ? '#34d399' : 'rgba(251, 191, 36, 0.85)';
+          ctx.lineWidth = (cm.playerJoined ? 2.4 : 1.6) * dpr;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, (cm.playerJoined ? 9.5 : 7.5) * dpr, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.lineWidth = 2.4 * dpr;
+          ctx.strokeStyle = 'rgba(7, 12, 20, 0.90)';
+          ctx.fillStyle = cm.playerJoined ? '#6ee7b7' : '#fde047';
+          const clbl = `${cm.playerJoined ? '★' : ''}🚩${cm.memberCount}体`;
+          ctx.strokeText(clbl, p.px, p.py - 8 * dpr);
+          ctx.fillText(clbl, p.px, p.py - 8 * dpr);
         }
       }
       ctx.restore();

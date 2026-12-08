@@ -1,36 +1,36 @@
 import { VILLAGE } from '../villageData.js';
 
 /**
- * TERRENO 6.0 Engine — Master World Configuration (60,000 m × 60,000 m = 3,600.0 km²)
+ * TERRENO 10.0 Engine — Master World Configuration (150,000 m × 200,000 m = 30,000.0 km²)
  *
  * Authentic Unspoiled Real-World Tectonic Mountain-Valley, Rift-Trench & Deep Subterranean World:
  *   - 100% Roadless Wilderness (ROAD_NETWORK completely removed — ZERO artificial road grids!)
  *   - Asymmetric Tectonic Orogenic Mountain Chains, Fault-Block Massifs & Curved Volcanic Arcs
  *     (ZERO evenly-spaced mountain cones!)
- *   - Extreme Real-World Vertical Relief:
- *       • Surface Terrain: -500 m ASL (Sunken Tectonic Rift Abyss) .. +2,500 m ASL (Glacial Cathedral Summits)
- *       • Deep Subterranean World: Down to -1,500 m (Karst Cenotes -> Basalt Lava Tubes -> Abyssal Geothermal Chasms)
- *   - 2048×2048 Float32 Macro DEM (29.3 m/cell) paired with CPU/GPU 1:1 Cliff-Fracture Sculpting
- *   - Meandering Emerald Mountain River (黒杉川), 12 Cascading Tributaries & Natural Shallow Cobble Fords
+ *   - Authentic Continental Vertical Relief:
+ *       • Surface Terrain: -800 m ASL (Sunken Tectonic Rift Abyss) .. +1,500 m ASL (Alpine Summits, 1,500 m ceiling)
+ *       • Deep Subterranean World: Down to -1,900 m (Karst Cenotes -> Basalt Lava Tubes -> Abyssal Geothermal Chasms)
+ *   - 768×1024 Isotropic Float32 Macro DEM (~195 m/cell, 3:4 aspect) paired with CPU/GPU 1:1 Cliff-Fracture Sculpting
+ *   - 200 km Meandering Emerald Mountain River (黒杉川), 20 Cascading Tributaries & Natural Shallow Cobble Fords
  */
 
 export const TERRENO_WORLD = {
-  width: 60000,         // 60.0 km East–West  (X ∈ [-30000, +30000])
-  depth: 60000,         // 60.0 km North–South (Z ∈ [-30000, +30000])
-  minX: -30000,
-  maxX: 30000,
-  minZ: -30000,
-  maxZ: 30000,
-  // 512×512 Float32 macro geomorphology atlas paired with GPU Catmull-Rom bicubic + 0.5m 1:1 cliff-fracture sculpting!
-  atlasW: 512,
-  atlasH: 512,
+  width: 150000,        // 150.0 km East–West  (X ∈ [-75000, +75000])
+  depth: 200000,        // 200.0 km North–South (Z ∈ [-100000, +100000])
+  minX: -75000,
+  maxX: 75000,
+  minZ: -100000,
+  maxZ: 100000,
+  // 768×1024 isotropic Float32 macro geomorphology atlas (3:4 aspect = ~195m/cell) + GPU bicubic & 0.5m cliff-fracture sculpting!
+  atlasW: 768,
+  atlasH: 1024,
   // Local compound ground Y (-0.35m) maps to natural river-valley elevation +320.0m ASL
-  // Surface ASL spans [-800m .. +4,000m] -> 4,800m Ultra-Quality Continental Relief! Local Y spans [-1,120.35m .. +3,679.65m]
+  // Surface ASL strictly spans [-800m .. +1,500m] -> 2,300m Continental Relief! Local Y spans [-1,120.35m .. +1,179.65m]
   // Subterranean realm strictly spans [-801m .. -1,900m] below sea level (1,099m stratified deep underworld)!
   compoundGroundY: -0.35,
   baseElevationASL: 320.35,
   minSurfaceASL: -800.0,
-  maxSurfaceASL: 4000.0,
+  maxSurfaceASL: 1500.0,
   subterraneanTopASL: -801.0,
   maxSubterraneanDepthM: -1900.0,
   compoundCenterX: 1.5,
@@ -45,10 +45,10 @@ export const TERRENO_WORLD = {
   villageFlatRadius: VILLAGE.flatRadius,
   villageBlendRadius: VILLAGE.blendRadius,
   // Playable movement bounds (40m inset from outer map rim)
-  playMinX: -29960,
-  playMaxX: 29960,
-  playMinZ: -29960,
-  playMaxZ: 29960,
+  playMinX: -74960,
+  playMaxX: 74960,
+  playMinZ: -99960,
+  playMaxZ: 99960,
   southRect: {
     minX: -150.0,
     maxX: 150.0,
@@ -71,9 +71,9 @@ function smoothstepQ(edge0, edge1, x) {
 }
 
 /**
- * Main 60 km Meandering Emerald Mountain River Centerline X(z) and Water Surface Elevation Y_water(z).
- * Flows downhill from Northern Alpine Gorge (Z=-30000) past NARROW-50 (X≈+220m, Z=0)
- * and Suginosato Village (Z=+1280, X≈+1460m) toward the Southern Valley (Z=+30000).
+ * Main 200 km Meandering Emerald Mountain River Centerline X(z) and Water Surface Elevation Y_water(z).
+ * Flows downhill from Far Northern Alpine Gorge (Z=-100000) past NARROW-50 (X≈+220m, Z=0)
+ * and Suginosato Village (Z=+1280, X≈+1460m) toward the Far Southern Valley (Z=+100000).
  */
 export function evalMainRiver(z) {
   const safeZ = Number.isFinite(z) ? z : 0.0;
@@ -95,17 +95,17 @@ export function evalMainRiver(z) {
 }
 
 /**
- * Natural Shallow River Cobble Fords (自然渡河浅瀬) along Kurosugi River.
+ * 8 Natural Shallow River Cobble Fords (自然渡河浅瀬) spanning the 200 km Kurosugi River.
  */
 export const NATURAL_FORDS = [
   { id: 'ford_kurosugi_home',  nameJp: '黒杉川・本拠前浅瀬', z: -42,    halfLen: 42 },
   { id: 'ford_suginosato',     nameJp: '杉ノ郷・河原渡瀬',   z: 1320,   halfLen: 48 },
-  { id: 'ford_okutani_n',      nameJp: '奥谷・礫原浅瀬',     z: -3650,  halfLen: 46 },
-  { id: 'ford_shirakaba_n',    nameJp: '白樺渓・清流瀬',     z: -11200, halfLen: 52 },
-  { id: 'ford_kita_gorge',     nameJp: '北辰渓谷・岩床瀬',   z: -21400, halfLen: 50 },
-  { id: 'ford_momiji_s',       nameJp: '紅葉谷・中洲渡瀬',   z: 5900,   halfLen: 54 },
-  { id: 'ford_suigo_mid',      nameJp: '水郷・広河原浅瀬',   z: 13400,  halfLen: 58 },
-  { id: 'ford_minami_braid',   nameJp: '南杉・網状礫原瀬',   z: 21800,  halfLen: 64 },
+  { id: 'ford_far_north',      nameJp: '極北源流・白礫瀬',   z: -74200, halfLen: 52 },
+  { id: 'ford_kita_upper',     nameJp: '北辰上流・清流瀬',   z: -42800, halfLen: 54 },
+  { id: 'ford_kita_gorge',     nameJp: '北辰渓谷・岩床瀬',   z: -16400, halfLen: 50 },
+  { id: 'ford_suigo_mid',      nameJp: '水郷・広河原浅瀬',   z: 16200,  halfLen: 58 },
+  { id: 'ford_minami_braid',   nameJp: '南嶺・網状礫原瀬',   z: 48600,  halfLen: 64 },
+  { id: 'ford_far_south',      nameJp: '最南大河・広瀬渡',   z: 81400,  halfLen: 68 },
 ];
 
 export function evalFordFactor(z) {
@@ -123,13 +123,11 @@ export function evalFordFactor(z) {
 }
 
 /**
- * TERRENO 8.0 — 12 Interlocking Continental Orogenic Belts, Interior Highland Ridges & -2,000m Abyssal Rift Trenches!
- *   - Grand Alpine Giant Northern Thrust Cordillera rising cleanly to +4,100 m ASL!
- *   - Western Folded Escarpment, Interior Hogback Spurs, Central-East Volcanic Plateaus & Red-Rock Mesas
- *   - Multi-Tiered -2,000 m Abyssal Tectonic Rift Trenches & Deep Sunken Cloud-Forest Chasms (6,100 m Total Relief!)
+ * TERRENO 10.0 — 20 Interlocking Continental Orogenic Belts, Frontier Cordilleras & -800m Abyssal Rift Trenches
+ * spanning 150 km × 200 km (30,000 km²) with surface summits naturally sculpted up to the +1,500 m ASL ceiling!
  */
 export const OROGENIC_CHAINS = [
-  // 1. GRAND NORTHERN-NW ALPINE THRUST SPINE (Rising cleanly to +4,000 m ASL — Matterhorn/Mont-Blanc glaciated cathedral spires!)
+  // 1. INNER NORTHERN-NW ALPINE THRUST SPINE (Sculpted up to +1,460 .. +1,500 m ASL!)
   {
     id: 'chain_north_alps',
     nameJp: '北辰アルプス主稜脈',
@@ -139,18 +137,18 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.44,
     ridgeSharpness: 1.94,
     nodes: [
-      [-28500, -14200, 2620, 7000],
-      [-23200, -18400, 3360, 7400],
-      [-17600, -22800, 4120, 8100], // ~+4,000m ASL Glacial Cathedral Giant!
-      [-10400, -24600, 3680, 7200],
-      [ -4200, -21200, 2880, 6400],
-      [  2800, -23800, 3440, 7000],
-      [  9600, -25400, 4080, 7800], // ~+3,998m ASL Twin Glacier Spine!
-      [ 16400, -22100, 3200, 6700],
-      [ 23800, -19200, 2520, 6200],
+      [-28500, -14200,  780, 7400],
+      [-23200, -18400,  940, 7800],
+      [-17600, -22800, 1090, 8400], // ~+1,490..1,500m ASL Alpine Cathedral Peak!
+      [-10400, -24600, 1010, 7600],
+      [ -4200, -21200,  840, 6800],
+      [  2800, -23800,  960, 7400],
+      [  9600, -25400, 1080, 8200], // ~+1,490..1,500m ASL Twin Spine!
+      [ 16400, -22100,  910, 7100],
+      [ 23800, -19200,  760, 6600],
     ],
   },
-  // 2. WESTERN FOLDED ESCARPMENT & CORDILLERA (+2,500 m .. +3,350 m ASL)
+  // 2. WESTERN FOLDED ESCARPMENT & CORDILLERA (+1,020 m .. +1,420 m ASL)
   {
     id: 'chain_west_escarpment',
     nameJp: '西嶺断層傾動山脈',
@@ -160,11 +158,11 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.48,
     ridgeSharpness: 1.74,
     nodes: [
-      [-24800,  -9200, 2740, 6200],
-      [-20600,  -4100, 3080, 6000],
-      [-16900,   1800, 2360, 5400],
-      [-21400,   7600, 2860, 5800],
-      [-26200,  14400, 2420, 5600],
+      [-24800,  -9200,  860, 6400],
+      [-20600,  -4100,  950, 6200],
+      [-16900,   1800,  760, 5600],
+      [-21400,   7600,  890, 6000],
+      [-26200,  14400,  780, 5800],
     ],
   },
   // 3. IMMEDIATE VALLEY CRAG SPURS (Dramatic interlocking cliffs & forested mountain ribs right near NARROW-50!)
@@ -177,11 +175,11 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.56,
     ridgeSharpness: 1.84,
     nodes: [
-      [ -1220,  -1950,  940, 1950],
-      [ -2950,   -680, 1420, 2450],
-      [ -5400,  -1950, 1960, 3500],
-      [ -9200,  -5600, 2480, 4500],
-      [-12600, -11400, 2940, 5200],
+      [ -1220,  -1950,  420, 1950],
+      [ -2950,   -680,  560, 2450],
+      [ -5400,  -1950,  710, 3500],
+      [ -9200,  -5600,  840, 4500],
+      [-12600, -11400,  940, 5200],
     ],
   },
   {
@@ -193,13 +191,13 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.48,
     ridgeSharpness: 1.68,
     nodes: [
-      [  1880,  -1250,  860, 1900],
-      [  4900,  -3800, 1520, 2900],
-      [  8600,  -7900, 2260, 4000],
-      [ 11400, -13800, 2840, 4900],
+      [  1880,  -1250,  390, 1900],
+      [  4900,  -3800,  590, 2900],
+      [  8600,  -7900,  780, 4000],
+      [ 11400, -13800,  910, 4900],
     ],
   },
-  // 4. EASTERN VOLCANIC ARC & STRATOVOLCANO CORDILLERA (+2,300 m .. +3,650 m ASL)
+  // 4. EASTERN VOLCANIC ARC & STRATOVOLCANO CORDILLERA (+950 m .. +1,460 m ASL)
   {
     id: 'chain_east_volcanic_arc',
     nameJp: '東雲火山弧・溶岩断崖帯',
@@ -209,14 +207,14 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.38,
     ridgeSharpness: 1.66,
     nodes: [
-      [ 24200, -11800, 2680, 5400],
-      [ 21800,  -5200, 3360, 5800], // ~+3,650m Stratovolcano Giant!
-      [ 25400,   1600, 2520, 5000],
-      [ 22600,  11200, 2840, 5500],
-      [ 17200,  18800, 2340, 5200],
+      [ 24200, -11800,  850, 5600],
+      [ 21800,  -5200, 1020, 6200], // ~+1,450m Stratovolcano!
+      [ 25400,   1600,  810, 5200],
+      [ 22600,  11200,  890, 5800],
+      [ 17200,  18800,  760, 5400],
     ],
   },
-  // 5. INTERIOR FOLDED HIGHLAND SPINE — CENTRAL-EAST (Breaks up old flat eastern plain with dramatic volcanic mesas & canyons!)
+  // 5. INTERIOR FOLDED HIGHLAND SPINE — CENTRAL-EAST
   {
     id: 'chain_central_east_highlands',
     nameJp: '蒼霧中央高原・火山段丘脈',
@@ -226,14 +224,14 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.45,
     ridgeSharpness: 1.60,
     nodes: [
-      [  5400,   3200,  840, 2650],
-      [  9800,   1400, 1340, 3500],
-      [ 14400,   4600, 1680, 3900],
-      [ 12800,  10400, 1260, 3400],
-      [  7800,  13200, 1020, 2950],
+      [  5400,   3200,  390, 2650],
+      [  9800,   1400,  540, 3500],
+      [ 14400,   4600,  640, 3900],
+      [ 12800,  10400,  520, 3400],
+      [  7800,  13200,  450, 2950],
     ],
   },
-  // 6. INTERIOR NORTHERN-CENTRAL INTERLOCKING SPUR (Carves dramatic dendritic mountain corridors north of NARROW-50!)
+  // 6. INTERIOR NORTHERN-CENTRAL INTERLOCKING SPUR
   {
     id: 'chain_north_central_ribs',
     nameJp: '白樺連峰・褶曲支稜帯',
@@ -243,13 +241,13 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.50,
     ridgeSharpness: 1.74,
     nodes: [
-      [ -4800,  -9200, 1280, 3150],
-      [ -1800, -13600, 1740, 3500],
-      [  3600, -15800, 1980, 3700],
-      [  6200, -11200, 1480, 3100],
+      [ -4800,  -9200,  520, 3150],
+      [ -1800, -13600,  660, 3500],
+      [  3600, -15800,  730, 3700],
+      [  6200, -11200,  580, 3100],
     ],
   },
-  // 7. INTERIOR SOUTH-WEST RED-ROCK MESA & HOGBACK BELT (+1,000 m .. +1,950 m ASL framing the abyssal rift!)
+  // 7. INTERIOR SOUTH-WEST RED-ROCK MESA & HOGBACK BELT
   {
     id: 'chain_sw_hogback_mesa',
     nameJp: '朱岩メサ・ホッグバック連崖',
@@ -259,13 +257,13 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.54,
     ridgeSharpness: 1.82,
     nodes: [
-      [ -4600,   3400,  880, 2250],
-      [ -8400,   1200, 1360, 2800],
-      [-13600,  -1400, 1680, 3300],
-      [-14800,   8800, 1480, 3200],
+      [ -4600,   3400,  410, 2250],
+      [ -8400,   1200,  550, 2800],
+      [-13600,  -1400,  650, 3300],
+      [-14800,   8800,  590, 3200],
     ],
   },
-  // 8. SOUTHERN RIM ESCARPMENT (Dramatic flanking cliffs framing the -800m Southern Rift!)
+  // 8. INNER SOUTHERN RIM ESCARPMENT (framing the inner -800m Southern Rift!)
   {
     id: 'chain_south_flank_scarp',
     nameJp: '南嶺裂谷外縁断崖脈',
@@ -275,13 +273,13 @@ export const OROGENIC_CHAINS = [
     asymmetry: 0.52,
     ridgeSharpness: 1.80,
     nodes: [
-      [-19800,  19600, 1560, 4000],
-      [-14200,  25600, 1880, 4200],
-      [  4200,  16400,  980, 2850],
-      [ 16800,  25400, 1740, 4100],
+      [-19800,  19600,  620, 4200],
+      [-14200,  25600,  720, 4400],
+      [  4200,  16400,  440, 2850],
+      [ 16800,  25400,  680, 4300],
     ],
   },
-  // 9. DEEP TECTONIC RIFT TRENCH & -800 m ABYSSAL CHASM (4,800 m TOTAL SURFACE RELIEF!)
+  // 9. INNER DEEP TECTONIC RIFT TRENCH & -800 m ABYSSAL CHASM
   {
     id: 'trench_south_abyss',
     nameJp: '南西大裂谷・最深-800m地溝帯',
@@ -314,7 +312,7 @@ export const OROGENIC_CHAINS = [
       [ -6400,  10600,  760, 2300],
     ],
   },
-  // 11. EASTERN SUNKEN RIA & VOLCANIC GRABEN CHASM (Plunging down to -560 m ASL between East Highlands & Volcanic Arc!)
+  // 11. EASTERN SUNKEN RIA & VOLCANIC GRABEN CHASM
   {
     id: 'trench_east_graben',
     nameJp: '東雲沈降地溝・雲霧深峡',
@@ -329,43 +327,212 @@ export const OROGENIC_CHAINS = [
       [ 17400,   6400, 1120, 2300],
     ],
   },
+  // =========================================================================
+  // 150 km × 200 km OUTER FRONTIER CONTINENTAL CHAINS & ABYSSAL RIFT BELTS
+  // =========================================================================
+  // 12. FAR NORTHERN BORDER CORDILLERA (Z = -90km .. -52km, X = -68km .. +68km, summits ~1,480..1,500m ASL!)
+  {
+    id: 'chain_far_north_cordillera',
+    nameJp: '極北氷冠大山脈',
+    kind: 'thrust_range',
+    sign: 1,
+    cliffSide: 1,
+    asymmetry: 0.42,
+    ridgeSharpness: 1.92,
+    nodes: [
+      [-66000, -72000,  940, 12500],
+      [-46000, -84000, 1100, 13800], // ~+1,495m ASL!
+      [-24000, -88000, 1040, 13200],
+      [ -6000, -76000,  860, 11200],
+      [ 18000, -86000, 1080, 13600], // ~+1,495m ASL!
+      [ 44000, -79000,  990, 12800],
+      [ 64000, -62000,  880, 11800],
+    ],
+  },
+  // 13. FAR NORTHWEST FOLDED BASTION (X = -68km .. -32km, Z = -58km .. -16km)
+  {
+    id: 'chain_far_nw_bastion',
+    nameJp: '極北西褶曲連嶺',
+    kind: 'fault_block',
+    sign: 1,
+    cliffSide: -1,
+    asymmetry: 0.48,
+    ridgeSharpness: 1.78,
+    nodes: [
+      [-65000, -48000,  960, 11600],
+      [-51000, -38000, 1060, 12400],
+      [-39000, -28000,  910, 10600],
+      [-54000, -18000,  850, 10200],
+    ],
+  },
+  // 14. FAR WESTERN COASTAL CORDILLERA (X = -70km .. -34km, Z = -6km .. +74km)
+  {
+    id: 'chain_far_west_cordillera',
+    nameJp: '極西大断崖連峰',
+    kind: 'fault_block',
+    sign: 1,
+    cliffSide: 1,
+    asymmetry: 0.50,
+    ridgeSharpness: 1.84,
+    nodes: [
+      [-64000,  -4000,  920, 11400],
+      [-58000,  16000, 1040, 12200],
+      [-46000,  36000,  960, 11600],
+      [-62000,  56000, 1080, 12800], // ~+1,490m ASL!
+      [-48000,  76000,  900, 11200],
+    ],
+  },
+  // 15. FAR EASTERN GREAT VOLCANIC CORDILLERA (X = +36km .. +68km, Z = -54km .. +58km)
+  {
+    id: 'chain_far_east_volcanic',
+    nameJp: '極東外輪火山大山脈',
+    kind: 'volcanic_arc',
+    sign: 1,
+    cliffSide: -1,
+    asymmetry: 0.40,
+    ridgeSharpness: 1.72,
+    nodes: [
+      [ 44000, -48000,  940, 11800],
+      [ 60000, -26000, 1080, 13000], // ~+1,495m ASL!
+      [ 52000,  -2000,  960, 11600],
+      [ 64000,  22000, 1050, 12600],
+      [ 48000,  46000,  920, 11400],
+      [ 62000,  68000,  860, 10800],
+    ],
+  },
+  // 16. MID-SOUTH HIGHLAND ARCS (Z = +38km .. +66km, strictly clear of NULL EREA at Z=29910!)
+  {
+    id: 'chain_mid_south_highlands',
+    nameJp: '中南高地・赤岩連脈',
+    kind: 'folded_highland',
+    sign: 1,
+    cliffSide: 1,
+    asymmetry: 0.46,
+    ridgeSharpness: 1.70,
+    nodes: [
+      [-34000,  44000,  820, 9800],
+      [-16000,  52000,  910, 10400],
+      [ 16000,  46000,  860, 9800],
+      [ 34000,  56000,  940, 10800],
+    ],
+  },
+  // 17. FAR SOUTHERN GRAND ALPS (Z = +72km .. +94km, X = -64km .. +64km)
+  {
+    id: 'chain_far_south_alps',
+    nameJp: '最南極光アルプス連峰',
+    kind: 'thrust_range',
+    sign: 1,
+    cliffSide: -1,
+    asymmetry: 0.44,
+    ridgeSharpness: 1.88,
+    nodes: [
+      [-58000,  84000,  960, 12200],
+      [-32000,  90000, 1090, 13400], // ~+1,495m ASL!
+      [ -8000,  82000,  880, 11000],
+      [ 22000,  89000, 1070, 13200], // ~+1,490m ASL!
+      [ 52000,  82000,  940, 12000],
+    ],
+  },
+  // 18. FAR NORTHERN TECTONIC RIFT GRABEN (Z = -62km .. -36km, plunging down to -790 m ASL!)
+  {
+    id: 'trench_far_north_rift',
+    nameJp: '極北大地溝・氷霧裂谷',
+    kind: 'rift_trench',
+    sign: -1,
+    cliffSide: 1,
+    asymmetry: 0.35,
+    ridgeSharpness: 2.20,
+    nodes: [
+      [-38000, -56000, 1180, 5600],
+      [-18000, -48000, 1520, 6200],
+      [ 16000, -54000, 1460, 6000],
+      [ 38000, -42000, 1120, 5400],
+    ],
+  },
+  // 19. GREAT FAR SOUTHERN ABYSSAL TRENCH (Z = +60km .. +78km, plunging cleanly to -800 m ASL!)
+  {
+    id: 'trench_far_south_abyss',
+    nameJp: '最南大深淵・アビサル海溝',
+    kind: 'rift_trench',
+    sign: -1,
+    cliffSide: -1,
+    asymmetry: 0.34,
+    ridgeSharpness: 2.25,
+    nodes: [
+      [-36000,  68000, 1240, 5800],
+      [-14000,  72000, 1580, 6400],
+      [ 18000,  68000, 1540, 6200],
+      [ 40000,  74000, 1200, 5600],
+    ],
+  },
+  // 20. FAR WESTERN SUNKEN CLOUD CHASM (X = -46km .. -36km, Z = +12km .. +38km)
+  {
+    id: 'trench_far_west_graben',
+    nameJp: '極西雲霧沈降大峡谷',
+    kind: 'rift_trench',
+    sign: -1,
+    cliffSide: 1,
+    asymmetry: 0.36,
+    ridgeSharpness: 2.15,
+    nodes: [
+      [-44000,   6000, 1140, 4800],
+      [-39000,  22000, 1480, 5400],
+      [-42000,  36000, 1160, 4800],
+    ],
+  },
 ];
 
 /**
  * Natural Asymmetric Named Summit & Abyss Landmarks aligned organically along OROGENIC_CHAINS
- * (Surface: -800 m Abyssal Trenches .. +4,000 m Glaciated Cathedral Giants!).
+ * across 150 km × 200 km (Surface: -800 m Abyssal Trenches .. +1,500 m Alpine Summits!).
  */
 export const MOUNTAIN_PEAKS = [
-  { id: 'pk_hokushin_yari', nameJp: '北辰槍ヶ岳',       x: -17600, z: -22800, height: 3960, isAbyss: false },
-  { id: 'pk_tenryu_hotaka', nameJp: '天龍穂高岳',       x:   9600, z: -25400, height: 3920, isAbyss: false },
-  { id: 'pk_kurogane_dake', nameJp: '黒鉄主峰',         x: -10400, z: -24600, height: 3600, isAbyss: false },
-  { id: 'pk_hakuhou_mine',  nameJp: '白鳳氷壁岳',       x: -23200, z: -18400, height: 3360, isAbyss: false },
-  { id: 'pk_shinonome_volc',nameJp: '東雲火山大岳',     x:  21800, z:  -5200, height: 3360, isAbyss: false },
-  { id: 'pk_seirei_scarp',  nameJp: '西嶺大断崖峰',     x: -20600, z:  -4100, height: 3080, isAbyss: false },
-  { id: 'pk_yakumo_ridge',  nameJp: '八雲北壁岳',       x:  11400, z: -13800, height: 2840, isAbyss: false },
-  { id: 'pk_nishimine_s',   nameJp: '西剣断層岳',       x: -21400, z:   7600, height: 2860, isAbyss: false },
-  { id: 'pk_kirishima_se',  nameJp: '霧島外輪岳',       x:  22600, z:  11200, height: 2840, isAbyss: false },
-  { id: 'pk_kurosugi_nw',   nameJp: '黒杉北稜主峰',     x: -12600, z: -11400, height: 2940, isAbyss: false },
-  { id: 'pk_kurosugi_crag', nameJp: '黒杉大岩壁',       x:  -5400, z:  -1950, height: 1960, isAbyss: false },
-  { id: 'pk_shirakaba_n',   nameJp: '白樺褶曲岳',       x:   3600, z: -15800, height: 1980, isAbyss: false },
-  { id: 'pk_aogiri_mesa',   nameJp: '蒼霧玄武岩台岳',   x:  14400, z:   4600, height: 1680, isAbyss: false },
-  { id: 'pk_akaiwa_mesa',   nameJp: '朱岩ホッグバック', x: -13600, z:  -1400, height: 1680, isAbyss: false },
-  { id: 'pk_nanrei_scarp',  nameJp: '南嶺外輪絶壁',     x: -14200, z:  25600, height: 1880, isAbyss: false },
-  { id: 'pk_kurosugi_w',    nameJp: '黒杉西絶壁',       x:  -2950, z:   -680, height: 1420, isAbyss: false },
-  { id: 'pk_yakumo_e',      nameJp: '杉ノ峰東壁',       x:   4900, z:  -3800, height: 1520, isAbyss: false },
-  { id: 'pk_suigo_volc',    nameJp: '東水郷火山丘',     x:   9800, z:   1400, height: 1340, isAbyss: false },
-  { id: 'pk_sw_hogback',    nameJp: '紅岩断崖嶺',       x:  -8400, z:   1200, height: 1360, isAbyss: false },
-  { id: 'pk_minami_ridge',  nameJp: '南東裂谷外峰',     x:  16800, z:  25400, height: 1740, isAbyss: false },
-  { id: 'ab_minami_rift',   nameJp: '南西アビサル地溝底', x: -7400, z: 21400, height: -800, isAbyss: true },
-  { id: 'ab_tobu_trench',   nameJp: '南東最深大裂谷',   x:  10600, z:  24800, height: -780, isAbyss: true },
-  { id: 'ab_seikei_chasm',  nameJp: '西渓カルスト深淵', x:  -9200, z:   7800, height: -660, isAbyss: true },
-  { id: 'ab_sw_gorge',      nameJp: '南西雲霧深峡',     x: -11400, z:  16800, height: -620, isAbyss: true },
-  { id: 'ab_east_graben',   nameJp: '東雲沈降深谷',     x:  18200, z:  -2200, height: -560, isAbyss: true },
-  { id: 'ab_se_rift_mid',   nameJp: '南央裂谷底',       x:   4800, z:  22800, height: -640, isAbyss: true },
+  // Inner Basin Summits & Abysses (rescaled cleanly to <= 1,500 m ASL)
+  { id: 'pk_hokushin_yari',   nameJp: '北辰槍ヶ岳',         x: -17600, z: -22800, height: 1495, isAbyss: false },
+  { id: 'pk_tenryu_hotaka',   nameJp: '天龍穂高岳',         x:   9600, z: -25400, height: 1490, isAbyss: false },
+  { id: 'pk_kurogane_dake',   nameJp: '黒鉄主峰',           x: -10400, z: -24600, height: 1420, isAbyss: false },
+  { id: 'pk_hakuhou_mine',    nameJp: '白鳳氷壁岳',         x: -23200, z: -18400, height: 1360, isAbyss: false },
+  { id: 'pk_shinonome_volc',  nameJp: '東雲火山大岳',       x:  21800, z:  -5200, height: 1440, isAbyss: false },
+  { id: 'pk_seirei_scarp',    nameJp: '西嶺大断崖峰',       x: -20600, z:  -4100, height: 1350, isAbyss: false },
+  { id: 'pk_yakumo_ridge',    nameJp: '八雲北壁岳',         x:  11400, z: -13800, height: 1280, isAbyss: false },
+  { id: 'pk_nishimine_s',     nameJp: '西剣断層岳',         x: -21400, z:   7600, height: 1290, isAbyss: false },
+  { id: 'pk_kirishima_se',    nameJp: '霧島外輪岳',         x:  22600, z:  11200, height: 1270, isAbyss: false },
+  { id: 'pk_kurosugi_nw',     nameJp: '黒杉北稜主峰',       x: -12600, z: -11400, height: 1310, isAbyss: false },
+  { id: 'pk_kurosugi_crag',   nameJp: '黒杉大岩壁',         x:  -5400, z:  -1950, height: 1080, isAbyss: false },
+  { id: 'pk_shirakaba_n',     nameJp: '白樺褶曲岳',         x:   3600, z: -15800, height: 1120, isAbyss: false },
+  { id: 'pk_aogiri_mesa',     nameJp: '蒼霧玄武岩台岳',     x:  14400, z:   4600, height: 1010, isAbyss: false },
+  { id: 'pk_akaiwa_mesa',     nameJp: '朱岩ホッグバック',   x: -13600, z:  -1400, height: 1020, isAbyss: false },
+  { id: 'pk_nanrei_scarp',    nameJp: '南嶺外輪絶壁',       x: -14200, z:  25600, height: 1090, isAbyss: false },
+  { id: 'pk_kurosugi_w',      nameJp: '黒杉西絶壁',         x:  -2950, z:   -680, height:  920, isAbyss: false },
+  { id: 'pk_yakumo_e',        nameJp: '杉ノ峰東壁',         x:   4900, z:  -3800, height:  950, isAbyss: false },
+  { id: 'pk_suigo_volc',      nameJp: '東水郷火山丘',       x:   9800, z:   1400, height:  890, isAbyss: false },
+  { id: 'pk_sw_hogback',      nameJp: '紅岩断崖嶺',         x:  -8400, z:   1200, height:  910, isAbyss: false },
+  { id: 'pk_minami_ridge',    nameJp: '南東裂谷外峰',       x:  16800, z:  25400, height: 1040, isAbyss: false },
+  // Outer 150km × 200km Frontier Summits (all sculpted <= 1,500 m ASL)
+  { id: 'pk_far_north_crown', nameJp: '極北白銀主峰',       x: -46000, z: -84000, height: 1498, isAbyss: false },
+  { id: 'pk_far_ne_glacier',  nameJp: '北東天頂岳',         x:  18000, z: -86000, height: 1492, isAbyss: false },
+  { id: 'pk_far_nw_bastion',  nameJp: '極北西大岩塔',       x: -51000, z: -38000, height: 1465, isAbyss: false },
+  { id: 'pk_far_west_crest',  nameJp: '極西大断層岳',       x: -58000, z:  16000, height: 1445, isAbyss: false },
+  { id: 'pk_far_sw_spire',    nameJp: '極南西蒼穹岳',       x: -62000, z:  56000, height: 1485, isAbyss: false },
+  { id: 'pk_far_east_caldera',nameJp: '極東外輪大火口峰',   x:  60000, z: -26000, height: 1490, isAbyss: false },
+  { id: 'pk_far_se_volcano',  nameJp: '極東南溶岩峰',       x:  64000, z:  22000, height: 1455, isAbyss: false },
+  { id: 'pk_mid_south_red',   nameJp: '中南朱岩大岳',       x:  34000, z:  56000, height: 1340, isAbyss: false },
+  { id: 'pk_far_south_west',  nameJp: '最南極光西主峰',     x: -32000, z:  90000, height: 1494, isAbyss: false },
+  { id: 'pk_far_south_east',  nameJp: '最南極光東主峰',     x:  22000, z:  89000, height: 1486, isAbyss: false },
+  // Deep Surface Abyssal Rift Trenches (-800 m ASL)
+  { id: 'ab_minami_rift',     nameJp: '南西アビサル地溝底', x:  -7400, z:  21400, height: -800, isAbyss: true },
+  { id: 'ab_tobu_trench',     nameJp: '南東最深大裂谷',     x:  10600, z:  24800, height: -780, isAbyss: true },
+  { id: 'ab_seikei_chasm',    nameJp: '西渓カルスト深淵',   x:  -9200, z:   7800, height: -660, isAbyss: true },
+  { id: 'ab_sw_gorge',        nameJp: '南西雲霧深峡',       x: -11400, z:  16800, height: -620, isAbyss: true },
+  { id: 'ab_east_graben',     nameJp: '東雲沈降深谷',       x:  18200, z:  -2200, height: -560, isAbyss: true },
+  { id: 'ab_se_rift_mid',     nameJp: '南央裂谷底',         x:   4800, z:  22800, height: -640, isAbyss: true },
+  { id: 'ab_far_north_rift',  nameJp: '極北氷霧大地溝',     x: -18000, z: -48000, height: -790, isAbyss: true },
+  { id: 'ab_far_south_abyss', nameJp: '最南アビサル海溝底', x: -14000, z:  72000, height: -800, isAbyss: true },
+  { id: 'ab_far_west_chasm',  nameJp: '極西雲霧沈降底',     x: -39000, z:  22000, height: -740, isAbyss: true },
 ];
 
 /**
- * Natural Subterranean Cave / Tiankeng Shaft / Lava-Tube Portals connecting the Surface (-800..+4,000m)
+ * Natural Subterranean Cave / Tiankeng Shaft / Lava-Tube Portals connecting the Surface (-800..+1,500m)
  * seamlessly to the Multi-Strata Subterranean World strictly spanning -801m .. -1,900m ASL!
  */
 export const SUBTERRANEAN_PORTALS = [
@@ -438,30 +605,30 @@ export const SUBTERRANEAN_PORTALS = [
 ];
 
 /**
- * Continuous C2-smooth regional biome weights across the 60 km × 60 km watershed.
+ * Continuous C2-smooth regional biome weights across the 150 km × 200 km watershed.
  * Driven by natural river corridors, warped watersheds, and asymmetric geology.
  */
 export function evalRegionWeights(wx, wz) {
   const safeX = Number.isFinite(wx) ? wx : 0.0;
   const safeZ = Number.isFinite(wz) ? wz : 0.0;
-  const uX = safeX + Math.sin(safeZ * 0.00014 + 0.6) * 3600.0 + Math.cos((safeX + safeZ) * 0.00009) * 1900.0;
-  const uZ = safeZ + Math.cos(safeX * 0.00013 - 0.8) * 3600.0 + Math.sin((safeX - safeZ) * 0.00008) * 1900.0;
+  const uX = safeX + Math.sin(safeZ * 0.000065 + 0.6) * 7800.0 + Math.cos((safeX + safeZ) * 0.000045) * 4200.0;
+  const uZ = safeZ + Math.cos(safeX * 0.000062 - 0.8) * 8600.0 + Math.sin((safeX - safeZ) * 0.000042) * 4400.0;
 
   const rv = evalMainRiver(safeZ);
   const dxRiv = Math.abs(safeX - rv.x);
   const dCenter = Math.hypot(safeX - 400.0, safeZ - 600.0);
 
-  const valley = Math.exp(-(dxRiv * dxRiv) / (6800.0 * 6800.0)) * 0.95
-    + Math.exp(-(dCenter * dCenter) / (6200.0 * 6200.0)) * 0.85 + 0.14;
-  const hills = smoothstepQ(2800.0, -14500.0, uX) * smoothstepQ(13500.0, -7500.0, uZ);
-  const plateau = smoothstepQ(-1800.0, -17500.0, uZ) * smoothstepQ(-15000.0, 9500.0, uX);
-  const wetland = smoothstepQ(2600.0, 15500.0, uX)
-    * smoothstepQ(-18500.0, -3500.0, uZ)
-    * smoothstepQ(20500.0, 6500.0, uZ);
-  const meadow = smoothstepQ(10500.0, -8500.0, uX)
-    * smoothstepQ(2000.0, 15500.0, uZ)
-    * smoothstepQ(27500.0, 15000.0, uZ);
-  const southPlain = smoothstepQ(11500.0, 23000.0, uZ);
+  const valley = Math.exp(-(dxRiv * dxRiv) / (11500.0 * 11500.0)) * 0.95
+    + Math.exp(-(dCenter * dCenter) / (10500.0 * 10500.0)) * 0.85 + 0.14;
+  const hills = smoothstepQ(5200.0, -34000.0, uX) * smoothstepQ(32000.0, -24000.0, uZ);
+  const plateau = smoothstepQ(-4500.0, -48000.0, uZ) * smoothstepQ(-42000.0, 26000.0, uX);
+  const wetland = smoothstepQ(5500.0, 36000.0, uX)
+    * smoothstepQ(-52000.0, -10000.0, uZ)
+    * smoothstepQ(54000.0, 14000.0, uZ);
+  const meadow = smoothstepQ(22000.0, -24000.0, uX)
+    * smoothstepQ(6000.0, 44000.0, uZ)
+    * smoothstepQ(76000.0, 42000.0, uZ);
+  const southPlain = smoothstepQ(26000.0, 64000.0, uZ);
 
   const inv = 1.0 / (valley + hills + plateau + wetland + meadow + southPlain + 1e-6);
   return {
@@ -475,21 +642,32 @@ export function evalRegionWeights(wx, wz) {
 }
 
 /**
- * 12 Cascading Mountain Tributary Streams (渓流・支流) carving wild gorges into 黒杉川.
+ * 20 Cascading Mountain Tributary Streams (渓流・支流) carving wild gorges into the 200 km 黒杉川.
  */
 export const TRIBUTARIES = [
-  { id: 'trib_n1', nameJp: '白樺北渓流',    z0: -23500, side: -1, dirX: -0.94, dirZ: -0.34, len: 14000, depth: 36, width: 92 },
-  { id: 'trib_n2', nameJp: 'ブナ台地東沢',  z0: -19000, side:  1, dirX:  0.93, dirZ: -0.37, len: 15000, depth: 38, width: 102 },
-  { id: 'trib_n3', nameJp: '奥谷北せせらぎ', z0: -12500, side: -1, dirX: -0.95, dirZ: -0.31, len: 13500, depth: 30, width: 88 },
-  { id: 'trib_n4', nameJp: '朝露東渓流',    z0:  -7200, side:  1, dirX:  0.94, dirZ: -0.34, len: 14500, depth: 28, width: 94 },
-  { id: 'trib_c1', nameJp: '西山清流沢',    z0:  -2600, side: -1, dirX: -0.96, dirZ: -0.28, len: 14000, depth: 26, width: 84 },
-  { id: 'trib_c2', nameJp: '水郷東渓谷流',  z0:   1800, side:  1, dirX:  0.95, dirZ:  0.31, len: 15500, depth: 22, width: 105 },
-  { id: 'trib_c3', nameJp: '杉ノ郷西小川',  z0:   5800, side: -1, dirX: -0.95, dirZ:  0.31, len: 14000, depth: 24, width: 88 },
-  { id: 'trib_c4', nameJp: '紅葉東沢',      z0:   9800, side:  1, dirX:  0.93, dirZ:  0.36, len: 15000, depth: 20, width: 108 },
-  { id: 'trib_s1', nameJp: '草原西渓流',    z0:  14200, side: -1, dirX: -0.92, dirZ:  0.39, len: 14500, depth: 26, width: 94 },
-  { id: 'trib_s2', nameJp: '南東湖沼沢',    z0:  17800, side:  1, dirX:  0.91, dirZ:  0.41, len: 14000, depth: 24, width: 100 },
-  { id: 'trib_s3', nameJp: 'ススキ原小川',  z0:  21500, side: -1, dirX: -0.94, dirZ:  0.34, len: 13500, depth: 22, width: 92 },
-  { id: 'trib_s4', nameJp: '松原南清流',    z0:  24600, side:  1, dirX:  0.93, dirZ:  0.36, len: 13000, depth: 18, width: 96 },
+  // Far Northern Frontier Tributaries
+  { id: 'trib_fn1', nameJp: '極北氷河西渓流', z0: -82500, side: -1, dirX: -0.94, dirZ: -0.34, len: 32000, depth: 38, width: 112 },
+  { id: 'trib_fn2', nameJp: '極北東源流沢',   z0: -68400, side:  1, dirX:  0.93, dirZ: -0.37, len: 34000, depth: 36, width: 116 },
+  { id: 'trib_fn3', nameJp: '北西氷霧大沢',   z0: -52000, side: -1, dirX: -0.95, dirZ: -0.31, len: 30000, depth: 34, width: 108 },
+  { id: 'trib_fn4', nameJp: '北東外輪清流',   z0: -38500, side:  1, dirX:  0.94, dirZ: -0.34, len: 31000, depth: 32, width: 104 },
+  // Core Inner Basin Tributaries (12)
+  { id: 'trib_n1', nameJp: '白樺北渓流',    z0: -23500, side: -1, dirX: -0.94, dirZ: -0.34, len: 22000, depth: 34, width: 92 },
+  { id: 'trib_n2', nameJp: 'ブナ台地東沢',  z0: -19000, side:  1, dirX:  0.93, dirZ: -0.37, len: 24000, depth: 34, width: 102 },
+  { id: 'trib_n3', nameJp: '奥谷北せせらぎ', z0: -12500, side: -1, dirX: -0.95, dirZ: -0.31, len: 18500, depth: 28, width: 88 },
+  { id: 'trib_n4', nameJp: '朝露東渓流',    z0:  -7200, side:  1, dirX:  0.94, dirZ: -0.34, len: 20500, depth: 26, width: 94 },
+  { id: 'trib_c1', nameJp: '西山清流沢',    z0:  -2600, side: -1, dirX: -0.96, dirZ: -0.28, len: 19500, depth: 24, width: 84 },
+  { id: 'trib_c2', nameJp: '水郷東渓谷流',  z0:   1800, side:  1, dirX:  0.95, dirZ:  0.31, len: 22500, depth: 22, width: 105 },
+  { id: 'trib_c3', nameJp: '杉ノ郷西小川',  z0:   5800, side: -1, dirX: -0.95, dirZ:  0.31, len: 19000, depth: 24, width: 88 },
+  { id: 'trib_c4', nameJp: '紅葉東沢',      z0:   9800, side:  1, dirX:  0.93, dirZ:  0.36, len: 21500, depth: 20, width: 108 },
+  { id: 'trib_s1', nameJp: '草原西渓流',    z0:  14200, side: -1, dirX: -0.92, dirZ:  0.39, len: 20500, depth: 26, width: 94 },
+  { id: 'trib_s2', nameJp: '南東湖沼沢',    z0:  17800, side:  1, dirX:  0.91, dirZ:  0.41, len: 21000, depth: 24, width: 100 },
+  { id: 'trib_s3', nameJp: 'ススキ原小川',  z0:  21500, side: -1, dirX: -0.94, dirZ:  0.34, len: 19500, depth: 22, width: 92 },
+  { id: 'trib_s4', nameJp: '松原南清流',    z0:  24600, side:  1, dirX:  0.93, dirZ:  0.36, len: 19000, depth: 18, width: 96 },
+  // Far Southern Frontier Tributaries
+  { id: 'trib_fs1', nameJp: '中南西赤岩川',   z0:  41800, side: -1, dirX: -0.94, dirZ:  0.34, len: 30000, depth: 28, width: 108 },
+  { id: 'trib_fs2', nameJp: '中南東照葉大沢', z0:  54200, side:  1, dirX:  0.92, dirZ:  0.39, len: 32000, depth: 26, width: 112 },
+  { id: 'trib_fs3', nameJp: '最南西深淵川',   z0:  68800, side: -1, dirX: -0.93, dirZ:  0.37, len: 31000, depth: 30, width: 116 },
+  { id: 'trib_fs4', nameJp: '最南東極光渓流', z0:  82400, side:  1, dirX:  0.94, dirZ:  0.34, len: 33000, depth: 28, width: 118 },
 ];
 
 /**
@@ -1057,8 +1235,8 @@ export const WORLD_STOCK_LOCATIONS = [
     id: 'loc_stk_berg_cirque',
     code: 'CIRQ',
     kindId: 'glacial_berg_amphitheater',
-    nameJp: '黒鉄4000m級大圏谷絶壁',
-    shortJp: '黒鉄4000m圏谷',
+    nameJp: '黒鉄1500m級大圏谷絶壁',
+    shortJp: '黒鉄1500m圏谷',
     desc: '馬蹄形の垂直氷食岩壁に抱かれた極高アルプス圏谷アンフィシアター',
     x: -1800,
     z: -22400,
@@ -1332,8 +1510,8 @@ export const WORLD_STOCK_LOCATIONS = [
 ];
 
 /**
- * Curated Natural Exploration Landmarks across the 60 km × 60 km wilderness (-800m..+4,000m & -1,900m underground).
- * Includes the 9 core hubs/landmarks + all 48 curated surface world stocked locations (57 total landmarks!).
+ * Curated Natural Exploration Landmarks across the 150 km × 200 km wilderness (-800m..+1,500m & -1,900m underground).
+ * Includes the 13 core hubs/frontier landmarks + all 48 curated surface world stocked locations (61 total landmarks!).
  */
 export const TERRENO_LANDMARKS = [
   {
@@ -1369,8 +1547,8 @@ export const TERRENO_LANDMARKS = [
   {
     id: 'north_alps',
     code: 'ALPS',
-    nameJp: '北辰槍ヶ岳・氷河大岩壁 (+4,000m)',
-    desc: '標高 +4,000m級 切り立つ花崗岩大絶壁とセラック氷河・浮遊雲海を貫く主稜線',
+    nameJp: '北辰槍ヶ岳・氷河大岩壁 (+1,500m)',
+    desc: '標高 +1,500m上限 切り立つ花崗岩大絶壁と氷雪稜線・浮遊雲海を貫く主稜線',
     x: -17200,
     z: -21400,
     yaw: 0.2,
@@ -1420,11 +1598,51 @@ export const TERRENO_LANDMARKS = [
     id: 'null_erea',
     code: 'NULL',
     nameJp: 'NULL EREA・地下40m飛行船基地 SILO-40',
-    desc: '南端空白地帯 NULL EREA（40m高速ELV・4層44枚可動屋根・飛行船K-11格納庫）',
+    desc: '南中部空白地帯 NULL EREA（40m高速ELV・4層44枚可動屋根・飛行船K-11格納庫）',
     x: -20.5,
     z: 29910.0,
     yaw: -Math.PI * 0.5,
     pitch: -0.04,
+  },
+  {
+    id: 'far_north_crown',
+    code: 'FN-N',
+    nameJp: '極北白銀主峰 (+1,500m)',
+    desc: '150×200km 北辺境・極北氷冠大山脈の最高峰エリア（標高上限 1,500m）',
+    x: -46000,
+    z: -84000,
+    yaw: 0.35,
+    pitch: 0.08,
+  },
+  {
+    id: 'far_south_alps',
+    code: 'FS-S',
+    nameJp: '最南極光アルプス主峰 (+1,500m)',
+    desc: '南緯最果て・最南アビサル海溝を眼下に望む極光アルプス大連峰',
+    x: -32000,
+    z: 90000,
+    yaw: -0.25,
+    pitch: 0.06,
+  },
+  {
+    id: 'far_west_cordillera',
+    code: 'FW-W',
+    nameJp: '極西大断層連峰',
+    desc: '西端150km外縁に連なる断層絶壁と極西雲霧沈降大峡谷',
+    x: -58000,
+    z: 16000,
+    yaw: -1.2,
+    pitch: 0.06,
+  },
+  {
+    id: 'far_east_caldera',
+    code: 'FE-E',
+    nameJp: '極東外輪大火口峰',
+    desc: '東端外縁の巨大火山弧・溶岩断崖帯を貫く最高峰',
+    x: 60000,
+    z: -26000,
+    yaw: 1.4,
+    pitch: 0.08,
   },
   ...WORLD_STOCK_LOCATIONS.filter((loc) => !loc.isSubterranean).map((loc) => ({
     id: loc.id,

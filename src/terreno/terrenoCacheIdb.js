@@ -6,7 +6,7 @@
 const DB_NAME = 'terreno_geomorph_cache_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'atlases';
-export const GEOMORPH_CACHE_KEY = 'terreno_v10_2048_rev2';
+export const GEOMORPH_CACHE_KEY = 'terreno_v11_150x200km_768x1024_rev3';
 
 function openCacheDb() {
   return new Promise((resolve, reject) => {

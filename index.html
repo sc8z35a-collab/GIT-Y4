@@ -11,9 +11,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-BRKUvtNS.js"></script>
+  <script type="module" crossorigin src="./assets/dev-zHtNJDC8.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
-  <link rel="stylesheet" crossorigin href="./assets/dev-wv_aOxID.css">
+  <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
 <body>
   <div id="stage" class="stage">
@@ -57,6 +57,7 @@
 
     <!-- Ultra-Minimal Top-Right HUD: ONLY 地図 & 設定 -->
     <header id="hud-top" class="hud-top">
+      <button id="btn-comm-hub" class="hud-btn" type="button" aria-expanded="false" aria-controls="comm-hub-panel">界隈・隊</button>
       <button id="btn-map" class="hud-btn" type="button" aria-expanded="false" aria-controls="map-modal">地図</button>
       <button id="btn-settings" class="hud-btn" type="button" aria-expanded="false" aria-controls="settings-sheet">設定</button>
     </header>
@@ -182,7 +183,7 @@
             <span id="apex-ai-badge" class="ai-badge">BASE</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-l4" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_DRIVE_L4_GPU_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-drive-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_OMNIDRIVE_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU v6e</a>
             <a id="btn-colab-drive-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_OMNIDRIVE_G4_Drive_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
             <button id="btn-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
@@ -193,17 +194,33 @@
         <div class="setting-ai-box">
           <div class="setting-label-row">
             <div class="setting-title-col">
-              <span>BIO-WALKER G4 NPC (3体)</span>
-              <small id="npc-ai-meta">内蔵 BIO-WALKER 基盤</small>
+              <span>BIO-WALKER + 300体文明NPC</span>
+              <small id="npc-ai-meta">内蔵 BIO-WALKER + 300体交易/乗物/集団AI</small>
             </div>
-            <span id="npc-ai-badge" class="ai-badge">BIOMECH</span>
+            <span id="npc-ai-badge" class="ai-badge">300 NPC</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-npc-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU v6e</a>
             <a id="btn-colab-npc-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_NPC_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
             <button id="btn-npc-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-npc-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-npc-ai-weights" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>AERO-HUNTER 3D (空・null fire)</span>
+              <small id="aero-ai-meta">内蔵 3D地形回避+弾幕回避+追撃</small>
+            </div>
+            <span id="aero-ai-badge" class="ai-badge">3D AERO</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-aero-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/AERO_HUNTER_3D_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU v6e</a>
+            <button id="btn-aero-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
+            <button id="btn-aero-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-aero-ai-weights" type="file" accept=".json,application/json" class="hidden" />
           </div>
         </div>
 
@@ -218,6 +235,69 @@
 
     <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo / null force Status) -->
     <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- AAA World-Aware Nearby NPC & Camper Cabin Companion HUD Card (Auto-Hides When Alone) -->
+    <aside id="npc-social-card" class="npc-social-card hidden" aria-label="周辺NPC・同乗情報">
+      <div class="npc-card-head">
+        <div class="npc-card-id">
+          <strong id="npc-card-name">ハルト#1</strong>
+          <span id="npc-card-role" class="npc-pill npc-pill-role">冒険家</span>
+          <span id="npc-card-circle" class="npc-pill npc-pill-circle">冒険家ギルド界隈</span>
+        </div>
+        <div class="npc-card-rep">
+          <span id="npc-card-aff" class="npc-rep-tag">♥ +12</span>
+          <span id="npc-card-crep" class="npc-rep-tag">界隈 +8</span>
+        </div>
+      </div>
+      <div id="npc-card-state" class="npc-card-state">遠征・冒険中 ・ 運転癖: 安全ジェントル型</div>
+      <div class="npc-needs-grid" aria-label="NPC状態ゲージ">
+        <div class="npc-need-item"><span>喉</span><div class="npc-bar"><i id="npc-bar-thirst"></i></div></div>
+        <div class="npc-need-item"><span>腹</span><div class="npc-bar"><i id="npc-bar-hunger"></i></div></div>
+        <div class="npc-need-item"><span>眠</span><div class="npc-bar"><i id="npc-bar-sleep"></i></div></div>
+        <div class="npc-need-item"><span>疲</span><div class="npc-bar"><i id="npc-bar-fatigue"></i></div></div>
+        <div class="npc-need-item"><span>苛</span><div class="npc-bar"><i id="npc-bar-stress"></i></div></div>
+      </div>
+      <div id="npc-card-quote" class="npc-card-quote hidden"></div>
+      <div id="npc-card-memory" class="npc-card-memory">👁️ 記憶: まだ目撃なし</div>
+      <div class="npc-card-actions">
+        <button id="btn-npc-gift" class="npc-act-btn npc-act-gift" type="button">🎁 渡す [G]</button>
+        <button id="btn-npc-comp" class="npc-act-btn npc-act-comp" type="button">🧭 同行 [J]</button>
+        <button id="btn-npc-invite" class="npc-act-btn npc-act-veh" type="button">🚐 車招待 [B]</button>
+        <button id="btn-npc-drive" class="npc-act-btn npc-act-drv" type="button">🛞 NPC運転 [N]</button>
+        <button id="btn-npc-eject" class="npc-act-btn npc-act-eject hidden" type="button">🚪 降車</button>
+      </div>
+    </aside>
+
+    <!-- AAA Community & 300-NPC Living Civilization Hub Panel (Key K / 界隈・隊) -->
+    <section id="comm-hub-panel" class="comm-hub-panel hidden" role="dialog" aria-modal="false" aria-label="NPCコミュニティ・界隈状況" aria-hidden="true">
+      <div class="comm-hub-head">
+        <div>
+          <h2>🚩 300体文明・NPCコミュニティ＆界隈状況</h2>
+          <p id="comm-hub-sub">冒険家80% / 農家10% / 見守り10% ・ 市場/お店/宿屋66拠点稼働中</p>
+        </div>
+        <button id="btn-close-comm-hub" class="icon-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div id="comm-civ-stats" class="comm-civ-stats"></div>
+      <div class="comm-found-bar">
+        <button id="btn-found-roadtrip" class="comm-btn comm-btn-accent" type="button">🚐 絶景旅団を結成</button>
+        <button id="btn-found-expedition" class="comm-btn" type="button">🧭 秘境遠征隊を結成</button>
+        <button id="btn-found-hunt" class="comm-btn comm-btn-danger" type="button">⚔️ NULL FIRE討伐隊を結成</button>
+        <button id="btn-comm-invite" class="comm-btn" type="button">🎉 隊員を車に招待</button>
+        <button id="btn-comm-treat" class="comm-btn comm-btn-ok" type="button">🍱 隊全体に差し入れ</button>
+      </div>
+      <div class="comm-hub-cols">
+        <div class="comm-col">
+          <h3>稼働中コミュニティ一覧（参加・合流・案内）</h3>
+          <div id="comm-list" class="comm-list"></div>
+        </div>
+        <div class="comm-col">
+          <h3>界隈評価（噂・贈り物・一緒の冒険で蓄積）</h3>
+          <div id="comm-circles" class="comm-circles"></div>
+          <h3 style="margin-top:10px;">リアルタイム噂・目撃・文明ログ</h3>
+          <div id="comm-feed" class="comm-feed"></div>
+        </div>
+      </div>
+    </section>
 
     <!-- Paranormal Craft "null force" — Major Scenic Locations Selector (Auto-opens at 2,000m Hover!) -->
     <section id="nf-dest-panel" class="nf-dest-panel hidden" role="dialog" aria-modal="false" aria-label="null force 絶景ロケーション選択" aria-hidden="true">
@@ -250,7 +330,7 @@
       </div>
       <div class="nf-guide-title-row">
         <h3 id="nf-guide-name">北辰槍ヶ岳</h3>
-        <span id="nf-guide-elev" class="nf-guide-elev">EL +4,000m</span>
+        <span id="nf-guide-elev" class="nf-guide-elev">EL +1,500m</span>
       </div>
       <p id="nf-guide-desc"></p>
       <div class="nf-guide-actions">
@@ -428,7 +508,7 @@
         </div>
 
         <div class="map2d-bl-hud">
-          <div id="map3d-meta-line" class="map2d-meta-line">3D地形マップ • 60×60km</div>
+          <div id="map3d-meta-line" class="map2d-meta-line">3D地形マップ • 150×200km</div>
           <div class="map3d-hint-line">ドラッグ: 回転 / 右ドラッグ・2本指: 移動 / タップ: 自動運転</div>
         </div>
       </div>

@@ -112,7 +112,7 @@ export const NULL_FORCE = {
 };
 
 /**
- * Curated Major Scenic Locations across the 60 km × 60 km TERRENO World.
+ * Curated Major Scenic Locations across the 150 km × 200 km TERRENO World.
  * Coordinates are aligned 1:1 with OROGENIC_CHAINS, MOUNTAIN_PEAKS, hero geology formations,
  * emergent water basins, and world landmarks.
  */
@@ -122,9 +122,9 @@ export const CURATED_SCENIC_LOCATIONS = [
     code: 'ALPS',
     category: 'alpine',
     categoryJp: '高山・氷河',
-    nameJp: '北辰槍ヶ岳・4000m氷河大岩壁',
-    subtitleJp: '標高+4,000m級 氷河と花崗岩の天空主稜線',
-    guideNoteJp: '世界最高峰・北辰槍ヶ岳の切り立つ氷壁と雲海を眼前に望む天空の特等席です。',
+    nameJp: '北辰槍ヶ岳・1500m級氷河大岩壁',
+    subtitleJp: '標高+1,500m級 氷河と花崗岩の天空主稜線',
+    guideNoteJp: '主峰・北辰槍ヶ岳の切り立つ氷壁と雲海を眼前に望む天空の特等席です。',
     x: -16250,
     z: -21150,
     focusX: -17600,
@@ -139,8 +139,8 @@ export const CURATED_SCENIC_LOCATIONS = [
     category: 'alpine',
     categoryJp: '高山・氷河',
     nameJp: '天龍穂高岳・双氷河の頂き',
-    subtitleJp: '北東にそびえる標高+3,900m級の白銀連峰',
-    guideNoteJp: '双子の氷河カールを刻む天龍穂高岳。晴天時には60km先の南嶺まで一望できます。',
+    subtitleJp: '北東にそびえる標高+1,490m級の白銀連峰',
+    guideNoteJp: '双子の氷河カールを刻む天龍穂高岳。晴天時には150×200kmの遠嶺まで一望できます。',
     x: 8450,
     z: -23900,
     focusX: 9600,
@@ -155,7 +155,7 @@ export const CURATED_SCENIC_LOCATIONS = [
     category: 'volcano',
     categoryJp: '火山・絶壁',
     nameJp: '東雲火山大岳・溶岩断崖帯',
-    subtitleJp: '標高+3,360m 東雲火山弧の巨大成層火山',
+    subtitleJp: '標高+1,440m級 東雲火山弧の巨大成層火山',
     guideNoteJp: '東方の空を圧する成層火山と黒曜溶岩の断崖帯。山麓には地熱蒸気と火山地形が広がります。',
     x: 19900,
     z: -4800,

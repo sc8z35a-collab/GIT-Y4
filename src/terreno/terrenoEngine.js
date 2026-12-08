@@ -26,11 +26,18 @@ import { createRealEngine } from '../physics/realEngine.js';
 import { isDevLiteActive } from '../devLiteMode.js';
 
 /**
- * TERRENO 10.0 & REAL ENGINE 1.0 — Unified 60 km × 60 km (3,600 km²) Roadless Earth & Subterranean Engine
+ * TERRENO 10.0 & REAL ENGINE 1.0 — Unified 150 km × 200 km (30,000 km²) Roadless Earth & Subterranean Engine
+ *
+ *   • 230 Natural Earth & Subterranean Geological Processes (1,900+ multi-occurrence features, 24 named biomes)
+ *   • Surface Relief: -800 m .. +1,500 m ASL (2,300 m relief) + Subterranean World: -801 m .. -1,900 m ASL
+ *   • Truly Floating 5-Layer 3D Volumetric Clouds + Real 13-Mode Dynamic Meteorological Weather System
+ *   • 100 Living River (20), Lake (16) & 24-Biome Specialist (64) Ecosystem Entities in 4 GPU Super-Batches
+ *   • Ultra-Lightweight Strict 6 m × 6 m × 6 m Dynamic Animation Bubble (excluding Elevators & Autopilot)
+ *   • Coupled High-Precision 2D/3D Map Autopilot Trajectory Prediction & 30 m Driver-Separation Emergency Pickup
  */
 export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null, prebakedGeomorph = null) {
   const root = new THREE.Group();
-  root.name = 'TERRENO_WORLD_60x60km';
+  root.name = 'TERRENO_WORLD_150x200km';
   let devLite = isDevLiteActive();
 
   // 1. Use pre-baked Worker / IndexedDB / Lite geomorphology when provided (0ms main-thread stall!)

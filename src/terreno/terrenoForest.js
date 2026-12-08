@@ -1025,13 +1025,13 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
-      if (elevASL > 2550 || elevASL < -1250) continue;
+      if (elevASL > 1320 || elevASL < -800) continue;
 
       const nrm = geomorph.getNormalAt(wx, wz, 2.2, _tmpNrm);
       if (nrm.slope > 0.64) continue;
 
       // Natural density thinning near alpine treeline & rocky ledges
-      const treelineKeep = elevASL > 2150 ? Math.max(0.18, 1.0 - (elevASL - 2150) / 420.0) : 1.0;
+      const treelineKeep = elevASL > 1120 ? Math.max(0.18, 1.0 - (elevASL - 1120) / 220.0) : 1.0;
       const soilKeep = Math.min(1.0, (eco.soilDepth - 0.20) * 2.4);
       if (rng() > treelineKeep * soilKeep * 0.92) continue;
 
@@ -1058,7 +1058,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       else if (stratumRoll < 0.82) stratumMul = 0.52 + rng() * 0.28; // 26% Sub-Canopy
       else stratumMul = 0.28 + rng() * 0.22;                         // 18% Saplings / Understory
 
-      const alpineShrink = elevASL > 1950 ? Math.max(0.32, 1.0 - (elevASL - 1950) / 680.0) : 1.0;
+      const alpineShrink = elevASL > 980 ? Math.max(0.32, 1.0 - (elevASL - 980) / 360.0) : 1.0;
       let h = (spec.minH + rng() * (spec.maxH - spec.minH)) * stratumMul * alpineShrink;
       if (inVista) h *= 0.52;
       h = Math.max(2.8, Math.min(58.0, h));
@@ -1130,7 +1130,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const distMainRiv = Math.abs(wx - rv.x);
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
-      if (elevASL > 2150 || elevASL < -1250) continue;
+      if (elevASL > 1180 || elevASL < -800) continue;
       // Only check river water elevation when actually near Kurosugi River (fixes global lowland wipeout!)
       if (distMainRiv < rv.halfWidth * 1.14 || (distMainRiv < rv.halfWidth + 10.0 && y < rv.waterY + 0.30)) continue;
       const trib = mayTrib ? evalClosestTributary(wx, wz) : null;
@@ -1228,7 +1228,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const trib = mayTrib ? evalClosestTributary(wx, wz) : null;
       if (trib && trib.dist < trib.width * 0.55 + 4.0) continue;
       const y = getGroundY(wx, wz);
-      if (TERRENO_WORLD.baseElevationASL + y > 1550) continue;
+      if (TERRENO_WORLD.baseElevationASL + y > 1060) continue;
       const nrm = geomorph.getNormalAt(wx, wz, 2.0, _tmpNrm);
       if (nrm.slope > 0.32) continue;
 
@@ -1315,7 +1315,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const distMainRiv = Math.abs(wx - rv.x);
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
-      if (elevASL > 2380 || elevASL < -1250) continue;
+      if (elevASL > 1240 || elevASL < -800) continue;
       // Only gate water elevation inside the river corridor (fixes global lowland grass wipeout!)
       if (distMainRiv < rv.halfWidth * 1.12 || (distMainRiv < rv.halfWidth + 8.0 && y < rv.waterY + 0.16)) continue;
       const trib = mayTrib ? evalClosestTributary(wx, wz) : null;
@@ -1323,7 +1323,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const nrm = geomorph.getNormalAt(wx, wz, 1.2, _tmpNrm);
       if (nrm.slope > 0.60) continue;
 
-      const isSasa = i >= 165 && elevASL < 1920;
+      const isSasa = i >= 165 && elevASL < 1020;
       const inYard = isInsideCompoundClearing(wx, wz, 1.5);
       if (isSasa && inYard) continue;
 
@@ -1400,7 +1400,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
       const y = getGroundY(wx, wz);
       const elevASL = TERRENO_WORLD.baseElevationASL + y;
-      if (elevASL > 2520 || elevASL < -1250) continue;
+      if (elevASL > 1300 || elevASL < -800) continue;
 
       const nrm = geomorph.getNormalAt(wx, wz, 5.0, _tmpNrm);
       if (nrm.slope > 0.62) continue;
@@ -1409,7 +1409,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       if (spIdx < 0) continue;
       const spec = ALL_TREE_SPECIES_28[spIdx];
 
-      const alpineShrink = elevASL > 2020 ? Math.max(0.42, 1.0 - (elevASL - 2020) / 560.0) : 1.0;
+      const alpineShrink = elevASL > 1020 ? Math.max(0.42, 1.0 - (elevASL - 1020) / 320.0) : 1.0;
       const h = (24.0 + rng() * 20.0) * alpineShrink;
       const wS = (38.0 + rng() * 30.0) * alpineShrink;
       const yBase = y - Math.max(3.5, nrm.slope * wS * 0.42);

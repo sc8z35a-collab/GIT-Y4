@@ -112,13 +112,13 @@ function bakeMidTile(mx, mz) {
     if (hs.submerged || hs.sl > 0.62) continue;
 
     const elevASL = TERRENO_WORLD.baseElevationASL + hs.y;
-    if (elevASL > 2520 || elevASL < -1250) continue;
+    if (elevASL > 1300 || elevASL < -800) continue;
 
     const spIdx = pickPhytosociologicalSpecies(wx, wz, elevASL, hs.sl, false, eco, null, rng());
     if (spIdx < 0) continue;
     const spec = ALL_TREE_SPECIES_28[spIdx];
 
-    const alpineShrink = elevASL > 2020 ? Math.max(0.42, 1.0 - (elevASL - 2020) / 560.0) : 1.0;
+    const alpineShrink = elevASL > 1020 ? Math.max(0.42, 1.0 - (elevASL - 1020) / 320.0) : 1.0;
     const h = (24.0 + rng() * 20.0) * alpineShrink;
     const wS = (38.0 + rng() * 30.0) * alpineShrink;
     const yBase = hs.y - Math.max(3.5, hs.sl * wS * 0.42);

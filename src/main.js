@@ -50,6 +50,11 @@ const npcAiBadgeEl = document.getElementById('npc-ai-badge');
 const btnNpcAiImport = document.getElementById('btn-npc-ai-import');
 const btnNpcAiReset = document.getElementById('btn-npc-ai-reset');
 const inputNpcAiWeights = document.getElementById('input-npc-ai-weights');
+const aeroAiMetaEl = document.getElementById('aero-ai-meta');
+const aeroAiBadgeEl = document.getElementById('aero-ai-badge');
+const btnAeroAiImport = document.getElementById('btn-aero-ai-import');
+const btnAeroAiReset = document.getElementById('btn-aero-ai-reset');
+const inputAeroAiWeights = document.getElementById('input-aero-ai-weights');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -568,11 +573,11 @@ function renderMap3DLabels(m3d, pose) {
   if (map3dMetaLine && pose) {
     const hp = pose.hyperPodPose;
     if (hp && hp.isMoving) {
-      map3dMetaLine.textContent = `3D地形マップ • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h 走行中`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h`;
     } else if (pose.room && pose.room.nameJp) {
-      map3dMetaLine.textContent = `3D地形マップ • ${pose.room.nameJp}`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • ${pose.room.nameJp}`;
     } else {
-      map3dMetaLine.textContent = '3D地形マップ • 60×60km';
+      map3dMetaLine.textContent = '3D地形マップ • 150×200km';
     }
   }
 }
@@ -1189,20 +1194,46 @@ function syncApexAiUi() {
 function syncNpcAiUi() {
   if (!explorer || !explorer.getBioWalkerMeta) return;
   const meta = explorer.getBioWalkerMeta();
+  const cStats = explorer.getCrowd300Stats ? explorer.getCrowd300Stats() : null;
   if (!meta) return;
   if (npcAiMetaEl) {
     const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
     const stepsTxt = steps >= 1e9
-      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
-      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
-    npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}`;
+      ? ` • ${(steps / 1e9).toFixed(2)}B`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M` : '');
+    const crowdTxt = cStats
+      ? ` ｜ 300体(交易${cStats.totalTrades}/結社${cStats.activeCommunities})`
+      : '';
+    const mindTag = cStats?.mindMeta?.isCustom ? '+MIND-AI' : '';
+    npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}${mindTag}${crowdTxt}`;
   }
+  const hasAnyCustom = Boolean(meta.isCustom || cStats?.mindMeta?.isCustom);
   if (npcAiBadgeEl) {
-    npcAiBadgeEl.textContent = meta.isCustom ? 'G4-RL' : 'BIOMECH';
-    npcAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+    npcAiBadgeEl.textContent = hasAnyCustom ? 'TPU/G4-RL' : '300 NPC';
+    npcAiBadgeEl.classList.toggle('custom', hasAnyCustom);
   }
   if (btnNpcAiReset) {
-    btnNpcAiReset.classList.toggle('hidden', !meta.isCustom);
+    btnNpcAiReset.classList.toggle('hidden', !hasAnyCustom);
+  }
+}
+
+function syncAeroAiUi() {
+  if (!explorer || !explorer.getAeroHunterMeta) return;
+  const meta = explorer.getAeroHunterMeta();
+  if (!meta) return;
+  if (aeroAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    aeroAiMetaEl.textContent = `${meta.labelJp || 'AERO-HUNTER 3D'}${stepsTxt}`;
+  }
+  if (aeroAiBadgeEl) {
+    aeroAiBadgeEl.textContent = meta.isCustom ? 'TPU-3D' : '3D AERO';
+    aeroAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnAeroAiReset) {
+    btnAeroAiReset.classList.toggle('hidden', !meta.isCustom);
   }
 }
 
@@ -1210,6 +1241,7 @@ function syncAllSettingsUi() {
   syncFullscreenUi();
   syncApexAiUi();
   syncNpcAiUi();
+  syncAeroAiUi();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
@@ -1583,7 +1615,13 @@ if (btnNpcAiImport && inputNpcAiWeights) {
     npcAiImporting = true;
     try {
       const text = await file.text();
-      explorer.loadBioWalkerWeights(text);
+      const peek = JSON.parse(text);
+      if (String(peek?.version || '').startsWith('citizen-mind')) {
+        explorer.loadCitizenMindWeights(text);
+        showStatusToast('300体文明・交易・集団行動AI（CITIZEN-MIND）を読み込みました！', 'ok');
+      } else {
+        explorer.loadBioWalkerWeights(text);
+      }
       syncNpcAiUi();
     } catch (err) {
       showStatusToast(`NPC重み読込エラー：${err?.message || err}`, 'error');
@@ -1597,9 +1635,48 @@ if (btnNpcAiReset) {
     if (!explorer) return;
     try {
       explorer.resetBioWalkerWeights();
+      if (typeof explorer.resetCitizenMindWeights === 'function') explorer.resetCitizenMindWeights();
       syncNpcAiUi();
     } catch (err) {
       showStatusToast(`NPCリセットエラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+
+let aeroAiImporting = false;
+if (btnAeroAiImport && inputAeroAiWeights) {
+  btnAeroAiImport.addEventListener('click', () => {
+    if (!aeroAiImporting) inputAeroAiWeights.click();
+  });
+  inputAeroAiWeights.addEventListener('change', async () => {
+    const file = inputAeroAiWeights.files && inputAeroAiWeights.files[0];
+    inputAeroAiWeights.value = '';
+    if (!file || !explorer || aeroAiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`3D航空AI重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    aeroAiImporting = true;
+    try {
+      const text = await file.text();
+      const meta = explorer.loadAeroHunterWeights(text);
+      syncAeroAiUi();
+      showStatusToast(`AERO-HUNTER 3D AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
+    } catch (err) {
+      showStatusToast(`3D航空AI読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      aeroAiImporting = false;
+    }
+  });
+}
+if (btnAeroAiReset) {
+  btnAeroAiReset.addEventListener('click', () => {
+    if (!explorer) return;
+    try {
+      explorer.resetAeroHunterWeights();
+      syncAeroAiUi();
+    } catch (err) {
+      showStatusToast(`3D航空AIリセットエラー：${err?.message || err}`, 'error');
     }
   });
 }
@@ -2033,8 +2110,10 @@ async function bootExplorer() {
       },
       onToggleMap: () => toggleMap(),
       onToggleTelemetry: () => togglePerf(),
+      onToggleCommunityHub: () => toggleCommHub(),
       onTelemetry: (t) => {
         if (perfVisible) renderTelemetry(t);
+        syncNpcSocialHud();
       },
     });
   } catch (err) {
@@ -2331,6 +2410,7 @@ async function bootExplorer() {
     explorer,
     toggleSettings,
     toggleMap,
+    toggleCommHub,
     toggleNfDestPanel,
     setMapMode,
     applySensitivity,
@@ -2356,5 +2436,229 @@ async function bootExplorer() {
     },
   };
 }
+
+// ---- AAA World-Aware NPC & Camper Cabin Companion Card + Community Hub Controller ----
+const btnCommHub = document.getElementById('btn-comm-hub');
+const commHubPanel = document.getElementById('comm-hub-panel');
+const btnCloseCommHub = document.getElementById('btn-close-comm-hub');
+const commHubSubEl = document.getElementById('comm-hub-sub');
+const commCivStatsEl = document.getElementById('comm-civ-stats');
+const commListEl = document.getElementById('comm-list');
+const commCirclesEl = document.getElementById('comm-circles');
+const commFeedEl = document.getElementById('comm-feed');
+const btnFoundRoadtrip = document.getElementById('btn-found-roadtrip');
+const btnFoundExpedition = document.getElementById('btn-found-expedition');
+const btnFoundHunt = document.getElementById('btn-found-hunt');
+const btnCommInvite = document.getElementById('btn-comm-invite');
+const btnCommTreat = document.getElementById('btn-comm-treat');
+
+const npcCardEl = document.getElementById('npc-social-card');
+const npcCardNameEl = document.getElementById('npc-card-name');
+const npcCardRoleEl = document.getElementById('npc-card-role');
+const npcCardCircleEl = document.getElementById('npc-card-circle');
+const npcCardAffEl = document.getElementById('npc-card-aff');
+const npcCardCrepEl = document.getElementById('npc-card-crep');
+const npcCardStateEl = document.getElementById('npc-card-state');
+const npcCardQuoteEl = document.getElementById('npc-card-quote');
+const npcCardMemoryEl = document.getElementById('npc-card-memory');
+const npcBarThirst = document.getElementById('npc-bar-thirst');
+const npcBarHunger = document.getElementById('npc-bar-hunger');
+const npcBarSleep = document.getElementById('npc-bar-sleep');
+const npcBarFatigue = document.getElementById('npc-bar-fatigue');
+const npcBarStress = document.getElementById('npc-bar-stress');
+const btnNpcGift = document.getElementById('btn-npc-gift');
+const btnNpcComp = document.getElementById('btn-npc-comp');
+const btnNpcInvite = document.getElementById('btn-npc-invite');
+const btnNpcDrive = document.getElementById('btn-npc-drive');
+const btnNpcEject = document.getElementById('btn-npc-eject');
+
+let commHubVisible = false;
+
+function paintNeedBar(el, pct) {
+  if (!el) return;
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  el.style.width = `${v}%`;
+  el.style.backgroundColor = v >= 78 ? '#f87171' : (v >= 52 ? '#fbbf24' : '#34d399');
+}
+
+function renderCommHub() {
+  if (!commHubVisible || !explorer || typeof explorer.getCommunityHubState !== 'function') return;
+  const data = explorer.getCommunityHubState();
+  if (!data) return;
+  const st = data.stats || {};
+  if (commHubSubEl) {
+    const chTxt = data.chauffeur ? ` ｜ 🤖NPC運転中: ${data.chauffeur.quirkJp} → ${data.chauffeur.destNameJp}` : '';
+    commHubSubEl.textContent = `全${st.totalNpcsWithHeroes || 300}体（冒険家${st.professions?.adventurer || 238}・農家${st.professions?.farmer || 30}・見守り${st.professions?.guardian || 29}）｜ 市場/店/宿${st.venuesCount || 66}拠点${chTxt}`;
+  }
+  if (commCivStatsEl) {
+    commCivStatsEl.textContent = '';
+    const chips = [
+      `🏨 宿屋宿泊 ${st.stayingInns || 0}体`,
+      `🚗 小型乗物 ${st.activeMiniVeh || 0}台`,
+      `✈️ 武装飛行船 ${st.armedAirships || 24}隻`,
+      `🚐 車内同乗 ${st.cabinGuests || 0}人`,
+      `💱 交易 ${st.totalTrades || 0}件`,
+      `🗣️ 噂拡散 ${st.totalRumorsShared || 0}件`,
+      `👁️ 行動記憶 ${st.totalMemoriesRecorded || 0}件`,
+    ];
+    for (let i = 0; i < chips.length; i++) {
+      const sp = document.createElement('span');
+      sp.className = 'comm-stat-chip';
+      sp.textContent = chips[i];
+      commCivStatsEl.appendChild(sp);
+    }
+  }
+  if (commListEl) {
+    commListEl.textContent = '';
+    if (!data.communities || data.communities.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'comm-feed-item';
+      empty.textContent = '現在稼働中のコミュニティはありません。上のボタンから自分で結成できます！';
+      commListEl.appendChild(empty);
+    } else {
+      for (let i = 0; i < data.communities.length; i++) {
+        const cm = data.communities[i];
+        const card = document.createElement('div');
+        card.className = `comm-card${cm.playerJoined ? ' is-joined' : ''}`;
+        const top = document.createElement('div');
+        top.className = 'comm-card-top';
+        const title = document.createElement('span');
+        title.textContent = `${cm.playerJoined ? '★ ' : ''}🚩 ${cm.nameJp}`;
+        const cnt = document.createElement('span');
+        cnt.textContent = `${cm.memberCount}体 ・ ${cm.phase === 'GATHERING' ? '集結中' : '行動中'}`;
+        top.append(title, cnt);
+
+        const meta = document.createElement('div');
+        meta.className = 'comm-card-meta';
+        meta.textContent = `隊長: ${cm.leaderNameJp} ｜ 界隈: ${cm.circleJp} ｜ 隊評価: ${cm.playerRep >= 0 ? '+' : ''}${cm.playerRep}`;
+
+        const btns = document.createElement('div');
+        btns.className = 'comm-card-btns';
+        const btnJoin = document.createElement('button');
+        btnJoin.type = 'button';
+        btnJoin.className = `comm-btn ${cm.playerJoined ? 'comm-btn-danger' : 'comm-btn-ok'}`;
+        btnJoin.textContent = cm.playerJoined ? '脱退する' : '参加する';
+        btnJoin.addEventListener('click', () => { explorer.joinNpcCommunity(cm.id); renderCommHub(); });
+
+        const btnNav = document.createElement('button');
+        btnNav.type = 'button';
+        btnNav.className = 'comm-btn';
+        btnNav.textContent = '🎯 目標へナビ';
+        btnNav.addEventListener('click', () => { explorer.navigateToCommunityGoal(cm.id); });
+
+        btns.append(btnJoin, btnNav);
+        card.append(top, meta, btns);
+        commListEl.appendChild(card);
+      }
+    }
+  }
+  if (commCirclesEl && Array.isArray(data.circles)) {
+    commCirclesEl.textContent = '';
+    for (let i = 0; i < data.circles.length; i++) {
+      const ci = data.circles[i];
+      const row = document.createElement('div');
+      row.className = 'circle-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = ci.nameJp;
+      const track = document.createElement('div');
+      track.className = 'circle-track';
+      const fill = document.createElement('div');
+      fill.className = 'circle-fill';
+      const pct = Math.max(4, Math.min(100, Math.round((ci.rep + 100) * 0.5)));
+      fill.style.width = `${pct}%`;
+      fill.style.backgroundColor = ci.rep >= 25 ? '#34d399' : (ci.rep < -10 ? '#f87171' : '#60a5fa');
+      track.appendChild(fill);
+      const val = document.createElement('strong');
+      val.textContent = `${ci.rep >= 0 ? '+' : ''}${ci.rep}`;
+      row.append(lbl, track, val);
+      commCirclesEl.appendChild(row);
+    }
+  }
+  if (commFeedEl && Array.isArray(data.recentEvents)) {
+    commFeedEl.textContent = '';
+    const evs = data.recentEvents.length > 0 ? data.recentEvents : ['世界は平和に動いています…（NPCたちは交易・冒険・宿泊を自律実行中）'];
+    for (let i = 0; i < evs.length; i++) {
+      const item = document.createElement('div');
+      item.className = 'comm-feed-item';
+      item.textContent = evs[i];
+      commFeedEl.appendChild(item);
+    }
+  }
+}
+
+function toggleCommHub(forceState = null) {
+  const next = forceState === null ? !commHubVisible : Boolean(forceState);
+  commHubVisible = next;
+  if (commHubPanel) {
+    commHubPanel.classList.toggle('hidden', !commHubVisible);
+    commHubPanel.setAttribute('aria-hidden', commHubVisible ? 'false' : 'true');
+  }
+  if (btnCommHub) btnCommHub.setAttribute('aria-expanded', commHubVisible ? 'true' : 'false');
+  if (commHubVisible) {
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+    renderCommHub();
+  }
+}
+
+function syncNpcSocialHud() {
+  if (!explorer || typeof explorer.getNearbyNpcInfo !== 'function') return;
+  if (commHubVisible) renderCommHub();
+  if (!npcCardEl) return;
+  const info = (!mapVisible && !isPlayerDead) ? explorer.getNearbyNpcInfo() : null;
+  if (!info) {
+    npcCardEl.classList.add('hidden');
+    return;
+  }
+  npcCardEl.classList.remove('hidden');
+  if (npcCardNameEl) npcCardNameEl.textContent = info.nameJp;
+  if (npcCardRoleEl) npcCardRoleEl.textContent = info.roleJp;
+  if (npcCardCircleEl) npcCardCircleEl.textContent = info.circleJp;
+  if (npcCardAffEl) npcCardAffEl.textContent = `♥ ${info.affinity >= 0 ? '+' : ''}${info.affinity}`;
+  if (npcCardCrepEl) npcCardCrepEl.textContent = `界隈 ${info.circleRep >= 0 ? '+' : ''}${info.circleRep}`;
+  if (npcCardStateEl) {
+    const cabinTag = info.cabinCount > 0 ? ` ｜ 同乗${info.cabinCount}人` : '';
+    npcCardStateEl.textContent = `${info.stateJp} ・ 運転癖: ${info.quirkJp}${cabinTag}`;
+  }
+  paintNeedBar(npcBarThirst, info.thirst);
+  paintNeedBar(npcBarHunger, info.hunger);
+  paintNeedBar(npcBarSleep, info.sleepiness);
+  paintNeedBar(npcBarFatigue, info.fatigue);
+  paintNeedBar(npcBarStress, info.stress);
+  if (npcCardQuoteEl) {
+    if (info.lastReactionJp) {
+      npcCardQuoteEl.textContent = info.lastReactionJp;
+      npcCardQuoteEl.classList.remove('hidden');
+    } else {
+      npcCardQuoteEl.classList.add('hidden');
+    }
+  }
+  if (npcCardMemoryEl) npcCardMemoryEl.textContent = `👁️ ${info.latestMemoryJp}`;
+  if (btnNpcComp) btnNpcComp.textContent = info.companionWithPlayer ? '👋 解散 [J]' : '🧭 同行 [J]';
+  if (btnNpcDrive) btnNpcDrive.textContent = info.hasChauffeur ? '🛞 運転戻す [N]' : '🛞 NPC運転 [N]';
+  if (btnNpcEject) btnNpcEject.classList.toggle('hidden', !(info.cabinCount > 0));
+}
+
+if (btnCommHub) btnCommHub.addEventListener('click', () => { playUi('ui_toggle'); toggleCommHub(); });
+if (btnCloseCommHub) btnCloseCommHub.addEventListener('click', () => { playUi('ui_toggle'); toggleCommHub(false); });
+if (btnFoundRoadtrip) btnFoundRoadtrip.addEventListener('click', () => { playUi('ui_toggle'); explorer?.foundNpcCommunity('ROAD_TRIP_CLUB'); renderCommHub(); });
+if (btnFoundExpedition) btnFoundExpedition.addEventListener('click', () => { playUi('ui_toggle'); explorer?.foundNpcCommunity('EXPEDITION'); renderCommHub(); });
+if (btnFoundHunt) btnFoundHunt.addEventListener('click', () => { playUi('ui_toggle'); explorer?.foundNpcCommunity('HUNT_NULL_FIRE'); renderCommHub(); });
+if (btnCommInvite) btnCommInvite.addEventListener('click', () => { playUi('ui_toggle'); explorer?.inviteNpcsToVehicle(true); renderCommHub(); });
+if (btnCommTreat) btnCommTreat.addEventListener('click', () => { playUi('ui_toggle'); explorer?.treatNpcCommunitySquad(); renderCommHub(); });
+
+if (btnNpcGift) btnNpcGift.addEventListener('click', () => { playUi('ui_toggle'); explorer?.giveGiftToNearbyNpc(); syncNpcSocialHud(); });
+if (btnNpcComp) btnNpcComp.addEventListener('click', () => { playUi('ui_toggle'); explorer?.toggleNpcCompanion(); syncNpcSocialHud(); });
+if (btnNpcInvite) btnNpcInvite.addEventListener('click', () => { playUi('ui_toggle'); explorer?.inviteNpcsToVehicle(false); syncNpcSocialHud(); });
+if (btnNpcDrive) btnNpcDrive.addEventListener('click', () => { playUi('ui_toggle'); explorer?.toggleNpcChauffeurDrive(); syncNpcSocialHud(); });
+if (btnNpcEject) btnNpcEject.addEventListener('click', () => { playUi('ui_toggle'); explorer?.ejectNpcPassengers(); syncNpcSocialHud(); });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && commHubVisible) {
+    e.preventDefault();
+    toggleCommHub(false);
+  }
+});
 
 bootExplorer();
