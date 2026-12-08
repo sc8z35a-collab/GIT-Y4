@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { TEXTURE_AVG_COLORS, KTX2_ALBEDO_SET, KTX2_NORMAL_SET } from './texturePalette.js';
+import { isDevLiteActive } from './devLiteMode.js';
 
 const baseCache = new Map();
 const normalBaseCache = new Map();
@@ -7,7 +10,7 @@ const normalVariantCache = new Map();
 const materialCache = new Map();
 
 // Shared 1×1 tangent-space flat normal placeholder (0, 0, 1) -> keeps USE_NORMALMAP active
-// from frame 0 so attaching runtime Sobel normal maps NEVER triggers shader recompilation!
+// from frame 0 so attaching pre-baked KTX2 normal maps NEVER triggers shader recompilation!
 const FLAT_NORMAL_DATA = new Uint8Array([128, 128, 255, 255]);
 const FLAT_NORMAL_TEX = new THREE.DataTexture(FLAT_NORMAL_DATA, 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
 FLAT_NORMAL_TEX.colorSpace = THREE.NoColorSpace;
@@ -18,20 +21,97 @@ FLAT_NORMAL_TEX.minFilter = THREE.NearestFilter;
 FLAT_NORMAL_TEX.magFilter = THREE.NearestFilter;
 FLAT_NORMAL_TEX.needsUpdate = true;
 
-// Priority-ordered throttled PNG loader + off-thread decode + time-budgeted GPU upload queues
+// Priority-ordered throttled KTX2 (Basis Universal ASTC/BC7/ETC2) + PNG fallback loader
+// + time-budgeted GPU upload queues (ZERO runtime mipmap generation, ZERO runtime Sobel CPU!)
 const MAX_CONCURRENT_FETCHES = 6;
-const fetchPending = [];         // { name, url, priority }
-const fetchQueuedNames = new Set();
-const loadedImageMap = new Map(); // name -> HTMLImageElement (already off-thread decoded)
-const readyAlbedoQueue = [];     // { name, priority }
-const readyNormalQueue = [];     // { name, priority }
+const fetchPending = [];         // { name, kind: 'albedo'|'normal', url, useKtx2 }
+const fetchQueuedKeys = new Set();
+const loadedAssetMap = new Map(); // key -> { ktxTex? , img? }
+const readyAlbedoQueue = [];     // name[]
+const readyNormalKtxQueue = [];  // name[] (pre-baked UASTC KTX2 normal maps -> 0ms CPU!)
+const readyNormalFallbackQueue = []; // name[] (legacy PNG Sobel fallback only)
 const readyProcInitQueue = [];   // THREE.Texture (procedural/canvas textures awaiting initTexture)
 const uploadedTexSet = new WeakSet();
-const baseVariantsByName = new Map(); // name -> Set<THREE.Texture> (distinct wrap variants sharing source)
-const normalVariantsByName = new Map(); // name -> Set<THREE.Texture>
+const baseVariantsByName = new Map(); // name -> { repeat, clamp, all: THREE.Texture[] }
+const normalVariantsByName = new Map(); // name -> { repeat, clamp, all: THREE.Texture[] }
 const texPriorityMap = new Map(); // name -> numeric priority (higher = uploaded first)
+const devLiteDeferredNames = new Set();
 let inFlightFetches = 0;
 let pumpScheduled = false;
+let ktx2Loader = null;
+let boundRenderer = null;
+
+export function makeFlatColorDataTexture(rgb = [180, 180, 180], srgb = true) {
+  const data = new Uint8Array([rgb[0] & 255, rgb[1] & 255, rgb[2] & 255, 255]);
+  const dt = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  dt.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  dt.wrapS = THREE.RepeatWrapping;
+  dt.wrapT = THREE.RepeatWrapping;
+  dt.generateMipmaps = false;
+  dt.minFilter = THREE.NearestFilter;
+  dt.magFilter = THREE.NearestFilter;
+  dt.needsUpdate = true;
+  return dt;
+}
+
+export function initTextureLoader(renderer) {
+  if (!renderer) return;
+  boundRenderer = renderer;
+  if (isDevLiteActive()) return; // Defer WASM transcoder workers completely while in DEV HYPER-LITE!
+  if (!ktx2Loader) {
+    try {
+      ktx2Loader = new KTX2Loader();
+      ktx2Loader.setTranscoderPath('./basis/');
+      ktx2Loader.setWorkerLimit(2);
+      ktx2Loader.detectSupport(renderer);
+    } catch (_) {
+      ktx2Loader = null;
+    }
+  }
+  scheduleFetchPump();
+}
+
+export function setTexturesDevLiteMode(enabled) {
+  if (enabled) {
+    // Pause pending network fetches & free queued images immediately in DEV HYPER-LITE
+    fetchPending.length = 0;
+    readyAlbedoQueue.length = 0;
+    readyNormalKtxQueue.length = 0;
+    readyNormalFallbackQueue.length = 0;
+    return;
+  }
+  // Leaving DEV HYPER-LITE: initialize KTX2 transcoder and stream deferred textures cleanly!
+  if (boundRenderer && !ktx2Loader) initTextureLoader(boundRenderer);
+  if (devLiteDeferredNames.size > 0) {
+    for (const name of devLiteDeferredNames) {
+      const procCanvas = buildProceduralTextureCanvas(name);
+      const base = baseCache.get(name);
+      if (procCanvas && base) {
+        const variants = baseVariantsByName.get(name);
+        upgradeVariantsToImage(variants, base, procCanvas, false);
+        readyProcInitQueue.push(base);
+        if (NORMAL_STRENGTH[name] && !normalBaseCache.has(name)) {
+          try {
+            const nBase = buildNormalFromImage(procCanvas, NORMAL_STRENGTH[name]);
+            nBase.userData.texName = name;
+            normalBaseCache.set(name, nBase);
+            recordWrapVariant(normalVariantsByName, name, nBase);
+            readyProcInitQueue.push(nBase);
+            const cbs = pendingNormalCallbacks.get(name);
+            if (cbs) {
+              for (let i = 0; i < cbs.length; i++) cbs[i](nBase);
+              pendingNormalCallbacks.delete(name);
+            }
+          } catch (_) {}
+        }
+      } else {
+        enqueueFetch(name, 'albedo');
+      }
+    }
+    devLiteDeferredNames.clear();
+  }
+  scheduleFetchPump();
+}
 
 // Hero architectural textures that receive runtime 256×256 Sobel Normal Map synthesis
 const NORMAL_STRENGTH = {
@@ -496,6 +576,13 @@ function createSharedSourceVariant(base, name, rx, ry, clamp, rotation) {
   const tex = new THREE.Texture();
   tex.source = base.source;
   tex.version = base.version;
+  tex.isDataTexture = Boolean(base.isDataTexture);
+  tex.isCompressedTexture = Boolean(base.isCompressedTexture);
+  if (base.isCompressedTexture) {
+    tex.mipmaps = base.mipmaps;
+    tex.format = base.format;
+    tex.type = base.type;
+  }
   tex.colorSpace = base.colorSpace;
   tex.minFilter = base.minFilter;
   tex.magFilter = base.magFilter;
@@ -514,8 +601,74 @@ function createSharedSourceVariant(base, name, rx, ry, clamp, rotation) {
   return tex;
 }
 
+function upgradeVariantsToCompressed(variants, base, ktxTex, isNormal) {
+  const list = variants ? variants.all : [base];
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    try { v.dispose(); } catch (_) {}
+    uploadedTexSet.delete(v);
+    v.source = ktxTex.source;
+    v.isCompressedTexture = true;
+    v.isDataTexture = false;
+    v.mipmaps = ktxTex.mipmaps;
+    v.format = ktxTex.format;
+    v.type = ktxTex.type;
+    v.colorSpace = isNormal ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    v.flipY = false;
+    v.generateMipmaps = false;
+    v.minFilter = (ktxTex.mipmaps && ktxTex.mipmaps.length > 1) ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    v.magFilter = THREE.LinearFilter;
+    v.anisotropy = 4;
+    v.version = (ktxTex.version || 0) + 1;
+  }
+}
+
+function upgradeVariantsToImage(variants, base, img, isNormal) {
+  const list = variants ? variants.all : [base];
+  const newSource = new THREE.Source(img);
+  newSource.version = 1;
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    try { v.dispose(); } catch (_) {}
+    uploadedTexSet.delete(v);
+    v.source = newSource;
+    v.isCompressedTexture = false;
+    v.isDataTexture = false;
+    v.mipmaps = [];
+    v.format = THREE.RGBAFormat;
+    v.type = THREE.UnsignedByteType;
+    v.colorSpace = isNormal ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    v.flipY = true;
+    v.generateMipmaps = true;
+    v.minFilter = THREE.LinearMipmapLinearFilter;
+    v.magFilter = THREE.LinearFilter;
+    v.anisotropy = 4;
+    v.version = 1;
+  }
+}
+
+function enqueueFetch(name, kind) {
+  if (isDevLiteActive()) return;
+  const fKey = `${kind}:${name}`;
+  if (fetchQueuedKeys.has(fKey)) return;
+  fetchQueuedKeys.add(fKey);
+  if (kind === 'normal') {
+    if (!KTX2_NORMAL_SET.has(name)) return;
+    fetchPending.push({ name, kind: 'normal', url: `./textures/ktx2/${name}_n.ktx2`, useKtx2: true });
+  } else {
+    const useKtx2 = KTX2_ALBEDO_SET.has(name);
+    fetchPending.push({
+      name,
+      kind: 'albedo',
+      url: useKtx2 ? `./textures/ktx2/${name}.ktx2` : `./textures/${name}.png`,
+      useKtx2,
+    });
+  }
+  scheduleFetchPump();
+}
+
 function scheduleFetchPump() {
-  if (pumpScheduled) return;
+  if (pumpScheduled || isDevLiteActive()) return;
   pumpScheduled = true;
   queueMicrotask(() => {
     pumpScheduled = false;
@@ -523,14 +676,44 @@ function scheduleFetchPump() {
   });
 }
 
+function fetchPngFallback(item, onDone) {
+  if (typeof Image === 'undefined') { onDone(); return; }
+  const img = new Image();
+  img.decoding = 'async';
+  let settled = false;
+  const finishErr = () => {
+    if (settled) return;
+    settled = true;
+    pendingNormalCallbacks.delete(item.name);
+    onDone();
+  };
+  const finishOk = () => {
+    if (settled) return;
+    settled = true;
+    loadedAssetMap.set(`albedo:${item.name}`, { img });
+    readyAlbedoQueue.push(item.name);
+    onDone();
+  };
+  img.onload = () => {
+    if (typeof img.decode === 'function') img.decode().then(finishOk, finishOk);
+    else finishOk();
+  };
+  img.onerror = finishErr;
+  img.src = `./textures/${item.name}.png`;
+}
+
 function pumpFetchQueue() {
-  if (typeof Image === 'undefined') return;
+  if (isDevLiteActive()) return;
+  if (typeof Image === 'undefined' && !ktx2Loader) return;
+  // Wait for KTX2Loader.detectSupport(renderer) before pulling KTX2 assets so we never fall back unnecessarily!
+  if (!ktx2Loader && boundRenderer === null && fetchPending.some((it) => it.useKtx2)) return;
+
   while (inFlightFetches < MAX_CONCURRENT_FETCHES && fetchPending.length > 0) {
-    // Pick highest-priority pending texture so currently visible rooms & zones load first
+    // Pick highest-priority pending texture so currently visible rooms & zones load first (albedo slightly before normal)
     let bestIdx = 0;
-    let bestPri = getPriority(fetchPending[0].name);
+    let bestPri = getPriority(fetchPending[0].name) + (fetchPending[0].kind === 'albedo' ? 2 : 0);
     for (let i = 1; i < fetchPending.length; i++) {
-      const p = getPriority(fetchPending[i].name);
+      const p = getPriority(fetchPending[i].name) + (fetchPending[i].kind === 'albedo' ? 2 : 0);
       if (p > bestPri) {
         bestPri = p;
         bestIdx = i;
@@ -539,40 +722,63 @@ function pumpFetchQueue() {
     const item = fetchPending.splice(bestIdx, 1)[0];
     inFlightFetches++;
 
-    const img = new Image();
-    img.decoding = 'async';
-    let settled = false;
-    const finishError = () => {
-      if (settled) return;
-      settled = true;
+    const onFinished = () => {
       inFlightFetches = Math.max(0, inFlightFetches - 1);
-      pendingNormalCallbacks.delete(item.name);
-      pumpFetchQueue();
-    };
-    const finishReady = () => {
-      if (settled) return;
-      settled = true;
-      inFlightFetches = Math.max(0, inFlightFetches - 1);
-      loadedImageMap.set(item.name, img);
-      readyAlbedoQueue.push(item.name);
       pumpFetchQueue();
     };
 
-    img.onload = () => {
-      if (typeof img.decode === 'function') {
-        img.decode().then(finishReady, finishReady);
-      } else {
-        finishReady();
-      }
-    };
-    img.onerror = finishError;
-    img.src = item.url;
+    if (item.useKtx2 && ktx2Loader) {
+      ktx2Loader.load(
+        item.url,
+        (ktxTex) => {
+          if (isDevLiteActive()) {
+            try { ktxTex.dispose(); } catch (_) {}
+            onFinished();
+            return;
+          }
+          if (item.kind === 'normal') {
+            loadedAssetMap.set(`normal:${item.name}`, { ktxTex });
+            readyNormalKtxQueue.push(item.name);
+          } else {
+            loadedAssetMap.set(`albedo:${item.name}`, { ktxTex });
+            readyAlbedoQueue.push(item.name);
+          }
+          onFinished();
+        },
+        undefined,
+        () => {
+          if (item.kind === 'albedo') {
+            // Graceful PNG fallback if KTX2 fails on any exotic client
+            fetchPngFallback(item, onFinished);
+          } else {
+            pendingNormalCallbacks.delete(item.name);
+            onFinished();
+          }
+        },
+      );
+    } else if (item.kind === 'albedo') {
+      fetchPngFallback(item, onFinished);
+    } else {
+      onFinished();
+    }
   }
 }
 
 function ensureBaseTextures(name) {
   let base = baseCache.get(name);
   if (!base) {
+    const avgRgb = TEXTURE_AVG_COLORS[name] || [164, 164, 164];
+
+    // DEV HYPER-LITE MODE: zero network fetches, zero procedural 256x256 canvas painting, zero Sobel normals!
+    if (isDevLiteActive()) {
+      base = makeFlatColorDataTexture(avgRgb, true);
+      base.userData.texName = name;
+      baseCache.set(name, base);
+      recordWrapVariant(baseVariantsByName, name, base);
+      devLiteDeferredNames.add(name);
+      return base;
+    }
+
     const procCanvas = buildProceduralTextureCanvas(name);
     if (procCanvas) {
       base = new THREE.CanvasTexture(procCanvas);
@@ -598,25 +804,15 @@ function ensureBaseTextures(name) {
       return base;
     }
 
-    // Create empty THREE.Texture (source.data === null -> Three.js binds safe 1×1 default until decoded & committed).
-    // IMPORTANT: Never call tex.needsUpdate = true before the real HTMLImageElement arrives!
-    base = new THREE.Texture();
-    base.colorSpace = THREE.SRGBColorSpace;
-    base.wrapS = THREE.RepeatWrapping;
-    base.wrapT = THREE.RepeatWrapping;
-    base.minFilter = THREE.LinearMipmapLinearFilter;
-    base.magFilter = THREE.LinearFilter;
-    base.generateMipmaps = true;
-    base.anisotropy = 4;
+    // Start immediately with exact 1x1 average-color DataTexture -> ZERO blank pop-in on Frame 0!
+    // Upgrades seamlessly in-place to GPU-compressed KTX2 (ASTC/BC7/ETC2) with full mip pyramid.
+    base = makeFlatColorDataTexture(avgRgb, true);
     base.userData.texName = name;
     baseCache.set(name, base);
     recordWrapVariant(baseVariantsByName, name, base);
+    readyProcInitQueue.push(base);
 
-    if (!fetchQueuedNames.has(name)) {
-      fetchQueuedNames.add(name);
-      fetchPending.push({ name, url: `./textures/${name}.png` });
-      scheduleFetchPump();
-    }
+    enqueueFetch(name, 'albedo');
   }
   return base;
 }
@@ -640,7 +836,7 @@ export function loadTex(name, repeatX = 1, repeatY = 1, options = {}) {
   tex = createSharedSourceVariant(base, name, rx, ry, clamp, rotation);
   texVariantCache.set(vKey, tex);
   recordWrapVariant(baseVariantsByName, name, tex);
-  if (base.image && clamp && !uploadedTexSet.has(tex)) {
+  if ((base.image || base.isCompressedTexture) && clamp && !uploadedTexSet.has(tex)) {
     readyProcInitQueue.push(tex);
   }
   return tex;
@@ -662,6 +858,11 @@ function getNormalVariant(nBase, name, rx, ry, clamp, rotation) {
 
 export function attachNormalMap(mat, name, rx, ry, clamp, rotation = 0) {
   if (!NORMAL_STRENGTH[name]) return;
+  if (isDevLiteActive()) {
+    // DEV HYPER-LITE: skip normal map binding entirely to save texture taps & tangent-space ALU!
+    devLiteDeferredNames.add(name);
+    return;
+  }
   const apply = (nBase) => {
     const nt = getNormalVariant(nBase, name, rx, ry, clamp, rotation);
     const hadNormalMap = Boolean(mat.normalMap);
@@ -676,12 +877,15 @@ export function attachNormalMap(mat, name, rx, ry, clamp, rotation = 0) {
     apply(existing);
   } else {
     // Immediately attach 1×1 flat tangent normal placeholder so USE_NORMALMAP compiles ONCE on frame 0
-    // and swapping in the real Sobel normal map later NEVER stalls with shader recompilation!
+    // and swapping in the pre-baked KTX2 normal map later NEVER stalls with shader recompilation!
     mat.normalMap = FLAT_NORMAL_TEX;
     if (!mat.normalScale) mat.normalScale = new THREE.Vector2(0.72, 0.72);
     else mat.normalScale.set(0.72, 0.72);
     if (!pendingNormalCallbacks.has(name)) pendingNormalCallbacks.set(name, []);
     pendingNormalCallbacks.get(name).push(apply);
+    if (KTX2_NORMAL_SET.has(name)) {
+      enqueueFetch(name, 'normal');
+    }
   }
 }
 
@@ -707,7 +911,7 @@ export function prioritizeTexturesForObject(root, priority = 10) {
 
 export function registerStaticTextureForPreload(tex) {
   if (!tex || uploadedTexSet.has(tex)) return;
-  if (tex.image || tex.isDataTexture) {
+  if (tex.image || tex.isDataTexture || tex.isCompressedTexture) {
     readyProcInitQueue.push(tex);
   }
 }
@@ -728,7 +932,7 @@ function popHighestPriorityName(queue) {
 
 function safeInitTex(renderer, tex) {
   if (!renderer || !tex || uploadedTexSet.has(tex)) return;
-  if (!tex.isDataTexture && !tex.image) return;
+  if (!tex.isDataTexture && !tex.isCompressedTexture && !tex.image) return;
   try {
     renderer.initTexture(tex);
     uploadedTexSet.add(tex);
@@ -736,16 +940,16 @@ function safeInitTex(renderer, tex) {
 }
 
 /**
- * Time-budgeted incremental GPU texture uploader & Sobel normal synthesizer.
- * Prevents frame freezes caused by uploading 20–60 textures at once when turning or walking into new areas!
+ * Time-budgeted incremental GPU texture uploader for pre-compressed KTX2 albedos & pre-baked KTX2 normals.
+ * Zero runtime mipmap generation and zero runtime Sobel CPU work on KTX2 path!
  */
-export function flushTextureUploadQueue(renderer, { budgetMs = 1.4, maxTextures = 2, maxNormals = 1, maxProc = 4 } = {}) {
-  if (!renderer || typeof renderer.initTexture !== 'function') return 0;
+export function flushTextureUploadQueue(renderer, { budgetMs = 1.4, maxTextures = 3, maxNormals = 3, maxProc = 4 } = {}) {
+  if (!renderer || typeof renderer.initTexture !== 'function' || isDevLiteActive()) return 0;
   const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const deadline = tStart + Math.max(0.4, budgetMs);
   let workDone = 0;
 
-  // 1. Pre-upload procedural / static canvas textures (e.g., FLAT_NORMAL_TEX, procedural steel, signage)
+  // 1. Pre-upload procedural / static canvas / 1x1 placeholder textures
   let procUploaded = 0;
   while (readyProcInitQueue.length > 0 && procUploaded < maxProc) {
     const tex = readyProcInitQueue.shift();
@@ -756,52 +960,85 @@ export function flushTextureUploadQueue(renderer, { budgetMs = 1.4, maxTextures 
     if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) return workDone;
   }
 
-  // 2. Commit off-thread decoded PNG albedo textures in priority order (strictly <= maxTextures/frame!)
+  // 2. Commit GPU-compressed KTX2 (or fallback PNG) albedo textures in priority order
   let albedoUploaded = 0;
   while (readyAlbedoQueue.length > 0 && albedoUploaded < maxTextures) {
     const name = popHighestPriorityName(readyAlbedoQueue);
     if (!name) break;
     const base = baseCache.get(name);
-    const img = loadedImageMap.get(name);
-    if (!base || !img) continue;
+    const asset = loadedAssetMap.get(`albedo:${name}`);
+    if (!base || !asset) continue;
 
-    base.image = img;
-    base.needsUpdate = true;
-
-    // Sync all repeat/clamp variants to base.version without re-bumping source.version,
-    // then upload base (repeat) and at most one clamp variant sharing this source!
     const variants = baseVariantsByName.get(name);
-    if (variants) {
-      for (let vi = 0; vi < variants.all.length; vi++) {
-        variants.all[vi].version = base.version;
+    if (asset.ktxTex) {
+      upgradeVariantsToCompressed(variants, base, asset.ktxTex, false);
+      loadedAssetMap.delete(`albedo:${name}`);
+    } else if (asset.img) {
+      upgradeVariantsToImage(variants, base, asset.img, false);
+      if (NORMAL_STRENGTH[name] && !normalBaseCache.has(name) && !KTX2_NORMAL_SET.has(name)) {
+        readyNormalFallbackQueue.push(name);
+      } else {
+        loadedAssetMap.delete(`albedo:${name}`);
       }
+    }
+
+    if (variants) {
       if (variants.repeat) safeInitTex(renderer, variants.repeat);
       if (variants.clamp && variants.clamp !== variants.repeat) safeInitTex(renderer, variants.clamp);
     } else {
       safeInitTex(renderer, base);
     }
 
-    // Queue Sobel normal map synthesis separately so normal generation never stacks on the same frame budget
-    if (NORMAL_STRENGTH[name] && !normalBaseCache.has(name)) {
-      readyNormalQueue.push(name);
-    } else {
-      loadedImageMap.delete(name);
-    }
     albedoUploaded++;
     workDone++;
     if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) return workDone;
   }
 
-  // 3. Synthesize & GPU-upload Sobel normal maps incrementally (ZERO shader recompilation!)
+  // 3. Commit pre-baked UASTC KTX2 normal maps (0ms CPU Sobel, 0 shader recompiles!)
   let normalsBuilt = 0;
-  while (readyNormalQueue.length > 0 && normalsBuilt < maxNormals) {
-    const name = popHighestPriorityName(readyNormalQueue);
+  while (readyNormalKtxQueue.length > 0 && normalsBuilt < maxNormals) {
+    const name = popHighestPriorityName(readyNormalKtxQueue);
     if (!name) break;
-    const img = loadedImageMap.get(name);
-    loadedImageMap.delete(name);
-    if (!img || !NORMAL_STRENGTH[name]) continue;
+    const asset = loadedAssetMap.get(`normal:${name}`);
+    loadedAssetMap.delete(`normal:${name}`);
+    if (!asset || !asset.ktxTex) continue;
+    const nBase = asset.ktxTex;
+    nBase.colorSpace = THREE.NoColorSpace;
+    nBase.wrapS = THREE.RepeatWrapping;
+    nBase.wrapT = THREE.RepeatWrapping;
+    nBase.flipY = false;
+    nBase.generateMipmaps = false;
+    nBase.minFilter = (nBase.mipmaps && nBase.mipmaps.length > 1) ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    nBase.magFilter = THREE.LinearFilter;
+    nBase.anisotropy = 4;
+    nBase.userData.texName = name;
+    normalBaseCache.set(name, nBase);
+    recordWrapVariant(normalVariantsByName, name, nBase);
+    safeInitTex(renderer, nBase);
+
+    const cbs = pendingNormalCallbacks.get(name);
+    if (cbs) {
+      for (let i = 0; i < cbs.length; i++) cbs[i](nBase);
+      pendingNormalCallbacks.delete(name);
+    }
+    const nVars = normalVariantsByName.get(name);
+    if (nVars && nVars.clamp && nVars.clamp !== nBase) {
+      safeInitTex(renderer, nVars.clamp);
+    }
+    normalsBuilt++;
+    workDone++;
+    if ((typeof performance !== 'undefined' ? performance.now() : Date.now()) >= deadline) return workDone;
+  }
+
+  // 4. Legacy PNG Sobel normal fallback (only used if a texture lacked KTX2)
+  while (readyNormalFallbackQueue.length > 0 && normalsBuilt < maxNormals) {
+    const name = popHighestPriorityName(readyNormalFallbackQueue);
+    if (!name) break;
+    const asset = loadedAssetMap.get(`albedo:${name}`);
+    loadedAssetMap.delete(`albedo:${name}`);
+    if (!asset || !asset.img || !NORMAL_STRENGTH[name]) continue;
     try {
-      const nBase = buildNormalFromImage(img, NORMAL_STRENGTH[name]);
+      const nBase = buildNormalFromImage(asset.img, NORMAL_STRENGTH[name]);
       nBase.userData.texName = name;
       normalBaseCache.set(name, nBase);
       recordWrapVariant(normalVariantsByName, name, nBase);
@@ -828,13 +1065,14 @@ export function flushTextureUploadQueue(renderer, { budgetMs = 1.4, maxTextures 
 }
 
 export function getTextureQueueStats() {
+  const readyNormals = readyNormalKtxQueue.length + readyNormalFallbackQueue.length;
   return {
     pendingFetch: fetchPending.length,
     inFlight: inFlightFetches,
     readyAlbedo: readyAlbedoQueue.length,
-    readyNormal: readyNormalQueue.length,
+    readyNormal: readyNormals,
     readyProc: readyProcInitQueue.length,
-    totalPending: fetchPending.length + inFlightFetches + readyAlbedoQueue.length + readyNormalQueue.length + readyProcInitQueue.length,
+    totalPending: fetchPending.length + inFlightFetches + readyAlbedoQueue.length + readyNormals + readyProcInitQueue.length,
   };
 }
 
@@ -1090,6 +1328,13 @@ export function makeFrontMat(texName, extra = {}) {
     emissiveIntensity,
   });
   attachNormalMap(mat, texName, 1, 1, clamp, rotation);
+  mat.userData.batchTex = {
+    name: texName,
+    rx: 1,
+    ry: 1,
+    clamp,
+    rotation,
+  };
   if (!extra.noCache) materialCache.set(cacheKey, mat);
   return mat;
 }

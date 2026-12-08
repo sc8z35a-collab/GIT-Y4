@@ -12,6 +12,7 @@
     "three": "^0.175.0"
   },
   "devDependencies": {
+    "@babylonjs/ktx2encoder": "^9.38.1",
     "vite": "^6.2.0"
   }
 }

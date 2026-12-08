@@ -26,6 +26,7 @@ import {
   REAL_ENGINE_FOLIAGE_UNIFORMS_GLSL,
   REAL_ENGINE_FOLIAGE_DEFLECT_GLSL,
 } from '../physics/realEngine.js';
+import { isDevLiteActive } from '../devLiteMode.js';
 
 /**
  * TERRENO 6.0 & REAL ENGINE 1.0 — Mega-Batched Ecological Japanese Forest & Plush Canopy Engine
@@ -780,7 +781,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const group = new THREE.Group();
   group.name = 'TERRENO_v6_MegaBatchedEcologicalForest';
 
-  const masterAtlas = getMasterBotanicalAtlas();
+  let masterAtlas = getMasterBotanicalAtlas();
   const barks = {
     fluted: getBotanicalBarkTexture(),
     birch: getBirchBarkTexture(),
@@ -1689,8 +1690,111 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     return false;
   }
 
+  // ============================================================================
+  // OFF-THREAD FOREST MID-CANOPY WEB WORKER (ZERO-COPY TRANSFERABLE FLOAT32!)
+  // ============================================================================
+  let midWorker = null;
+  let midWorkerReady = false;
+  const midWorkerPendingKeys = new Set();
+
+  function initMidWorkerIfNeeded() {
+    if (midWorker || isDevLiteActive() || typeof Worker === 'undefined' || !geomorph.heights) return;
+    try {
+      const srcW = geomorph.W || 2048;
+      const srcH = geomorph.H || 2048;
+      const dstW = Math.min(512, srcW);
+      const dstH = Math.min(512, srcH);
+      const dsHeights = new Float32Array(dstW * dstH);
+      const dsSlope = new Float32Array(dstW * dstH);
+      const dsBasin = new Float32Array(dstW * dstH);
+      const stepX = (srcW - 1) / Math.max(1, dstW - 1);
+      const stepZ = (srcH - 1) / Math.max(1, dstH - 1);
+      for (let z = 0; z < dstH; z++) {
+        const sz = Math.min(srcH - 1, Math.round(z * stepZ));
+        const sRow = sz * srcW;
+        const dRow = z * dstW;
+        for (let x = 0; x < dstW; x++) {
+          const sx = Math.min(srcW - 1, Math.round(x * stepX));
+          const si = sRow + sx;
+          const di = dRow + x;
+          dsHeights[di] = geomorph.heights[si];
+          dsSlope[di] = geomorph.slopeArr ? geomorph.slopeArr[si] : 0;
+          dsBasin[di] = geomorph.basinWaterY ? geomorph.basinWaterY[si] : -1e6;
+        }
+      }
+      const ecoCopy = geomorph.soilEcoRGBA ? new Uint8Array(geomorph.soilEcoRGBA) : new Uint8Array(4);
+      const w = new Worker(new URL('./terrenoForestWorker.js', import.meta.url), { type: 'module' });
+      w.onmessage = (ev) => {
+        const msg = ev.data;
+        if (!msg) return;
+        if (msg.type === 'ready') {
+          midWorkerReady = true;
+          return;
+        }
+        if (msg.type === 'midBatchDone' && Array.isArray(msg.results)) {
+          for (let i = 0; i < msg.results.length; i++) {
+            const { key, pack } = msg.results[i];
+            midWorkerPendingKeys.delete(key);
+            if (!midTileCache.has(key)) {
+              putLru(midTileCache, key, pack, MAX_MID_CACHE);
+            }
+          }
+        }
+      };
+      w.onerror = () => {
+        midWorkerReady = false;
+        midWorkerPendingKeys.clear();
+        try { w.terminate(); } catch (_) {}
+        midWorker = null;
+      };
+      w.postMessage(
+        {
+          type: 'init',
+          W: dstW,
+          H: dstH,
+          ecoW: geomorph.ecoW || 256,
+          ecoH: geomorph.ecoH || 256,
+          heights: dsHeights,
+          slopeArr: dsSlope,
+          soilEcoRGBA: ecoCopy,
+          basinWaterY: dsBasin,
+        },
+        [dsHeights.buffer, dsSlope.buffer, ecoCopy.buffer, dsBasin.buffer],
+      );
+      midWorker = w;
+    } catch (_) {
+      midWorker = null;
+    }
+  }
+
+  function dispatchMissingMidTilesToWorker(centerX, centerZ, maxDispatch = 12) {
+    if (!midWorker || !midWorkerReady) return false;
+    const batch = [];
+    let allCached = true;
+    for (let i = 0; i < MID_TILE_OFFSETS.length; i++) {
+      const off = MID_TILE_OFFSETS[i];
+      const mx = centerX + off.dmx;
+      const mz = centerZ + off.dmz;
+      const key = `${mx},${mz}`;
+      if (!midTileCache.has(key)) {
+        allCached = false;
+        if (!midWorkerPendingKeys.has(key) && batch.length < maxDispatch) {
+          midWorkerPendingKeys.add(key);
+          batch.push([mx, mz]);
+        }
+      }
+    }
+    if (batch.length > 0) {
+      midWorker.postMessage({ type: 'bakeMidBatch', tiles: batch });
+    }
+    return allCached;
+  }
+
   function update(cameraPos, frameBudget = null) {
+    if (isDevLiteActive()) return; // DEV HYPER-LITE: 0ms forest CPU & 0 instance rebuilds!
     if (!cameraPos || !Number.isFinite(cameraPos.x) || !Number.isFinite(cameraPos.z)) return;
+    if (!midWorker) initMidWorkerIfNeeded();
+
     const isInitial = lastNearTx === 999999 || lastGroundTx === 999999 || lastMidTx === 999999;
     const forceSync = isInitial || Boolean(frameBudget && frameBudget.forceSync);
 
@@ -1709,8 +1813,6 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
         lastGroundTz = gtz;
         rebuildGroundCover(gtx, gtz);
       }
-      // On initial boot, build mid-distance plush canopy synchronously; on runtime 30km map teleports,
-      // let the 125 distant mountain canopy tiles stream smoothly over subsequent frames (zero teleport stall!)
       if (isInitial) {
         const mtx = Math.floor(cameraPos.x / MID_TILE_SIZE);
         const mtz = Math.floor(cameraPos.z / MID_TILE_SIZE);
@@ -1743,15 +1845,19 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     let groundReady = !groundDirty;
     let midReady = !midDirty;
 
-    // 1. Time-sliced baking of missing tiles for dirty rings (strictly bounded CPU per frame)
+    // 1. Time-sliced baking of missing near/ground tiles + off-thread Worker baking for mid-canopy tiles!
     if (nearDirty) {
       nearReady = bakeMissingForLayer(ntx, ntz, NEAR_TILE_OFFSETS, nearTileCache, getOrBuildNearTile, 2, deadline, 'dtx', 'dtz', builtState);
     }
     if (groundDirty && (builtState.total === 0 || performance.now() < deadline)) {
       groundReady = bakeMissingForLayer(gtx, gtz, GROUND_TILE_OFFSETS, groundTileCache, getOrBuildGroundTile, 2, deadline, 'dgx', 'dgz', builtState);
     }
-    if (midDirty && (builtState.total === 0 || performance.now() < deadline)) {
-      midReady = bakeMissingForLayer(mtx, mtz, MID_TILE_OFFSETS, midTileCache, getOrBuildMidTile, 4, deadline, 'dmx', 'dmz', builtState);
+    if (midDirty) {
+      if (midWorker && midWorkerReady) {
+        midReady = dispatchMissingMidTilesToWorker(mtx, mtz, 16);
+      } else if (builtState.total === 0 || performance.now() < deadline) {
+        midReady = bakeMissingForLayer(mtx, mtz, MID_TILE_OFFSETS, midTileCache, getOrBuildMidTile, 4, deadline, 'dmx', 'dmz', builtState);
+      }
     }
 
     // 2. Staggered GPU commit: upload AT MOST ONE layer per frame to prevent multi-layer bufferSubData spikes!
@@ -1774,7 +1880,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       }
     }
 
-    // 3. Idle predictive ahead prefetching along movement velocity (pre-bakes next ring BEFORE crossing boundary!)
+    // 3. Idle predictive ahead prefetching along movement velocity (mid-canopy routed to Web Worker!)
     if (!nearDirty && !groundDirty && !midDirty && builtState.total === 0 && performance.now() < deadline - 0.35) {
       const vx = budget.velX || 0;
       const vz = budget.velZ || 0;
@@ -1787,13 +1893,18 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
           !prefetchOneAheadTile(lastNearTx, lastNearTz, stepX, stepZ, NEAR_TILE_OFFSETS, nearTileCache, getOrBuildNearTile, 'dtx', 'dtz') &&
           !prefetchOneAheadTile(lastGroundTx, lastGroundTz, stepX, stepZ, GROUND_TILE_OFFSETS, groundTileCache, getOrBuildGroundTile, 'dgx', 'dgz')
         ) {
-          prefetchOneAheadTile(lastMidTx, lastMidTz, stepX, stepZ, MID_TILE_OFFSETS, midTileCache, getOrBuildMidTile, 'dmx', 'dmz');
+          if (midWorker && midWorkerReady) {
+            dispatchMissingMidTilesToWorker(lastMidTx + stepX, lastMidTz + stepZ, 8);
+          } else {
+            prefetchOneAheadTile(lastMidTx, lastMidTz, stepX, stepZ, MID_TILE_OFFSETS, midTileCache, getOrBuildMidTile, 'dmx', 'dmz');
+          }
         }
       }
     }
   }
 
   function buildCollidersForTileCenter(ntx, ntz) {
+    if (isDevLiteActive()) return [];
     const cols = [];
     for (let dz = -DETAIL_TILE_RADIUS; dz <= DETAIL_TILE_RADIUS; dz++) {
       for (let dx = -DETAIL_TILE_RADIUS; dx <= DETAIL_TILE_RADIUS; dx++) {
@@ -1805,10 +1916,10 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   }
 
   function getCollidersNear(wx, wz) {
+    if (isDevLiteActive()) return [];
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return localColliders;
     const ntx = Math.floor(wx / NEAR_TILE_SIZE);
     const ntz = Math.floor(wz / NEAR_TILE_SIZE);
-    // Only reuse cached 3×3 localColliders when exact center tile matches (eliminates outer-seam blindspot!)
     if (ntx === lastColTx && ntz === lastColTz) {
       return localColliders;
     }
@@ -1816,6 +1927,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   }
 
   function ensureCollidersAt(wx, wz) {
+    if (isDevLiteActive()) return [];
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return localColliders;
     const ntx = Math.floor(wx / NEAR_TILE_SIZE);
     const ntz = Math.floor(wz / NEAR_TILE_SIZE);
@@ -1834,11 +1946,43 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     });
   }
 
+  function setDevLite(enabled) {
+    if (enabled && midWorker) {
+      try { midWorker.terminate(); } catch (_) {}
+      midWorker = null;
+      midWorkerReady = false;
+      midWorkerPendingKeys.clear();
+    } else if (!enabled) {
+      // Refresh real botanical/bark textures if booted in DEV HYPER-LITE with 1x1 stubs
+      if (masterAtlas && masterAtlas.userData?._isDevLiteStub) {
+        masterAtlas = getMasterBotanicalAtlas();
+        barks.fluted = getBotanicalBarkTexture();
+        barks.birch = getBirchBarkTexture();
+        barks.pine = getPineBarkTexture();
+        barks.bamboo = getBambooCulmTexture();
+        barks.sakura = getSakuraBarkTexture();
+        for (let i = 0; i < ownedMats.length; i++) {
+          const u = ownedMats[i]?.uniforms;
+          if (!u) continue;
+          if (u.uFoliageAtlas) u.uFoliageAtlas.value = masterAtlas;
+          if (u.uBarkFluted) u.uBarkFluted.value = barks.fluted;
+          if (u.uBarkBirch) u.uBarkBirch.value = barks.birch;
+          if (u.uBarkPine) u.uBarkPine.value = barks.pine;
+          if (u.uBarkBamboo) u.uBarkBamboo.value = barks.bamboo;
+          if (u.uBarkSakura) u.uBarkSakura.value = barks.sakura;
+        }
+      }
+      initMidWorkerIfNeeded();
+    }
+  }
+
   function getLocalColliders() {
+    if (isDevLiteActive()) return [];
     return localColliders;
   }
 
   function getWarmupMeshes() {
+    if (isDevLiteActive()) return [];
     return [
       archMeshes[0]?.trunk?.mesh,
       archMeshes[0]?.leaf?.mesh,
@@ -1854,6 +1998,12 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   }
 
   function dispose() {
+    if (midWorker) {
+      try { midWorker.terminate(); } catch (_) {}
+      midWorker = null;
+      midWorkerReady = false;
+      midWorkerPendingKeys.clear();
+    }
     for (let i = 0; i < ownedMeshes.length; i++) ownedMeshes[i].dispose();
     for (let i = 0; i < ownedGeos.length; i++) ownedGeos[i].dispose();
     for (let i = 0; i < ownedMats.length; i++) ownedMats[i].dispose();
@@ -1872,6 +2022,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
     ensureCollidersAt,
     getCollidersNear,
     setSurfaceSuper,
+    setDevLite,
     getLocalColliders,
     getWarmupMeshes,
     getStats,

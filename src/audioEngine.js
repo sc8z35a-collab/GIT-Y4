@@ -13,6 +13,7 @@
  *  - 128 ultra-realistic multi-layered procedural SFX (69 upgraded core + 59 brand-new V4 SFX)
  */
 
+import { isDevLiteActive } from './devLiteMode.js';
 import {
   HYPER_SFX_V4_IDS,
   buildAnalogWarmthCurve,
@@ -268,7 +269,19 @@ export class SpatialForestAudio {
     this._bindCleanup(primarySource, tracked);
   }
 
+  setDevLiteMode(enabled) {
+    this._devLite = Boolean(enabled);
+    if (this._devLite && this.ctx) {
+      // Release all convolution IRs, noise buffers, loops & DSP graph immediately
+      this.dispose();
+    }
+  }
+
   init() {
+    if (this._devLite || isDevLiteActive()) {
+      this.enabled = false;
+      return;
+    }
     if (this.ctx) {
       if (this.ctx.state === 'closed') {
         this.dispose();

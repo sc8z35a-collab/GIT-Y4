@@ -16,29 +16,23 @@ import { createTerrenoWater } from './terrenoWater.js';
 import { createTerrenoForest } from './terrenoForest.js';
 import { createTerrenoNaturalLocations } from './terrenoNaturalLocations.js';
 import { createTerrenoSubterranean } from './terrenoSubterranean.js';
-import { createTerrenoMap2D } from './terrenoMap2d.js';
 import { createTerrenoStorm } from './terrenoStorm.js';
 import { createTerrenoAutopilot } from './terrenoAutopilot.js';
 import { createTerrenoWeatherClouds } from './terrenoWeatherClouds.js';
 import { createTerrenoEcosystems } from './terrenoEcosystems.js';
 import { createRealEngine } from '../physics/realEngine.js';
+import { isDevLiteActive } from '../devLiteMode.js';
 
 /**
- * TERRENO 9.0 & REAL ENGINE 1.0 — Unified 60 km × 60 km (3,600 km²) Roadless Earth & Subterranean Engine
- *
- *   • 210 Natural Earth & Subterranean Geological Processes (1,700+ multi-occurrence features, 24 named biomes)
- *   • Surface Relief: -800 m .. +4,000 m ASL (4,800 m relief) + Subterranean World: -801 m .. -1,900 m ASL
- *   • Truly Floating 5-Layer 3D Volumetric Clouds + Real 13-Mode Dynamic Meteorological Weather System
- *   • 100 Living River (20), Lake (16) & 24-Biome Specialist (64) Ecosystem Entities in 4 GPU Super-Batches
- *   • Ultra-Lightweight Strict 6 m × 6 m × 6 m Dynamic Animation Bubble (excluding Elevators & Autopilot)
- *   • Coupled High-Precision 2D Map Autopilot Trajectory Prediction & 30 m Driver-Separation Emergency Pickup
+ * TERRENO 10.0 & REAL ENGINE 1.0 — Unified 60 km × 60 km (3,600 km²) Roadless Earth & Subterranean Engine
  */
-export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null) {
+export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null, prebakedGeomorph = null) {
   const root = new THREE.Group();
   root.name = 'TERRENO_WORLD_60x60km';
+  let devLite = isDevLiteActive();
 
-  // 1. Bake 60km × 60km tectonic geomorphology (210 geological processes, -800m..+4,000m surface, -801..-1,900m subterranean)
-  const geomorph = buildTerrenoGeomorphology();
+  // 1. Use pre-baked Worker / IndexedDB / Lite geomorphology when provided (0ms main-thread stall!)
+  const geomorph = prebakedGeomorph || buildTerrenoGeomorphology();
   if (renderer && renderer.extensions && renderer.extensions.has('OES_texture_float_linear')) {
     geomorph.geoTexture.minFilter = THREE.LinearFilter;
     geomorph.geoTexture.magFilter = THREE.LinearFilter;
@@ -85,13 +79,24 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   bridges.group.matrixWorldAutoUpdate = false;
 
   const initPos = new THREE.Vector3(TERRENO_WORLD.compoundCenterX, 1.5, TERRENO_WORLD.compoundCenterZ);
-  const initBudget = { deadline: Infinity, committedLayer: false, velX: 0, velZ: 0, forceSync: true };
   clipmap.update(initPos);
-  naturalLocations.update(initPos, true);
-  forest.update(initPos, initBudget);
-  ecosystems.update(initPos, initBudget);
-  subterranean.update(initPos);
-  weather.update(initPos, 0.016, 0.0);
+  if (devLite) {
+    // DEV HYPER-LITE cold boot: skip all forest/ecosystem/cloud/subterranean/natural-prop CPU builds!
+    forest.group.visible = false;
+    ecosystems.group.visible = false;
+    water.group.visible = false;
+    naturalLocations.group.visible = false;
+    subterranean.group.visible = false;
+    weather.group.visible = false;
+    storm.group.visible = false;
+  } else {
+    const initBudget = { deadline: Infinity, committedLayer: false, velX: 0, velZ: 0, forceSync: true };
+    naturalLocations.update(initPos, true);
+    forest.update(initPos, initBudget);
+    ecosystems.update(initPos, initBudget);
+    subterranean.update(initPos);
+    weather.update(initPos, 0.016, 0.0);
+  }
 
   // Bridge thunder callbacks registered on storm to weather's natural thunderstorm bolts as well
   if (storm && typeof storm.setThunderCallback === 'function' && weather && typeof weather.setThunderCallback === 'function') {
@@ -103,6 +108,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   }
 
   let map2dInstance = null;
+  let map2dLoadingPromise = null;
   let prevElapsed = 0;
   let prevCamX = initPos.x;
   let prevCamZ = initPos.z;
@@ -138,7 +144,30 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (forest.setSurfaceSuper) forest.setSurfaceSuper(enabled, maxAniso);
   }
 
+  function setDevLite(enabled) {
+    devLite = Boolean(enabled);
+    if (clipmap.setDevLite) clipmap.setDevLite(devLite);
+    if (forest.setDevLite) forest.setDevLite(devLite);
+    if (devLite) {
+      forest.group.visible = false;
+      ecosystems.group.visible = false;
+      water.group.visible = false;
+      naturalLocations.group.visible = false;
+      subterranean.group.visible = false;
+      weather.group.visible = false;
+      storm.group.visible = false;
+    } else {
+      forest.group.visible = true;
+      ecosystems.group.visible = true;
+      water.group.visible = true;
+      naturalLocations.group.visible = true;
+      subterranean.group.visible = true;
+      weather.group.visible = true;
+    }
+  }
+
   function getWarmupObjects() {
+    if (devLite) return [clipmap.group.children[0]].filter(Boolean);
     const objs = [];
     if (forest.getWarmupMeshes) objs.push(...forest.getWarmupMeshes());
     if (ecosystems.getWarmupMeshes) objs.push(...ecosystems.getWarmupMeshes());
@@ -161,6 +190,24 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     const dt = safeElapsed > prevElapsed ? Math.min(0.05, safeElapsed - prevElapsed) : 0.0;
     prevElapsed = safeElapsed;
     atmoUniforms.uTime.value = safeElapsed;
+
+    // DEV HYPER-LITE FAST PATH: skip realEngine foliage physics, water, storm, 3D clouds, ecosystems, forest & subterranean!
+    if (devLite) {
+      atmoUniforms.uFlashIntensity.value = 0.0;
+      if (!root.visible) return;
+      clipmap.group.visible = true;
+      forest.group.visible = false;
+      ecosystems.group.visible = false;
+      water.group.visible = false;
+      naturalLocations.group.visible = false;
+      subterranean.group.visible = false;
+      weather.group.visible = false;
+      storm.group.visible = false;
+      if (cameraPos && Number.isFinite(cameraPos.x) && Number.isFinite(cameraPos.z)) {
+        clipmap.update(cameraPos);
+      }
+      return;
+    }
 
     // Update strict 6m × 6m × 6m Player Dynamic Animation Bubble center every frame with finite guards!
     if (
@@ -260,7 +307,6 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (!storm.hasActiveLandslides()) return base;
     const lsCols = storm.getActiveLandslideColliders();
     if (!lsCols || lsCols.length === 0) return base;
-    // Return a fresh array (NEVER alias a shared buffer across consecutive caller queries!)
     return base.concat(lsCols);
   }
 
@@ -269,13 +315,24 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (!storm.hasActiveLandslides()) return base;
     const lsCols = storm.getActiveLandslideColliders();
     if (!lsCols || lsCols.length === 0) return base;
-    // Return a fresh array so scene3d's current-pos & lookahead queries NEVER clobber each other!
     return base.concat(lsCols);
   }
 
+  async function getOrCreateMap2DAsync(callbacks) {
+    if (map2dInstance) return map2dInstance;
+    if (!map2dLoadingPromise) {
+      map2dLoadingPromise = import('./terrenoMap2d.js').then(({ createTerrenoMap2D }) => {
+        map2dInstance = createTerrenoMap2D(geomorph, callbacks, renderer, forest, ecosystems, weather);
+        return map2dInstance;
+      });
+    }
+    return map2dLoadingPromise;
+  }
+
   function getOrCreateMap2D(callbacks) {
+    // Sync accessor returns already-loaded map instance (or triggers dynamic import in background)
     if (!map2dInstance) {
-      map2dInstance = createTerrenoMap2D(geomorph, callbacks, renderer, forest, ecosystems, weather);
+      getOrCreateMap2DAsync(callbacks).catch(() => {});
     }
     return map2dInstance;
   }
@@ -329,7 +386,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       realEngineActiveTrailCells: realEngine.getActiveTrailCells(),
       timeOfDay: currentTodId,
       stormIntensity: Math.round(storm.getIntensity() * 100) / 100,
-      floodRiseM: Math.round(storm.getFloodRise() * 10) / 10,
+      floodRiseM: Math.round(storm.getFloodRise() * 100) / 100,
       forest: fStats,
       localColliderCount: getLocalCollidersWithLandslides().length,
     };
@@ -376,6 +433,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     getCollidersNear: getCollidersNearWithLandslides,
     ensureCollidersAt: forest.ensureCollidersAt,
     setSurfaceSuper,
+    setDevLite,
     setTimeOfDay,
     cycleTimeOfDay,
     getTimeOfDay,
@@ -384,6 +442,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     update,
     dispose,
     getOrCreateMap2D,
+    getOrCreateMap2DAsync,
     getStats,
   };
 }
