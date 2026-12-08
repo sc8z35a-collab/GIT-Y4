@@ -16,6 +16,7 @@ import { createTerrenoEngine } from './terreno/terrenoEngine.js';
 import { buildVillage3D } from './buildVillage3d.js';
 import { buildNullErea3D } from './buildNullErea3d.js';
 import { buildAirshipK113D } from './buildAirshipK113d.js';
+import { buildNullForce3D } from './buildNullForce3d.js';
 
 export function buildHouse3D(scene, renderer = null) {
   const mat = createSharedMaterials();
@@ -2397,6 +2398,17 @@ export function buildHouse3D(scene, renderer = null) {
     b40Y: nullErea.b40Y,
   });
 
+  // =========================================================================
+  // 10j. PARANORMAL HIGH-SPEED SCENIC CRAFT "null force" (WHITE ALIEN ELLIPSOID)
+  // =========================================================================
+  const nfGroundY = terreno ? terreno.getHeightAt(-1.80, -10.40) : -0.35;
+  const nullForce = buildNullForce3D({
+    scene,
+    interactiveProps,
+    interiorLights,
+    groundY: nfGroundY,
+  });
+
   // Static Colliders for NULL EREA Surface (floor 1) & B40F Underground Hangar (floor -40)
   // Surface ELV-NULL Pavilion walls (open East face at X = -22.2!) & shaft walls
   addCollider(1, -28.15, 29906.70, -27.85, 29913.30); // Pavilion Back West wall
@@ -2453,7 +2465,7 @@ export function buildHouse3D(scene, renderer = null) {
   );
   root.add(batchedGroup);
 
-  // Combine batching stats across static buildings + deep basement + elevators + garage + vehicles + 5-house village + NULL EREA + K-11
+  // Combine batching stats across static buildings + deep basement + elevators + garage + vehicles + 5-house village + NULL EREA + K-11 + null force
   const combinedBefore = batchStats.beforeMeshes
     + deepBasement.batchStats.beforeMeshes
     + elevator.batchStats.beforeMeshes
@@ -2465,7 +2477,8 @@ export function buildHouse3D(scene, renderer = null) {
     + kei.batchStats.beforeMeshes
     + village.batchStats.beforeMeshes
     + nullErea.batchStats.beforeMeshes
-    + airshipK11.batchStats.beforeMeshes;
+    + airshipK11.batchStats.beforeMeshes
+    + nullForce.batchStats.beforeMeshes;
   const combinedAfter = batchStats.afterDrawCalls
     + deepBasement.batchStats.afterDrawCalls
     + elevator.batchStats.afterDrawCalls
@@ -2477,7 +2490,8 @@ export function buildHouse3D(scene, renderer = null) {
     + kei.batchStats.afterDrawCalls
     + village.batchStats.afterDrawCalls
     + nullErea.batchStats.afterDrawCalls
-    + airshipK11.batchStats.afterDrawCalls;
+    + airshipK11.batchStats.afterDrawCalls
+    + nullForce.batchStats.afterDrawCalls;
   const combinedBatchStats = {
     beforeMeshes: combinedBefore,
     afterDrawCalls: combinedAfter,
@@ -2493,7 +2507,8 @@ export function buildHouse3D(scene, renderer = null) {
       + kei.batchStats.totalTriangles
       + village.batchStats.totalTriangles
       + nullErea.batchStats.totalTriangles
-      + airshipK11.batchStats.totalTriangles,
+      + airshipK11.batchStats.totalTriangles
+      + nullForce.batchStats.totalTriangles,
   };
 
   // TERRENO 6.0 Spatial Zone Culling defaults at NARROW-50 1F spawn (eliminates hidden Frame-0 shaders & draw calls!)
@@ -2528,6 +2543,7 @@ export function buildHouse3D(scene, renderer = null) {
     nullErea,
     nullElevator: nullErea.elevator,
     airshipK11,
+    nullForce,
     b3Thermal: deepBasement.b3Thermal,
     b4Lab: deepBasement.b4Lab,
     terreno,

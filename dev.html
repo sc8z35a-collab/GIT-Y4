@@ -158,6 +158,7 @@
         </div>
 
         <div class="settings-actions">
+          <button id="btn-summon-nf" class="setting-action-btn setting-action-nf" type="button">null force 呼出</button>
           <button id="btn-fullscreen" class="setting-action-btn" type="button">全画面</button>
           <button id="btn-drive-exit-settings" class="setting-action-btn setting-action-danger hidden" type="button">降車</button>
           <button id="btn-install" class="setting-action-btn setting-action-accent hidden" type="button">PWA</button>
@@ -165,10 +166,51 @@
       </div>
     </aside>
 
-    <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo Status) -->
+    <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo / null force Status) -->
     <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
 
-    <!-- Minimal Driving & K-11 Flight Control Bar -->
+    <!-- Paranormal Craft "null force" — Major Scenic Locations Selector (Auto-opens at 2,000m Hover!) -->
+    <section id="nf-dest-panel" class="nf-dest-panel hidden" role="dialog" aria-modal="false" aria-label="null force 絶景ロケーション選択" aria-hidden="true">
+      <div class="nf-dest-head">
+        <div class="nf-dest-title-wrap">
+          <span class="nf-orb-dot" aria-hidden="true"></span>
+          <div class="nf-dest-title-col">
+            <h2>null force <small>— 主要絶景ロケーション自動案内</small></h2>
+            <p id="nf-dest-sub">上空2,000m待機中｜目的地を選択すると最大時速700kmで超高速移動します（おそらく宇宙人の忘れ物）</p>
+          </div>
+        </div>
+        <button id="btn-close-nf-dest" class="icon-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div id="nf-cat-bar" class="nf-cat-bar" role="tablist" aria-label="絶景カテゴリ">
+        <button class="nf-cat-chip active" data-cat="all" type="button">すべて</button>
+        <button class="nf-cat-chip" data-cat="alpine" type="button">高山・氷河</button>
+        <button class="nf-cat-chip" data-cat="abyss" type="button">深淵・渓谷</button>
+        <button class="nf-cat-chip" data-cat="water" type="button">滝・湖沼</button>
+        <button class="nf-cat-chip" data-cat="volcano" type="button">火山・絶壁</button>
+        <button class="nf-cat-chip" data-cat="base" type="button">集落・拠点</button>
+      </div>
+      <div id="nf-dest-grid" class="nf-dest-grid"></div>
+    </section>
+
+    <!-- Paranormal Craft "null force" — Scenic Arrival Guide Card -->
+    <aside id="nf-guide-card" class="nf-guide-card hidden" aria-label="絶景案内">
+      <div class="nf-guide-top">
+        <span class="nf-guide-kicker">NULL FORCE // 絶景ロケーション案内</span>
+        <button id="btn-close-nf-guide" class="icon-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="nf-guide-title-row">
+        <h3 id="nf-guide-name">北辰槍ヶ岳</h3>
+        <span id="nf-guide-elev" class="nf-guide-elev">EL +4,000m</span>
+      </div>
+      <p id="nf-guide-desc"></p>
+      <div class="nf-guide-actions">
+        <button id="btn-nf-guide-next" class="nf-guide-btn nf-guide-btn-primary" type="button">次の絶景へ</button>
+        <button id="btn-nf-guide-orbit" class="nf-guide-btn" type="button">周回展望</button>
+        <button id="btn-nf-guide-land" class="nf-guide-btn" type="button">ここに着陸</button>
+      </div>
+    </aside>
+
+    <!-- Minimal Driving, K-11 Flight & null force Control Bar -->
     <div id="drive-hud" class="drive-hud-bar hidden" aria-label="運転・操縦操作">
       <div id="k11-flight-controls" class="k11-flight-controls hidden">
         <div class="drive-tele-pill" aria-label="高度・燃料">
@@ -185,10 +227,23 @@
         <button id="btn-k11-call-rv" class="drive-action-btn" type="button">RV呼出</button>
         <button id="btn-k11-call-armor" class="drive-action-btn" type="button">装甲呼出</button>
       </div>
+      <div id="nf-flight-controls" class="nf-flight-controls hidden">
+        <div class="drive-tele-pill drive-tele-pill-nf" aria-label="null force 高度・状態">
+          <span class="nf-orb-dot nf-orb-dot-sm" aria-hidden="true"></span>
+          <span id="nf-phase-val" class="nf-phase-tag">自動上昇 → 2,000m</span>
+          <span class="tele-sep">|</span>
+          <span class="tele-item">ALT <strong id="nf-alt-val">0</strong>m</span>
+          <span id="nf-eta-sep" class="tele-sep hidden">|</span>
+          <span id="nf-eta-val" class="tele-item hidden"></span>
+        </div>
+        <button id="btn-nf-dest" class="drive-action-btn drive-action-nf" type="button">絶景選択</button>
+        <button id="btn-nf-orbit" class="drive-action-btn drive-action-nf hidden" type="button">周回展望</button>
+        <button id="btn-nf-land" class="drive-action-btn drive-action-nf" type="button">着陸</button>
+      </div>
       <button id="btn-drive-auto" class="drive-action-btn" type="button">自動運転</button>
       <button id="btn-drive-cam" class="drive-action-btn" type="button">視点</button>
       <button id="btn-drive-exit" class="drive-action-btn drive-action-exit" type="button">降車</button>
-      <div class="drive-speed-pill" aria-label="速度">
+      <div id="drive-speed-pill" class="drive-speed-pill" aria-label="速度">
         <strong id="drive-speed-val">0</strong>
         <span>km/h</span>
       </div>

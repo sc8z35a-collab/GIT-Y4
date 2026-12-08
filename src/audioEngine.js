@@ -151,6 +151,7 @@ export class SpatialForestAudio {
     this.engineNodes = null;
     this.elvNodes = null;
     this.airNodes = null;
+    this.nullForceNodes = null;
 
     // State Tracking & Organic Living World Timers
     this._footParity = 1;
@@ -535,6 +536,7 @@ export class SpatialForestAudio {
     this.engineNodes = null;
     this.elvNodes = null;
     this.airNodes = null;
+    this.nullForceNodes = null;
 
     if (oldCtx && oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
       try { oldCtx.close().catch(() => {}); } catch (_) {}
@@ -2733,6 +2735,124 @@ export class SpatialForestAudio {
     this.airNodes.turb.frequency.setTargetAtTime(this._safeFreq(200 + s * 420 + climbBoost * 85), t, 0.10);
     this.airNodes.slipG.gain.setTargetAtTime(on ? (s * s * 0.11) : 0.0, t, 0.14);
     this.airNodes.slipF.frequency.setTargetAtTime(this._safeFreq(340 + s * 960), t, 0.14);
+  }
+
+  /**
+   * Supernatural Alien Anti-Gravity Harmonic Field for "null force":
+   * Whisper-smooth binaural zero-G sub-harmonic + crystalline resonance (ZERO combustion/propeller sound!).
+   */
+  updateNullForceField(active, speedKmh = 0, opts = {}) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isActive = Boolean(active);
+    if (!this.nullForceNodes) {
+      if (!isActive) return;
+      const subA = this.ctx.createOscillator();
+      subA.type = 'sine';
+      subA.frequency.value = 64.0;
+      const subB = this.ctx.createOscillator();
+      subB.type = 'sine';
+      subB.frequency.value = 64.55; // Gentle binaural alien zero-G pulse
+      const subG = this.ctx.createGain();
+      subG.gain.value = 0.0;
+      subA.connect(subG); subB.connect(subG); subG.connect(this.vehicleBus);
+      subA.start(); subB.start();
+
+      const harm = this.ctx.createOscillator();
+      harm.type = 'sine';
+      harm.frequency.value = 256.0;
+      const fifth = this.ctx.createOscillator();
+      fifth.type = 'triangle';
+      fifth.frequency.value = 384.0;
+      const harmFilt = this.ctx.createBiquadFilter();
+      harmFilt.type = 'lowpass';
+      harmFilt.frequency.value = this._safeFreq(620);
+      const harmG = this.ctx.createGain();
+      harmG.gain.value = 0.0;
+      harm.connect(harmFilt); fifth.connect(harmFilt); harmFilt.connect(harmG); harmG.connect(this.vehicleBus);
+      harm.start(); fifth.start();
+
+      // Ethereal filtered atmospheric shimmer at 300-700 km/h
+      const airSrc = this.ctx.createBufferSource();
+      airSrc.buffer = this.pinkBuf;
+      airSrc.loop = true;
+      const airF = this.ctx.createBiquadFilter();
+      airF.type = 'bandpass';
+      airF.frequency.value = this._safeFreq(880);
+      airF.Q.value = 2.6;
+      const airG = this.ctx.createGain();
+      airG.gain.value = 0.0;
+      airSrc.connect(airF); airF.connect(airG); airG.connect(this.vehicleBus);
+      airSrc.start(0, 0.7);
+
+      this._trackLoop(subA, subB, subG);
+      this._trackLoop(harm, fifth, harmFilt, harmG);
+      this._trackLoop(airSrc, airF, airG);
+      this.nullForceNodes = { subA, subB, subG, harm, fifth, harmFilt, harmG, airSrc, airF, airG };
+    }
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const t = this.ctx.currentTime;
+    const on = isActive && !this.muted;
+    const spdNorm = clamp(finiteOr(speedKmh, 0) / 700.0, 0, 1);
+    const climbNorm = clamp(Math.abs(finiteOr(o.vertSpeedKmh, 0)) / 100.0, 0, 1);
+    const proxGain = clamp(finiteOr(o.proximity, 1.0), 0, 1);
+    const isHyper = o.phase === 'HYPER_CRUISE';
+    const baseFreq = 62.0 + climbNorm * 14.0 + spdNorm * 46.0;
+    const beatHz = isHyper ? 1.85 : (climbNorm > 0.1 ? 0.95 : 0.52);
+
+    this.nullForceNodes.subA.frequency.setTargetAtTime(this._safeFreq(baseFreq), t, 0.14);
+    this.nullForceNodes.subB.frequency.setTargetAtTime(this._safeFreq(baseFreq + beatHz), t, 0.14);
+    this.nullForceNodes.subG.gain.setTargetAtTime(
+      on ? (0.018 + climbNorm * 0.016 + spdNorm * 0.028) * proxGain : 0.0,
+      t,
+      0.16,
+    );
+
+    const hFreq = 248.0 + climbNorm * 88.0 + spdNorm * 290.0;
+    this.nullForceNodes.harm.frequency.setTargetAtTime(this._safeFreq(hFreq), t, 0.16);
+    this.nullForceNodes.fifth.frequency.setTargetAtTime(this._safeFreq(hFreq * 1.498), t, 0.16);
+    this.nullForceNodes.harmFilt.frequency.setTargetAtTime(this._safeFreq(460 + spdNorm * 1150 + climbNorm * 280), t, 0.16);
+    this.nullForceNodes.harmG.gain.setTargetAtTime(
+      on ? (0.004 + climbNorm * 0.008 + spdNorm * 0.014) * proxGain : 0.0,
+      t,
+      0.18,
+    );
+
+    this.nullForceNodes.airF.frequency.setTargetAtTime(this._safeFreq(640 + spdNorm * 1680), t, 0.16);
+    this.nullForceNodes.airG.gain.setTargetAtTime(
+      on ? (spdNorm * spdNorm * 0.042 * proxGain) : 0.0,
+      t,
+      0.18,
+    );
+  }
+
+  /**
+   * Pure crystalline alien resonance chimes for null force milestones.
+   */
+  playNullForceChime(kind = 'board') {
+    if (!this._isAudioReady() || this.muted) return;
+    const t = this.ctx.currentTime;
+    const presets = {
+      board:        { notes: [392.0, 587.33, 783.99], step: 0.09, dur: 0.85, gain: 0.048 },
+      ascent_ready: { notes: [523.25, 659.25, 783.99, 1046.5], step: 0.08, dur: 1.05, gain: 0.052 },
+      warp_launch:  { notes: [293.66, 440.0, 659.25, 1174.66], step: 0.055, dur: 0.95, gain: 0.055 },
+      arrive:       { notes: [659.25, 783.99, 987.77, 1318.5], step: 0.10, dur: 1.15, gain: 0.048 },
+      land:         { notes: [587.33, 440.0, 329.63], step: 0.09, dur: 0.75, gain: 0.042 },
+    };
+    const p = presets[kind] || presets.board;
+    p.notes.forEach((freq, idx) => {
+      const start = t + idx * p.step;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(this._safeFreq(freq), start);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(p.gain, start + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + p.dur);
+      osc.connect(g);
+      g.connect(this.vehicleBus);
+      osc.start(start);
+      osc.stop(start + p.dur + 0.04);
+    });
   }
 
   // =========================================================================

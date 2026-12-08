@@ -24,6 +24,7 @@ import {
   evalCharacterSlopePhysics,
   evalExactTrunkAtHeight,
 } from './physics/realEngine.js';
+import { NULL_FORCE, buildNullForceScenicLocations } from './nullForceData.js';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -339,13 +340,18 @@ export class FirstPersonHouseExplorer {
       && Boolean(this.house?.nullErea?.silo && !this.house.nullErea.silo.isRoofSealed());
     const underground = this.currentFloor <= 0 && !siloRoofOpen;
     const outdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && !this.drivingVehicle;
-    const targetNear = this.currentFloor <= 0 ? 0.08 : (outdoors ? 0.22 : 0.16);
+    const inNullForce = this.drivingVehicle === 'null_force';
+    const targetNear = this.currentFloor <= 0 ? 0.08 : (inNullForce ? 0.10 : (outdoors ? 0.22 : 0.16));
     const targetFar = underground ? 140 : 95000;
-    const targetFov = this.drivingVehicle ? (this.driveCamMode === 'chase' ? 68 : 74) : 64;
+    let targetFov = this.drivingVehicle ? (this.driveCamMode === 'chase' ? 68 : 74) : 64;
+    if (inNullForce && this.house?.nullForce) {
+      const spdNorm = Math.max(0, Math.min(1, (this.house.nullForce.horizSpeedKmh || 0) / NULL_FORCE.flight.maxCruiseSpeedKmh));
+      targetFov += Math.pow(spdNorm, 1.35) * (this.driveCamMode === 'chase' ? 6.0 : 8.5);
+    }
     if (this.terreno) {
       this.terreno.setVisible(!underground);
     }
-    if (targetNear !== this.lastNear || targetFar !== this.lastFar || Math.abs(this.camera.fov - targetFov) > 0.05) {
+    if (targetNear !== this.lastNear || targetFar !== this.lastFar || Math.abs(this.camera.fov - targetFov) > 0.08) {
       this.lastNear = targetNear;
       this.lastFar = targetFar;
       this.camera.near = targetNear;
@@ -591,6 +597,53 @@ export class FirstPersonHouseExplorer {
     };
   }
 
+  nullForceLocalToWorld3D(rx, ry, rz) {
+    const nf = this.house?.nullForce;
+    if (!nf || !nf.hullPivot) return { x: rx, y: ry, z: rz };
+    nf.root.updateMatrixWorld(true);
+    _tmpWorldPos.set(rx, ry, rz);
+    nf.hullPivot.localToWorld(_tmpWorldPos);
+    return { x: _tmpWorldPos.x, y: _tmpWorldPos.y, z: _tmpWorldPos.z };
+  }
+
+  worldToNullForceLocal(wx, wz) {
+    const nf = this.house?.nullForce;
+    if (!nf || !nf.pose) return { lx: 9999, lz: 9999 };
+    const p = nf.pose;
+    const dx = wx - p.cx;
+    const dz = wz - p.cz;
+    const c = Math.cos(p.yaw || 0);
+    const s = Math.sin(p.yaw || 0);
+    return {
+      lx: dx * c - dz * s,
+      lz: dx * s + dz * c,
+    };
+  }
+
+  getNullForceScenicLocations() {
+    if (!this._nfScenicLocations) {
+      this._nfScenicLocations = buildNullForceScenicLocations(this.terreno?.geomorph || null);
+    }
+    return this._nfScenicLocations;
+  }
+
+  setNullForcePose(cx, y, cz, yaw = 0) {
+    const nf = this.house?.nullForce;
+    if (!nf || !nf.pose) return;
+    const safeCx = Number.isFinite(cx) ? Math.max(TERRENO_WORLD.playMinX + 40, Math.min(TERRENO_WORLD.playMaxX - 40, cx)) : nf.pose.cx;
+    const safeCz = Number.isFinite(cz) ? Math.max(TERRENO_WORLD.playMinZ + 40, Math.min(TERRENO_WORLD.playMaxZ - 40, cz)) : nf.pose.cz;
+    const gY = this.terreno ? this.terreno.getHeightAt(safeCx, safeCz) : -0.35;
+    nf.pose.cx = safeCx;
+    nf.pose.cz = safeCz;
+    nf.pose.y = Number.isFinite(y) ? y : (gY + NULL_FORCE.hull.hoverRestClearance);
+    nf.pose.yaw = Number.isFinite(yaw) ? _wrapAnglePi(yaw) : 0;
+    nf.pose.pitch = 0;
+    nf.pose.roll = 0;
+    nf.altitudeAGL = Math.max(0, nf.pose.y - gY);
+    nf.altitudeASL = Math.round(TERRENO_WORLD.baseElevationASL + nf.pose.y);
+    nf.syncTransform(0);
+  }
+
   _notifyStatus(text, tone = 'info') {
     if (this.callbacks.onStatusToast) {
       this.callbacks.onStatusToast(text, tone);
@@ -598,6 +651,7 @@ export class FirstPersonHouseExplorer {
   }
 
   _getVehicleObj(key) {
+    if (key === 'null_force') return this.house.nullForce;
     if (key === 'k11') return this.house.airshipK11;
     if (key === 'kei') return this.house.kei;
     if (key === 'armor') return this.house.armorCamper;
@@ -1010,6 +1064,19 @@ export class FirstPersonHouseExplorer {
   }
 
   cancelAutopilot(vehicleKey = null) {
+    if (vehicleKey === 'null_force' && this.house?.nullForce) {
+      const nf = this.house.nullForce;
+      if (nf.phase === 'HYPER_CRUISE') {
+        nf.selectedDest = null;
+        nf.queuedDest = null;
+        nf.phase = 'HOVER_SELECT';
+        nf.phaseTimer = 0;
+        nf.targetAscentY = nf.pose.y;
+        this._notifyStatus('null force 航行を停止し、現在地点上空で静止待機します', 'info');
+        this._notifyDriveHUD();
+      }
+      return;
+    }
     const hadAny = vehicleKey ? Boolean(this.autopilotRoutes[vehicleKey]) : Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
     if (vehicleKey) {
       if (this.autopilotRoutes[vehicleKey]) this.autopilotRoutes[vehicleKey] = null;
@@ -1033,7 +1100,9 @@ export class FirstPersonHouseExplorer {
   }
 
   setSelectedAutopilotVehicle(vehicleKey) {
-    this.selectedAutopilotVehicle = vehicleKey === 'k11' ? 'k11' : (vehicleKey === 'armor' ? 'armor' : 'camper');
+    this.selectedAutopilotVehicle = vehicleKey === 'null_force'
+      ? 'null_force'
+      : (vehicleKey === 'k11' ? 'k11' : (vehicleKey === 'armor' ? 'armor' : 'camper'));
     return this.selectedAutopilotVehicle;
   }
 
@@ -1070,6 +1139,9 @@ export class FirstPersonHouseExplorer {
   startCamperAutopilotTo(vehicleKey, goalX, goalZ, targetId = 'custom') {
     if (!this.terreno || !this.terreno.autopilot) return null;
     if (!Number.isFinite(goalX) || !Number.isFinite(goalZ)) return null;
+    if (vehicleKey === 'null_force') {
+      return this.selectNullForceCustomPoint(goalX, goalZ, targetId);
+    }
     if (vehicleKey === 'k11') {
       return this.startK11AutopilotTo(goalX, goalZ, targetId);
     }
@@ -1107,6 +1179,14 @@ export class FirstPersonHouseExplorer {
   }
 
   startCamperAutopilotToDynamic(vehicleKey, kind) {
+    if (vehicleKey === 'null_force') {
+      if (kind === 'home') return this.selectNullForceDestination('home');
+      if (kind === 'null_erea' || kind === 'k11') return this.selectNullForceDestination('null_erea');
+      if (kind === 'kei') return this.selectNullForceCustomPoint(this.house.kei.pose.cx, this.house.kei.pose.cz, '軽バン地点');
+      if (kind === 'camper') return this.selectNullForceCustomPoint(this.house.camper.pose.cx, this.house.camper.pose.cz, 'RV地点');
+      if (kind === 'armor') return this.selectNullForceCustomPoint(this.house.armorCamper.pose.cx, this.house.armorCamper.pose.cz, '装甲RV地点');
+      return null;
+    }
     if (vehicleKey === 'k11') {
       if (kind === 'home') return this.startK11AutopilotTo(1.5, -24.0, 'dyn_home');
       if (kind === 'null_erea' || kind === 'k11') return this.startK11AutopilotTo(NULL_EREA.originX, NULL_EREA.originZ, 'dyn_null');
@@ -1229,6 +1309,55 @@ export class FirstPersonHouseExplorer {
       return;
     }
     const veh = this._getVehicleObj(activeKey);
+    if (activeKey === 'null_force' && veh) {
+      const dest = veh.selectedDest || veh.queuedDest || veh.arrivedDest || null;
+      let remDistM = 0;
+      let etaSec = 0;
+      if (veh.phase === 'HYPER_CRUISE' && veh.selectedDest) {
+        remDistM = Math.hypot(veh.selectedDest.x - veh.pose.cx, veh.selectedDest.z - veh.pose.cz);
+        const effSpd = Math.max(35.0, veh.horizSpeedMs || 0, NULL_FORCE.flight.maxCruiseSpeedMs * 0.72);
+        etaSec = Math.max(1, Math.round(remDistM / effSpd + 3.5));
+      } else if (veh.phase === 'AUTO_ASCENT') {
+        const remY = Math.max(0, (veh.targetAscentY || 0) - (veh.pose.y || 0));
+        const effClimb = Math.max(14.0, Math.abs(veh.velY || 0), NULL_FORCE.flight.maxAscentSpeedMs * 0.85);
+        etaSec = Math.max(1, Math.round(remY / effClimb + 2.0));
+      }
+      const phaseLabels = {
+        PARKED: '待機中（着陸）',
+        BOARDING_SEAL: '超常フィールド起動',
+        AUTO_ASCENT: '自動上昇中 → 2,000m',
+        HOVER_SELECT: '上空 2,000m 静止待機',
+        HYPER_CRUISE: `超高速移動 → ${veh.selectedDest?.nameJp || '目的地'}`,
+        SCENIC_ARRIVAL: `絶景案内中：${veh.arrivedDest?.nameJp || '展望地点'}`,
+        DESCENDING_LAND: veh.autoDisembarkOnLand ? '自動着陸中（着陸後降機）' : '自動着陸中',
+      };
+      const displaySpeedKmh = veh.phase === 'AUTO_ASCENT' || veh.phase === 'DESCENDING_LAND'
+        ? Math.round(Math.hypot(veh.horizSpeedKmh || 0, veh.vertSpeedKmh || 0))
+        : Math.round(veh.horizSpeedKmh || Math.abs(veh.vertSpeedKmh || 0));
+      this.callbacks.onDriveChange(true, {
+        vehicle: 'null_force',
+        badge: 'null force',
+        phase: veh.phase,
+        phaseLabelJp: phaseLabels[veh.phase] || 'null force',
+        speedKmh: displaySpeedKmh,
+        horizSpeedKmh: Math.round(veh.horizSpeedKmh || 0),
+        vertSpeedKmh: Math.round(veh.vertSpeedKmh || 0),
+        altAgl: Math.round(veh.altitudeAGL || 0),
+        altAsl: Math.round(veh.altitudeASL || 0),
+        targetAltAgl: Math.round(NULL_FORCE.flight.autoAscentTargetAGL),
+        remDistM: Math.round(remDistM),
+        etaSec,
+        destNameJp: dest ? dest.nameJp : '',
+        queuedDestId: veh.queuedDest ? veh.queuedDest.id : null,
+        arrivedDest: veh.arrivedDest || null,
+        orbitEnabled: Boolean(veh.orbitEnabled),
+        autoDisembarkOnLand: Boolean(veh.autoDisembarkOnLand),
+        canAutopilot: false,
+        headlightsOn: false,
+        camMode: this.driveCamMode,
+      });
+      return;
+    }
     if (activeKey === 'k11') {
       const refuelCheck = this.isK11AtRefuelStation();
       const nearSilo = Math.hypot(veh.pose.cx - NULL_EREA.originX, veh.pose.cz - NULL_EREA.originZ) < 42.0;
@@ -1362,6 +1491,329 @@ export class FirstPersonHouseExplorer {
     this._notifyDriveHUD();
   }
 
+  _findSafeNullForceLandingSpot(prefX, prefZ) {
+    const cx0 = Math.max(TERRENO_WORLD.playMinX + 45, Math.min(TERRENO_WORLD.playMaxX - 45, prefX));
+    const cz0 = Math.max(TERRENO_WORLD.playMinZ + 45, Math.min(TERRENO_WORLD.playMaxZ - 45, prefZ));
+    if (!this.terreno) return { x: cx0, z: cz0, groundY: -0.35 };
+    const evalCandidate = (wx, wz) => {
+      const x = Math.max(TERRENO_WORLD.playMinX + 45, Math.min(TERRENO_WORLD.playMaxX - 45, wx));
+      const z = Math.max(TERRENO_WORLD.playMinZ + 45, Math.min(TERRENO_WORLD.playMaxZ - 45, wz));
+      const gy = this.terreno.getHeightAt(x, z);
+      const rv = evalMainRiver(z);
+      const inRiver = Boolean(rv && Math.abs(x - rv.x) < (rv.halfWidth || 16) * 1.25 && gy < rv.waterY + 0.6);
+      if (inRiver) return null;
+      const basins = this.terreno.geomorph?.geologyState?.emergentWaterBasins || [];
+      for (let i = 0; i < basins.length; i++) {
+        const b = basins[i];
+        if (!b) continue;
+        if (Math.abs(x - b.cx) < b.spanX * 0.55 && Math.abs(z - b.cz) < b.spanZ * 0.55 && gy < b.waterY + 0.4) {
+          return null;
+        }
+      }
+      const gE = this.terreno.getHeightAt(x + 2.5, z);
+      const gN = this.terreno.getHeightAt(x, z + 2.5);
+      const slope = Math.hypot(gE - gy, gN - gy) / 2.5;
+      return { x, z, groundY: gy, slope };
+    };
+
+    const direct = evalCandidate(cx0, cz0);
+    if (direct && direct.slope < 0.52) return direct;
+    let best = direct;
+    const radii = [18, 42, 85, 160, 280];
+    for (let ri = 0; ri < radii.length; ri++) {
+      const r = radii[ri];
+      for (let ai = 0; ai < 12; ai++) {
+        const ang = (ai / 12) * Math.PI * 2;
+        const cand = evalCandidate(cx0 + Math.cos(ang) * r, cz0 + Math.sin(ang) * r);
+        if (!cand) continue;
+        if (cand.slope < 0.42) return cand;
+        if (!best || cand.slope < best.slope) best = cand;
+      }
+    }
+    return best || { x: cx0, z: cz0, groundY: this.terreno.getHeightAt(cx0, cz0) };
+  }
+
+  toggleNullForce(force = null, opts = {}) {
+    const nf = this.house?.nullForce;
+    if (!nf) return;
+    const isAboard = this.drivingVehicle === 'null_force';
+    const next = force !== null ? Boolean(force) : !isAboard;
+    if (next && isAboard) return;
+    if (!next && !isAboard) return;
+
+    if (next) {
+      if (this.drivingVehicle && this.drivingVehicle !== 'null_force') {
+        this.toggleVehicleDrive(this.drivingVehicle, false);
+      }
+      this.audio.init();
+      this.drivingVehicle = 'null_force';
+      this.driveCamMode = 'cockpit'; // Seated inside the 2-person curved-window white cabin!
+      this.inElevator = false;
+      this.inExtElevator = false;
+      this.inNullElevator = false;
+      this.onNullLift = false;
+      this.activeFlight = null;
+      this.activeBuilding = 'null_force';
+      this.currentFloor = 1;
+      this.crouching = false;
+      this.jumpOffset = 0;
+      this.jumpVelY = 0;
+      this.playerVel.set(0, 0, 0);
+
+      const eyeW = this.nullForceLocalToWorld3D(
+        NULL_FORCE.cabin.eyeRel.x,
+        NULL_FORCE.cabin.eyeRel.y,
+        NULL_FORCE.cabin.eyeRel.z,
+      );
+      this.playerPos.set(eyeW.x, 0, eyeW.z);
+      this.floorY = eyeW.y - 1.24;
+      this.eyeHeight = 1.24;
+      this.targetEyeHeight = 1.24;
+      this.yaw = nf.pose.yaw || 0;
+      this.pitch = -0.02;
+
+      nf.autoDisembarkOnLand = false;
+      nf.orbitEnabled = false;
+      nf.landTarget = null;
+      const surfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : -0.35;
+      nf.altitudeAGL = Math.max(0, nf.pose.y - surfY);
+
+      if (this.audio.playNullForceChime) this.audio.playNullForceChime('board');
+
+      if (!opts.skipAutoAscent && (nf.phase === 'PARKED' || nf.phase === 'DESCENDING_LAND' || nf.altitudeAGL < 120.0)) {
+        nf.launchGroundY = surfY;
+        const maxLocalY = NULL_FORCE.flight.maxAltitudeASL - TERRENO_WORLD.baseElevationASL;
+        nf.targetAscentY = Math.min(maxLocalY, surfY + NULL_FORCE.flight.autoAscentTargetAGL);
+        nf.phase = 'BOARDING_SEAL';
+        nf.phaseTimer = 0;
+        nf.selectedDest = null;
+        nf.arrivedDest = null;
+        this._notifyStatus('null force 搭乗 — 上空 2,000m へ自動上昇開始（最大時速 100km）', 'ok');
+      } else if (nf.phase === 'HOVER_SELECT') {
+        if (this.callbacks.onNullForceSelectReady) {
+          this.callbacks.onNullForceSelectReady(this.getNullForceScenicLocations());
+        }
+      }
+      this._syncCameraFrustum();
+      this._notifyDriveHUD();
+      return;
+    }
+
+    // Disembarking: If still high in the air, initiate smooth automated landing first for safety!
+    const surfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : -0.35;
+    nf.altitudeAGL = Math.max(0, nf.pose.y - surfY);
+    if (!opts.forceInstant && nf.altitudeAGL > 2.6) {
+      this.commandNullForceLand(true);
+      return;
+    }
+
+    // Landed on ground -> safely step out beside the left flank of null force!
+    this.drivingVehicle = null;
+    this.activeBuilding = 'courtyard';
+    this.currentFloor = 1;
+    nf.phase = 'PARKED';
+    nf.velX = 0;
+    nf.velY = 0;
+    nf.velZ = 0;
+    nf.horizSpeedMs = 0;
+    nf.horizSpeedKmh = 0;
+    nf.vertSpeedKmh = 0;
+    nf.totalSpeedKmh = 0;
+    nf.autoDisembarkOnLand = false;
+    nf.orbitEnabled = false;
+    nf.pose.pitch = 0;
+    nf.pose.roll = 0;
+    nf.pose.y = surfY + NULL_FORCE.hull.hoverRestClearance;
+    nf.altitudeAGL = NULL_FORCE.hull.hoverRestClearance;
+    nf.syncTransform(0);
+
+    // Choose collision-free exterior exit point around the white ellipsoid
+    const exitOffsets = [
+      [-2.45, 0.40], [2.45, 0.40], [0.0, 3.10], [0.0, -3.10],
+      [-2.80, -1.20], [2.80, -1.20],
+    ];
+    let ex = nf.pose.cx - 2.45;
+    let ez = nf.pose.cz + 0.40;
+    const c = Math.cos(nf.pose.yaw || 0);
+    const s = Math.sin(nf.pose.yaw || 0);
+    for (let i = 0; i < exitOffsets.length; i++) {
+      const [ox, oz] = exitOffsets[i];
+      const wx = nf.pose.cx + ox * c + oz * s;
+      const wz = nf.pose.cz - ox * s + oz * c;
+      if (!this._collidesAt(wx, wz)) {
+        ex = wx;
+        ez = wz;
+        break;
+      }
+    }
+    const exitGY = this.terreno ? this.terreno.getHeightAt(ex, ez) : -0.35;
+    this.playerPos.set(ex, 0, ez);
+    this.floorY = exitGY;
+    this.eyeHeight = 1.56;
+    this.targetEyeHeight = 1.56;
+    this.playerVel.set(0, 0, 0);
+    this.yaw = Math.atan2(-(nf.pose.cx - ex), -(nf.pose.cz - ez));
+    this.pitch = -0.04;
+    if (this.audio.updateNullForceField) this.audio.updateNullForceField(false, 0);
+    if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
+    this._syncCameraFrustum();
+    this._notifyDriveHUD();
+    this._notifyStatus('null force から降機しました', 'info');
+  }
+
+  selectNullForceDestination(destOrId) {
+    const nf = this.house?.nullForce;
+    if (!nf) return null;
+    const locations = this.getNullForceScenicLocations();
+    const dest = typeof destOrId === 'string'
+      ? locations.find((l) => l.id === destOrId)
+      : destOrId;
+    if (!dest || !Number.isFinite(dest.x) || !Number.isFinite(dest.z)) return null;
+
+    this.audio.init();
+    nf.autoDisembarkOnLand = false;
+    nf.orbitEnabled = false;
+    nf.landTarget = null;
+
+    // If not aboard yet, board first so automatic 2,000m ascent runs and launches cleanly!
+    if (this.drivingVehicle !== 'null_force') {
+      this.toggleNullForce(true);
+    }
+
+    // If still ascending to 2,000m, queue the selected destination for automatic hyper-launch at 2,000m!
+    if (nf.phase === 'BOARDING_SEAL' || nf.phase === 'AUTO_ASCENT') {
+      nf.queuedDest = dest;
+      if (this.audio.playNullForceChime) this.audio.playNullForceChime('board');
+      this._notifyStatus(`目的地予約：${dest.nameJp} — 上空 2,000m 到達後、最大700km/hで発進します`, 'ok');
+      this._notifyDriveHUD();
+      return dest;
+    }
+
+    // Already at 2,000m hover or scenic arrival -> engage 700 km/h supernatural hyper-cruise immediately!
+    this._launchNullForceHyperCruise(dest);
+    return dest;
+  }
+
+  selectNullForceCustomPoint(wx, wz, label = 'マップ指定絶景地点') {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return null;
+    const clampedX = Math.max(TERRENO_WORLD.playMinX + 60, Math.min(TERRENO_WORLD.playMaxX - 60, wx));
+    const clampedZ = Math.max(TERRENO_WORLD.playMinZ + 60, Math.min(TERRENO_WORLD.playMaxZ - 60, wz));
+    const gy = this.terreno ? this.terreno.getHeightAt(clampedX, clampedZ) : 0;
+    const elevASL = Math.round(TERRENO_WORLD.baseElevationASL + gy);
+    const customDest = {
+      id: `custom_${Math.round(clampedX)}_${Math.round(clampedZ)}`,
+      code: 'PIN',
+      category: 'custom',
+      categoryJp: '任意地点',
+      nameJp: typeof label === 'string' && label !== 'custom' ? label : `指定地点 (EL ${elevASL >= 0 ? '+' : ''}${elevASL}m)`,
+      subtitleJp: `X ${Math.round(clampedX)}m / Z ${Math.round(clampedZ)}m`,
+      guideNoteJp: 'マップで指定されたロケーション上空へ超高速自動案内しました。',
+      x: clampedX,
+      z: clampedZ,
+      focusX: clampedX,
+      focusZ: clampedZ - 140,
+      viewAGL: 140,
+      landX: clampedX,
+      landZ: clampedZ,
+      elevASL,
+    };
+    return this.selectNullForceDestination(customDest);
+  }
+
+  _launchNullForceHyperCruise(dest) {
+    const nf = this.house?.nullForce;
+    if (!nf || !dest) return;
+    nf.selectedDest = dest;
+    nf.queuedDest = null;
+    nf.arrivedDest = null;
+    nf.orbitEnabled = false;
+    nf.autoDisembarkOnLand = false;
+    const curSurfY = this.terreno ? this.terreno.getHeightAt(nf.pose.cx, nf.pose.cz) : 0;
+    const destSurfY = this.terreno ? this.terreno.getHeightAt(dest.x, dest.z) : 0;
+    const distM = Math.hypot(dest.x - nf.pose.cx, dest.z - nf.pose.cz);
+    // Maintain high scenic cruise corridor (preserve 2,000m when launching from hover, or rise above ridges if short hop)
+    const minCorridor = Math.max(curSurfY, destSurfY) + (distM > 2500 ? 680.0 : 220.0);
+    nf.cruiseFloorY = Math.max(nf.pose.y, minCorridor);
+    nf.phase = 'HYPER_CRUISE';
+    nf.phaseTimer = 0;
+    if (this.audio.playNullForceChime) this.audio.playNullForceChime('warp_launch');
+    if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
+    this._notifyStatus(`null force 超高速発進 → ${dest.nameJp}（最大時速 700km）`, 'ok');
+    this._notifyDriveHUD();
+  }
+
+  commandNullForceLand(autoDisembark = false) {
+    const nf = this.house?.nullForce;
+    if (!nf) return;
+    const prefX = nf.arrivedDest?.landX ?? nf.pose.cx;
+    const prefZ = nf.arrivedDest?.landZ ?? nf.pose.cz;
+    const spot = this._findSafeNullForceLandingSpot(prefX, prefZ);
+    nf.landTarget = spot;
+    nf.selectedDest = null;
+    nf.queuedDest = null;
+    nf.orbitEnabled = false;
+    nf.autoDisembarkOnLand = Boolean(autoDisembark);
+    nf.phase = 'DESCENDING_LAND';
+    nf.phaseTimer = 0;
+    if (this.callbacks.onNullForceOverlayClose) this.callbacks.onNullForceOverlayClose();
+    this._notifyStatus(
+      autoDisembark ? '安全のため自動着陸します（着陸完了後に自動降機）' : 'null force 自動着陸シーケンス開始',
+      'info',
+    );
+    this._notifyDriveHUD();
+  }
+
+  toggleNullForceOrbit(force = null) {
+    const nf = this.house?.nullForce;
+    if (!nf) return false;
+    nf.orbitEnabled = force !== null ? Boolean(force) : !nf.orbitEnabled;
+    if (nf.orbitEnabled && nf.arrivedDest) {
+      const fx = nf.arrivedDest.focusX ?? nf.arrivedDest.x;
+      const fz = nf.arrivedDest.focusZ ?? nf.arrivedDest.z;
+      nf.orbitAngle = Math.atan2(nf.pose.cz - fz, nf.pose.cx - fx);
+      this._notifyStatus('絶景パノラマ周回モード ON', 'ok');
+    } else {
+      this._notifyStatus('絶景パノラマ周回モード OFF', 'info');
+    }
+    this._notifyDriveHUD();
+    return nf.orbitEnabled;
+  }
+
+  summonNullForceToPlayer() {
+    const nf = this.house?.nullForce;
+    if (!nf) return false;
+    if (this.drivingVehicle === 'null_force') {
+      this._notifyStatus('すでに null force に搭乗中です', 'info');
+      return true;
+    }
+    if (this.currentFloor < 1) {
+      this._notifyStatus('地上へ出てから null force を呼び出してください', 'warn');
+      return false;
+    }
+    this.audio.init();
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    const prefX = this.playerPos.x + fwdX * 7.5;
+    const prefZ = this.playerPos.z + fwdZ * 7.5;
+    const spot = this._findSafeNullForceLandingSpot(prefX, prefZ);
+    nf.phase = 'PARKED';
+    nf.velX = 0; nf.velY = 0; nf.velZ = 0;
+    nf.horizSpeedMs = 0; nf.horizSpeedKmh = 0; nf.vertSpeedKmh = 0; nf.totalSpeedKmh = 0;
+    nf.selectedDest = null; nf.queuedDest = null; nf.arrivedDest = null;
+    nf.pose.cx = spot.x;
+    nf.pose.cz = spot.z;
+    nf.pose.y = spot.groundY + NULL_FORCE.hull.hoverRestClearance;
+    nf.pose.yaw = _wrapAnglePi(Math.atan2(-(this.playerPos.x - spot.x), -(this.playerPos.z - spot.z)) + 0.55);
+    nf.pose.pitch = 0;
+    nf.pose.roll = 0;
+    nf.altitudeAGL = NULL_FORCE.hull.hoverRestClearance;
+    nf.altitudeASL = Math.round(TERRENO_WORLD.baseElevationASL + nf.pose.y);
+    nf.syncTransform(0);
+    if (this.audio.playNullForceChime) this.audio.playNullForceChime('ascent_ready');
+    this._notifyStatus('純白の飛行物体「null force」が静かに目前へ現れました', 'ok');
+    return true;
+  }
+
   _snapDoorVisualProgress(door) {
     if (!door || !door.pivot) return;
     if (door.kind === 'swing') door.pivot.rotation.y = door.openAngle * door.progress;
@@ -1493,6 +1945,9 @@ export class FirstPersonHouseExplorer {
   }
 
   toggleVehicleDrive(vehicleKey, force = null) {
+    if (vehicleKey === 'null_force' || (force === false && this.drivingVehicle === 'null_force') || (force === null && this.drivingVehicle === 'null_force' && !vehicleKey)) {
+      return this.toggleNullForce(force);
+    }
     if (vehicleKey === 'k11' || (force === false && this.drivingVehicle === 'k11') || (force === null && this.drivingVehicle === 'k11' && !vehicleKey)) {
       return this.toggleK11Pilot(force);
     }
@@ -1503,7 +1958,9 @@ export class FirstPersonHouseExplorer {
 
     // Cleanly exit any currently driven different vehicle before entering the target vehicle!
     if (next && this.drivingVehicle && this.drivingVehicle !== vehicleKey) {
-      if (this.drivingVehicle === 'k11') {
+      if (this.drivingVehicle === 'null_force') {
+        this.toggleNullForce(false, { forceInstant: true });
+      } else if (this.drivingVehicle === 'k11') {
         this.toggleK11Pilot(false);
       } else {
         const prevKey = this.drivingVehicle;
@@ -2137,6 +2594,19 @@ export class FirstPersonHouseExplorer {
           hw: AIRSHIP_K11.cabin.outerWidth * 0.5,
           hl: AIRSHIP_K11.cabin.outerLength * 0.5,
           yaw: p.yaw,
+        });
+      }
+    }
+    if (excludeKey !== 'null_force' && this.house.nullForce) {
+      const nf = this.house.nullForce;
+      if (nf.pose && (nf.altitudeAGL ?? 0) < 3.2) {
+        out.push({
+          key: 'null_force',
+          cx: nf.pose.cx,
+          cz: nf.pose.cz,
+          hw: NULL_FORCE.hull.rx,
+          hl: NULL_FORCE.hull.rz,
+          yaw: nf.pose.yaw || 0,
         });
       }
     }
@@ -3333,6 +3803,337 @@ export class FirstPersonHouseExplorer {
     };
   }
 
+  /**
+   * Paranormal High-Speed Scenic Craft "null force" Physics & Guidance Engine:
+   *  1. BOARDING_SEAL -> AUTO_ASCENT: Automatic vertical climb to 2,000 m AGL at max 100 km/h (27.78 m/s).
+   *  2. HOVER_SELECT: Silent zero-G hover at 2,000 m opening Major Scenic Locations selector.
+   *  3. HYPER_CRUISE: Supernatural rapid acceleration up to 700 km/h (194.44 m/s) with dynamic +4,000 m terrain clearance.
+   *  4. SCENIC_ARRIVAL: Smooth vista framing through the ~197° curved panoramic window + optional 360° scenic orbit.
+   *  5. DESCENDING_LAND: Automated safe dry-land touchdown (+ optional auto-disembark).
+   */
+  _stepNullForce(dt, elapsed) {
+    const nf = this.house?.nullForce;
+    if (!nf || !nf.pose || !Number.isFinite(dt) || dt <= 0) {
+      return { moved: false, totalDYaw: 0 };
+    }
+
+    const F = NULL_FORCE.flight;
+    const H = NULL_FORCE.hull;
+    const isAboard = this.drivingVehicle === 'null_force';
+    const prevX = nf.pose.cx;
+    const prevY = nf.pose.y;
+    const prevZ = nf.pose.cz;
+    const prevYaw = _wrapAnglePi(nf.pose.yaw || 0);
+    nf.pose.yaw = prevYaw;
+
+    const getSurfY = (wx, wz) => (this.terreno ? this.terreno.getHeightAt(wx, wz) : -0.35);
+    const surfY = getSurfY(nf.pose.cx, nf.pose.cz);
+    const maxLocalY = F.maxAltitudeASL - TERRENO_WORLD.baseElevationASL;
+
+    let desiredPitch = 0;
+    let desiredRoll = 0;
+    nf.phaseTimer = (nf.phaseTimer || 0) + dt;
+
+    // Gather subtle manual yaw nudge when hovering / sightseeing
+    let yawNudge = 0;
+    if (isAboard && !this.mapOpen && (nf.phase === 'HOVER_SELECT' || nf.phase === 'SCENIC_ARRIVAL' || nf.phase === 'AUTO_ASCENT')) {
+      if (this.keys.has('a') || this.keys.has('arrowleft')) yawNudge += 1;
+      if (this.keys.has('d') || this.keys.has('arrowright')) yawNudge -= 1;
+      if (Math.abs(this.virtualMove.x) > 0.12) yawNudge -= this.virtualMove.x;
+      yawNudge = Math.max(-1, Math.min(1, yawNudge));
+    }
+
+    if (nf.phase === 'PARKED') {
+      const restY = surfY + H.hoverRestClearance;
+      nf.pose.y += (restY - nf.pose.y) * Math.min(1, dt * 6.0);
+      nf.velX = 0;
+      nf.velY = 0;
+      nf.velZ = 0;
+      nf.horizSpeedMs = 0;
+    } else if (nf.phase === 'BOARDING_SEAL') {
+      const restY = surfY + H.hoverRestClearance + 0.18 * Math.min(1, nf.phaseTimer / Math.max(0.1, F.boardingSealSec));
+      nf.pose.y += (restY - nf.pose.y) * Math.min(1, dt * 5.0);
+      nf.velX = 0;
+      nf.velY = 0;
+      nf.velZ = 0;
+      nf.horizSpeedMs = 0;
+      if (nf.phaseTimer >= F.boardingSealSec) {
+        nf.phase = 'AUTO_ASCENT';
+        nf.phaseTimer = 0;
+        nf.launchGroundY = surfY;
+        nf.targetAscentY = Math.min(maxLocalY, surfY + F.autoAscentTargetAGL);
+        this._notifyDriveHUD();
+      }
+    } else if (nf.phase === 'AUTO_ASCENT') {
+      // Automatic silent vertical climb to 2,000 m AGL at strictly <= 100 km/h (27.7778 m/s)!
+      nf.targetAscentY = Math.min(maxLocalY, Math.max(nf.targetAscentY, surfY + F.autoAscentTargetAGL));
+      const remY = nf.targetAscentY - nf.pose.y;
+      const vBrake = Math.sqrt(2.0 * F.ascentBrakeDecelMs2 * Math.max(0, remY));
+      const targetVy = Math.min(F.maxAscentSpeedMs, vBrake);
+      const maxDeltaUp = F.ascentAccelMs2 * dt;
+      const maxDeltaDown = F.ascentBrakeDecelMs2 * 1.35 * dt;
+      const diffVy = targetVy - nf.velY;
+      nf.velY += Math.max(-maxDeltaDown, Math.min(maxDeltaUp, diffVy));
+      nf.velY = Math.max(0, Math.min(F.maxAscentSpeedMs, nf.velY));
+
+      nf.pose.y += nf.velY * dt;
+      nf.velX *= Math.exp(-6.0 * dt);
+      nf.velZ *= Math.exp(-6.0 * dt);
+      nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
+
+      if (Math.abs(yawNudge) > 0.01) {
+        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.72 * dt);
+      }
+      desiredPitch = 0.025 * Math.min(1, nf.velY / F.maxAscentSpeedMs);
+
+      if (remY <= 0.85 && nf.velY < 1.5) {
+        nf.pose.y = nf.targetAscentY;
+        nf.velY = 0;
+        if (this.audio.playNullForceChime) this.audio.playNullForceChime('ascent_ready');
+        if (nf.queuedDest) {
+          const qd = nf.queuedDest;
+          nf.queuedDest = null;
+          this._launchNullForceHyperCruise(qd);
+        } else {
+          nf.phase = 'HOVER_SELECT';
+          nf.phaseTimer = 0;
+          this._notifyStatus('上空 2,000m 到達 — 行きたい絶景ロケーションを選択してください', 'ok');
+          if (this.callbacks.onNullForceSelectReady) {
+            this.callbacks.onNullForceSelectReady(this.getNullForceScenicLocations());
+          }
+          this._notifyDriveHUD();
+        }
+      }
+    } else if (nf.phase === 'HOVER_SELECT') {
+      const targetY = Math.min(maxLocalY, Math.max(nf.targetAscentY || (surfY + F.autoAscentTargetAGL), surfY + F.minAltitudeAGLHover));
+      const dy = targetY - nf.pose.y;
+      nf.velY = Math.max(-12.0, Math.min(12.0, dy * 1.4));
+      nf.pose.y += nf.velY * dt;
+      nf.velX *= Math.exp(-6.0 * dt);
+      nf.velZ *= Math.exp(-6.0 * dt);
+      nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
+      if (Math.abs(yawNudge) > 0.01) {
+        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.85 * dt);
+      }
+    } else if (nf.phase === 'HYPER_CRUISE') {
+      const dest = nf.selectedDest;
+      if (!dest) {
+        nf.phase = 'HOVER_SELECT';
+        nf.phaseTimer = 0;
+      } else {
+        const dx = dest.x - nf.pose.cx;
+        const dz = dest.z - nf.pose.cz;
+        const dist = Math.hypot(dx, dz);
+        const targetYaw = dist > 2.0 ? Math.atan2(-dx, -dz) : nf.pose.yaw;
+        const yawDiff = _wrapAnglePi(targetYaw - nf.pose.yaw);
+        const maxYawStep = 2.45 * dt;
+        const yawStep = Math.max(-maxYawStep, Math.min(maxYawStep, yawDiff * Math.min(1, dt * 4.5)));
+        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawStep);
+
+        // Supernatural Hyper-Acceleration up to strictly 700.0 km/h (194.4444 m/s)!
+        const alignScale = 0.28 + 0.72 * Math.max(0, Math.cos(yawDiff));
+        const vBrake = Math.sqrt(2.0 * F.cruiseBrakeDecelMs2 * Math.max(0, dist));
+        const targetHoriz = Math.min(F.maxCruiseSpeedMs, vBrake) * alignScale;
+        const accelBoost = 0.55 + 0.45 * Math.min(1, nf.phaseTimer / 1.4);
+        const maxAccelStep = F.cruiseAccelMs2 * accelBoost * dt;
+        const maxDecelStep = F.cruiseBrakeDecelMs2 * 1.45 * dt;
+        const diffSpd = targetHoriz - nf.horizSpeedMs;
+        nf.horizSpeedMs += Math.max(-maxDecelStep, Math.min(maxAccelStep, diffSpd));
+        nf.horizSpeedMs = Math.max(0, Math.min(F.maxCruiseSpeedMs, nf.horizSpeedMs));
+
+        if (dist > 0.05) {
+          const ux = dx / dist;
+          const uz = dz / dist;
+          const stepDist = Math.min(dist, nf.horizSpeedMs * dt);
+          nf.pose.cx += ux * stepDist;
+          nf.pose.cz += uz * stepDist;
+          nf.velX = ux * nf.horizSpeedMs;
+          nf.velZ = uz * nf.horizSpeedMs;
+
+          // Dynamic +4,000m Mountain Peak Terrain Clearance Corridor!
+          let maxAheadSurf = surfY;
+          const lookDists = [280, 750, 1450, 2300];
+          for (let i = 0; i < lookDists.length; i++) {
+            const ld = Math.min(dist, lookDists[i]);
+            if (ld < 40) continue;
+            const sy = getSurfY(nf.pose.cx + ux * ld, nf.pose.cz + uz * ld);
+            if (sy > maxAheadSurf) maxAheadSurf = sy;
+          }
+          const destSurfY = getSurfY(dest.x, dest.z);
+          const destViewY = dest.autoLandOnArrival
+            ? (destSurfY + H.hoverRestClearance + 22.0)
+            : (destSurfY + Math.max(40.0, dest.viewAGL || 150.0));
+
+          const approachSpan = 2400.0;
+          const tAppRaw = Math.max(0, Math.min(1, dist / approachSpan));
+          const tApp = tAppRaw * tAppRaw * (3.0 - 2.0 * tAppRaw);
+          const highCruiseY = Math.min(maxLocalY, Math.max(nf.cruiseFloorY || (surfY + 1200.0), maxAheadSurf + F.minTerrainClearanceCruiseM));
+          const minSafeY = Math.max(surfY + 38.0, (dist > 550 ? maxAheadSurf + 95.0 : destViewY));
+          const desiredY = Math.min(maxLocalY, Math.max(minSafeY, destViewY + (highCruiseY - destViewY) * tApp));
+          const dy = desiredY - nf.pose.y;
+          const targetVy = Math.max(-55.0, Math.min(55.0, dy * 0.95));
+          nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 3.8);
+          nf.pose.y += nf.velY * dt;
+        }
+
+        const speedRatio = nf.horizSpeedMs / F.maxCruiseSpeedMs;
+        desiredRoll = Math.max(-0.16, Math.min(0.16, (yawStep / Math.max(dt, 0.001)) * 0.14 * (0.25 + speedRatio * 0.75)));
+        desiredPitch = Math.max(-0.08, Math.min(0.08, -speedRatio * 0.045 + nf.velY * 0.0018));
+
+        // Clamp strictly within playable world bounds
+        nf.pose.cx = Math.max(TERRENO_WORLD.playMinX + 45, Math.min(TERRENO_WORLD.playMaxX - 45, nf.pose.cx));
+        nf.pose.cz = Math.max(TERRENO_WORLD.playMinZ + 45, Math.min(TERRENO_WORLD.playMaxZ - 45, nf.pose.cz));
+
+        if (dist < 14.0 && nf.horizSpeedMs < 16.0) {
+          nf.pose.cx = dest.x;
+          nf.pose.cz = dest.z;
+          nf.velX = 0;
+          nf.velZ = 0;
+          nf.horizSpeedMs = 0;
+          nf.arrivedDest = dest;
+          nf.selectedDest = null;
+
+          if (dest.autoLandOnArrival) {
+            this.commandNullForceLand(false);
+          } else {
+            nf.phase = 'SCENIC_ARRIVAL';
+            nf.phaseTimer = 0;
+            if (this.audio.playNullForceChime) this.audio.playNullForceChime('arrive');
+            this._notifyStatus(`絶景ロケーション到着：${dest.nameJp}`, 'ok');
+            if (this.callbacks.onNullForceArrival) {
+              this.callbacks.onNullForceArrival(dest);
+            }
+            this._notifyDriveHUD();
+          }
+        }
+      }
+    } else if (nf.phase === 'SCENIC_ARRIVAL') {
+      const dest = nf.arrivedDest;
+      const baseSurf = dest ? getSurfY(dest.x, dest.z) : surfY;
+      const targetViewY = Math.min(maxLocalY, Math.max(surfY + 28.0, baseSurf + (dest?.viewAGL || 140.0)));
+      const dy = targetViewY - nf.pose.y;
+      nf.velY = Math.max(-18.0, Math.min(18.0, dy * 1.25));
+      nf.pose.y += nf.velY * dt;
+
+      if (dest && nf.orbitEnabled) {
+        const fx = dest.focusX ?? dest.x;
+        const fz = dest.focusZ ?? dest.z;
+        const orbitR = Math.max(95.0, Math.min(280.0, Math.hypot((dest.x ?? fx) - fx, (dest.z ?? fz) - fz) || F.orbitRadiusM));
+        nf.orbitAngle = (nf.orbitAngle || 0) + F.orbitAngularSpeed * dt;
+        const ox = fx + Math.cos(nf.orbitAngle) * orbitR;
+        const oz = fz + Math.sin(nf.orbitAngle) * orbitR;
+        nf.velX = (ox - nf.pose.cx) * 1.2;
+        nf.velZ = (oz - nf.pose.cz) * 1.2;
+        nf.pose.cx += nf.velX * dt;
+        nf.pose.cz += nf.velZ * dt;
+        nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
+        const lookYaw = Math.atan2(-(fx - nf.pose.cx), -(fz - nf.pose.cz));
+        const yDiff = _wrapAnglePi(lookYaw - nf.pose.yaw);
+        nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yDiff * Math.min(1, dt * 2.2));
+      } else {
+        nf.velX *= Math.exp(-5.0 * dt);
+        nf.velZ *= Math.exp(-5.0 * dt);
+        nf.horizSpeedMs = Math.hypot(nf.velX, nf.velZ);
+        if (Math.abs(yawNudge) > 0.01) {
+          nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yawNudge * 0.85 * dt);
+        } else if (dest && nf.phaseTimer < 3.5 && Number.isFinite(dest.focusX) && Number.isFinite(dest.focusZ)) {
+          // Smoothly frame the scenic focal point right through the curved panoramic window on arrival!
+          const focusYaw = Math.atan2(-(dest.focusX - nf.pose.cx), -(dest.focusZ - nf.pose.cz));
+          const yDiff = _wrapAnglePi(focusYaw - nf.pose.yaw);
+          nf.pose.yaw = _wrapAnglePi(nf.pose.yaw + yDiff * Math.min(1, dt * 2.4));
+        }
+      }
+    } else if (nf.phase === 'DESCENDING_LAND') {
+      const spot = nf.landTarget || this._findSafeNullForceLandingSpot(nf.pose.cx, nf.pose.cz);
+      nf.landTarget = spot;
+      const dx = spot.x - nf.pose.cx;
+      const dz = spot.z - nf.pose.cz;
+      const distH = Math.hypot(dx, dz);
+      if (distH > 0.25) {
+        const horizSpd = Math.min(42.0, Math.max(2.5, distH * 0.85));
+        const step = Math.min(distH, horizSpd * dt);
+        nf.velX = (dx / distH) * horizSpd;
+        nf.velZ = (dz / distH) * horizSpd;
+        nf.pose.cx += (dx / distH) * step;
+        nf.pose.cz += (dz / distH) * step;
+        nf.horizSpeedMs = horizSpd;
+      } else {
+        nf.velX = 0;
+        nf.velZ = 0;
+        nf.horizSpeedMs = 0;
+      }
+
+      const groundHere = getSurfY(nf.pose.cx, nf.pose.cz);
+      const targetY = (distH > 12.0 ? Math.max(groundHere + 18.0, spot.groundY + 18.0) : (spot.groundY + H.hoverRestClearance));
+      const remDown = nf.pose.y - targetY;
+      if (remDown > 0.05) {
+        const vBrake = Math.sqrt(2.0 * F.descentBrakeDecelMs2 * remDown);
+        const targetVy = -Math.min(F.maxDescentSpeedMs, Math.max(1.2, vBrake));
+        nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 4.5);
+      } else {
+        nf.velY = (targetY - nf.pose.y) * 4.0;
+      }
+      nf.pose.y += nf.velY * dt;
+      if (nf.pose.y < groundHere + H.hoverRestClearance) {
+        nf.pose.y = groundHere + H.hoverRestClearance;
+        nf.velY = 0;
+      }
+
+      if (distH < 1.5 && Math.abs(nf.pose.y - (spot.groundY + H.hoverRestClearance)) < 0.35) {
+        nf.pose.cx = spot.x;
+        nf.pose.cz = spot.z;
+        nf.pose.y = spot.groundY + H.hoverRestClearance;
+        nf.velX = 0; nf.velY = 0; nf.velZ = 0;
+        nf.horizSpeedMs = 0;
+        nf.phase = 'PARKED';
+        nf.phaseTimer = 0;
+        nf.landTarget = null;
+        if (this.audio.playNullForceChime) this.audio.playNullForceChime('land');
+        if (nf.autoDisembarkOnLand && isAboard) {
+          this.toggleNullForce(false, { forceInstant: true });
+          return { moved: true, totalDYaw: _wrapAnglePi(nf.pose.yaw - prevYaw) };
+        }
+        this._notifyStatus('null force 着陸完了 — 「降機」で外へ出られます', 'ok');
+        this._notifyDriveHUD();
+      }
+    }
+
+    // Smooth inertial-dampened attitude attitude interpolation
+    nf.pose.pitch = (nf.pose.pitch || 0) + (desiredPitch - (nf.pose.pitch || 0)) * Math.min(1, dt * 4.5);
+    nf.pose.roll = (nf.pose.roll || 0) + (desiredRoll - (nf.pose.roll || 0)) * Math.min(1, dt * 4.5);
+
+    const newSurfY = getSurfY(nf.pose.cx, nf.pose.cz);
+    nf.altitudeAGL = Math.max(0, nf.pose.y - newSurfY);
+    nf.altitudeASL = Math.round(TERRENO_WORLD.baseElevationASL + nf.pose.y);
+    nf.horizSpeedKmh = nf.horizSpeedMs * 3.6;
+    nf.vertSpeedKmh = nf.velY * 3.6;
+    nf.totalSpeedKmh = Math.hypot(nf.horizSpeedKmh, nf.vertSpeedKmh);
+
+    const playerDist = Math.hypot(this.playerPos.x - nf.pose.cx, this.playerPos.z - nf.pose.cz);
+    nf.updateVisuals(dt, elapsed, {
+      phase: nf.phase,
+      speedKmh: nf.horizSpeedKmh,
+      vertSpeedKmh: nf.vertSpeedKmh,
+      altitudeAGL: nf.altitudeAGL,
+      isInsideView: isAboard && this.driveCamMode === 'cockpit',
+      playerDist,
+    });
+
+    // Subtle alien anti-gravity proximity hum when standing near parked null force on foot
+    if (!isAboard && this.audio.updateNullForceField) {
+      if (playerDist < 14.0 && this.currentFloor >= 1) {
+        const prox = Math.pow(Math.max(0, 1.0 - playerDist / 14.0), 2.0) * 0.45;
+        this.audio.updateNullForceField(true, 0, { phase: nf.phase, vertSpeedKmh: 0, proximity: prox });
+      } else {
+        this.audio.updateNullForceField(false, 0);
+      }
+    }
+
+    const dYawDelta = _wrapAnglePi(nf.pose.yaw - prevYaw);
+    const moved = Math.abs(nf.pose.cx - prevX) + Math.abs(nf.pose.y - prevY) + Math.abs(nf.pose.cz - prevZ) > 0.0001 || Math.abs(dYawDelta) > 0.00001;
+    return { moved, totalDYaw: dYawDelta };
+  }
+
   _updateAllVehicles(dt, elapsed = 0) {
     if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
     if (this.vehicleBlockedTimer > 0) this.vehicleBlockedTimer -= dt;
@@ -3363,8 +4164,9 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    // Step Flagship Airship K-11!
+    // Step Flagship Airship K-11 & Paranormal Craft "null force"!
     const k11Res = this._stepAirshipK11(dt, elapsed);
+    const nfRes = this._stepNullForce(dt, elapsed);
 
     const hasMotion = (v) => Boolean(
       v && (
@@ -3379,13 +4181,13 @@ export class FirstPersonHouseExplorer {
       ),
     );
     const toStep = new Set();
-    if (this.drivingVehicle && this.drivingVehicle !== 'k11') toStep.add(this.drivingVehicle);
+    if (this.drivingVehicle && this.drivingVehicle !== 'k11' && this.drivingVehicle !== 'null_force') toStep.add(this.drivingVehicle);
     if (this.autopilotRoutes.camper || hasMotion(this.house.camper)) toStep.add('camper');
     if (this.autopilotRoutes.armor || hasMotion(this.house.armorCamper)) toStep.add('armor');
     if (hasMotion(this.house.kei)) toStep.add('kei');
 
     let playerDriveResult = null;
-    const stepResults = { k11: k11Res };
+    const stepResults = { k11: k11Res, null_force: nfRes };
     for (const key of toStep) {
       const isDriven = this.drivingVehicle === key;
       const res = this._stepVehiclePhysics(key, dt, isDriven);
@@ -3474,8 +4276,30 @@ export class FirstPersonHouseExplorer {
     }
     this._prevRiderAutoEngine = riderAutoEngineOn;
 
-    // Update seated K-11 Captain Pose, Airship Audio & Flight HUD!
-    if (this.drivingVehicle === 'k11') {
+    // Update seated "null force" Passenger Pose inside the 2-Person Curved-Window Cabin, Alien Field Audio & HUD!
+    if (this.drivingVehicle === 'null_force' && this.house.nullForce) {
+      const nf = this.house.nullForce;
+      if (Math.abs(nfRes.totalDYaw) > 0.00001) this.yaw += nfRes.totalDYaw;
+      const eyeW = this.nullForceLocalToWorld3D(
+        NULL_FORCE.cabin.eyeRel.x,
+        NULL_FORCE.cabin.eyeRel.y,
+        NULL_FORCE.cabin.eyeRel.z,
+      );
+      this.playerPos.set(eyeW.x, 0, eyeW.z);
+      this.floorY = eyeW.y - 1.24;
+      this.currentFloor = 1;
+      this.activeBuilding = 'null_force';
+      this.eyeHeight = 1.24;
+      this.bobAmount *= Math.exp(-12.0 * dt);
+      if (this.audio.updateNullForceField) {
+        this.audio.updateNullForceField(true, nf.horizSpeedKmh || 0, {
+          phase: nf.phase,
+          vertSpeedKmh: nf.vertSpeedKmh || 0,
+          proximity: 1.0,
+        });
+      }
+      this._notifyDriveHUD();
+    } else if (this.drivingVehicle === 'k11') {
       const k11 = this.house.airshipK11;
       if (Math.abs(k11Res.totalDYaw) > 0.00001) this.yaw += k11Res.totalDYaw;
       const seatW = vehicleLocalToWorld3D(
@@ -3976,6 +4800,9 @@ export class FirstPersonHouseExplorer {
     syncNearVeh(this.house.camper, 'camper', 14.0);
     syncNearVeh(this.house.kei, 'kei', 10.0);
     syncNearVeh(this.house.towContainer, 'container', 14.0);
+    const nf = this.house.nullForce;
+    const nearNf = Boolean(nf && nf.pose && Math.hypot(px - nf.pose.cx, pz - nf.pose.cz) < 10.0 && (nf.altitudeAGL ?? 0) < 3.5);
+    if (nf && nearNf) nf.root.updateMatrixWorld(true);
 
     const targets = [
       ...this.house.interactiveProps
@@ -3988,7 +4815,8 @@ export class FirstPersonHouseExplorer {
           || (p.isNullSiloBtn && (p.floor === this.currentFloor))
           || (p.isK11RefuelBtn && (p.floor === this.currentFloor))
           || (p.isK11Prop && this.activeBuilding === 'k11')
-          || p.floor === this.currentFloor
+          || (p.isNullForceProp && nearNf && this.currentFloor === 1)
+          || (!p.isNullForceProp && p.floor === this.currentFloor)
         ))
         .map((p) => p.mesh),
       ...(includeDoors
@@ -3999,7 +4827,7 @@ export class FirstPersonHouseExplorer {
         : []),
     ];
     this.raycaster.setFromCamera(ndc, this.camera);
-    this.raycaster.far = 3.6;
+    this.raycaster.far = nearNf ? 4.8 : 3.6;
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
     const hit0 = hits[0];
@@ -4011,9 +4839,10 @@ export class FirstPersonHouseExplorer {
         const pid = String(prop.id || '');
         if (pid === 'camper_drive' || pid === 'kei_drive' || pid === 'armor_drive') shortPrompt = '運転';
         else if (pid === 'k11_pilot') shortPrompt = 'K-11 操縦';
+        else if (pid === 'null_force_board') shortPrompt = 'null force に搭乗';
         else if (
           prop.isK11Prop || prop.isNullSiloBtn || prop.isK11RefuelBtn
-          || prop.isNullElevatorBtn || prop.isNullElevatorCall
+          || prop.isNullElevatorBtn || prop.isNullElevatorCall || prop.isNullForceProp
           || pid === 'armor_shutter' || pid === 'armor_hitch' || pid === 'armor_hitch_cab'
           || pid.startsWith('b30') || pid.startsWith('b31') || pid.startsWith('lab_')
         ) {
@@ -4049,6 +4878,8 @@ export class FirstPersonHouseExplorer {
         this.toggleVehicleDrive('armor');
       } else if (pid === 'k11_pilot') {
         this.toggleK11Pilot(true);
+      } else if (pid === 'null_force_board') {
+        this.toggleNullForce(true);
       } else if (pid === 'k11_btn_silo' || hit.item.isNullSiloBtn) {
         this.toggleNullSilo();
       } else if (pid === 'k11_btn_call_rv') {
@@ -4901,6 +5732,15 @@ export class FirstPersonHouseExplorer {
             }
           }
         }
+        // Paranormal Craft "null force" smooth elliptical hull collision when hovering near ground!
+        if (this.house.nullForce && (this.house.nullForce.altitudeAGL ?? 0) < 2.2 && this.drivingVehicle !== 'null_force') {
+          const nfl = this.worldToNullForceLocal(x, z);
+          const rxCol = NULL_FORCE.hull.rx + r;
+          const rzCol = NULL_FORCE.hull.rz + r;
+          if ((nfl.lx * nfl.lx) / (rxCol * rxCol) + (nfl.lz * nfl.lz) / (rzCol * rzCol) < 1.0) {
+            return true;
+          }
+        }
         // Strict Movable Giant Camper 1F collision
         const cl = this.worldToCamperLocal(x, z);
         if (cl.lx >= -r - 0.16 && cl.lx <= CAMPER.width + r + 0.16 && cl.lz >= -r - 0.18 && cl.lz <= CAMPER.length + r + 0.18) {
@@ -5661,23 +6501,38 @@ export class FirstPersonHouseExplorer {
       const veh = this._getVehicleObj(key);
       const vp = veh.pose;
       if (this.driveCamMode === 'hood') {
-        // Panoramic forward view mounted right ahead of top windshield / K-11 composite nosecone via exact 6-DOF 3D transform!
-        const spec = key === 'k11'
-          ? { w: AIRSHIP_K11.cabin.outerWidth, l: AIRSHIP_K11.cabin.outerLength, ly: 3.2, lz: AIRSHIP_K11.cabin.outerLength * 0.5 - 17.38 }
-          : (key === 'armor'
-            ? { w: ARMOR_CAMPER.width, l: ARMOR_CAMPER.length, ly: 3.25, lz: -0.18 }
-            : (key === 'kei'
-              ? { w: KEI.width, l: KEI.length, ly: 1.56, lz: -0.18 }
-              : { w: CAMPER.width, l: CAMPER.length, ly: 2.38, lz: -0.18 }));
-        const w3 = vehicleLocalToWorld3D(vp, spec.w, spec.l, spec.w * 0.5, spec.ly, spec.lz);
-        this.camera.position.set(w3.x, w3.y, w3.z);
-        _euler.set(this.pitch - 0.04, this.yaw, 0, 'YXZ');
-        this.camera.quaternion.setFromEuler(_euler);
+        if (key === 'null_force') {
+          const w3 = this.nullForceLocalToWorld3D(
+            NULL_FORCE.cabin.hoodCamRel.x,
+            NULL_FORCE.cabin.hoodCamRel.y,
+            NULL_FORCE.cabin.hoodCamRel.z,
+          );
+          this.camera.position.set(w3.x, w3.y, w3.z);
+          _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+        } else {
+          // Panoramic forward view mounted right ahead of top windshield / K-11 composite nosecone via exact 6-DOF 3D transform!
+          const spec = key === 'k11'
+            ? { w: AIRSHIP_K11.cabin.outerWidth, l: AIRSHIP_K11.cabin.outerLength, ly: 3.2, lz: AIRSHIP_K11.cabin.outerLength * 0.5 - 17.38 }
+            : (key === 'armor'
+              ? { w: ARMOR_CAMPER.width, l: ARMOR_CAMPER.length, ly: 3.25, lz: -0.18 }
+              : (key === 'kei'
+                ? { w: KEI.width, l: KEI.length, ly: 1.56, lz: -0.18 }
+                : { w: CAMPER.width, l: CAMPER.length, ly: 2.38, lz: -0.18 }));
+          const w3 = vehicleLocalToWorld3D(vp, spec.w, spec.l, spec.w * 0.5, spec.ly, spec.lz);
+          this.camera.position.set(w3.x, w3.y, w3.z);
+          _euler.set(this.pitch - 0.04, this.yaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(_euler);
+        }
       } else {
-        // Elevated wide chase camera following behind vehicle / K-11 airship, respecting user orbit look!
+        // Elevated wide chase camera following behind vehicle / K-11 airship / null force, respecting user orbit look!
         const k11InSilo = key === 'k11' && veh.dockedInSilo && this.house.nullErea && this.house.nullErea.silo.liftProgress < 0.72;
-        const chaseDist = key === 'k11' ? (k11InSilo ? 19.5 : 38.0) : (key === 'armor' ? 15.8 : (key === 'kei' ? 5.6 : 9.6));
-        const chaseH = key === 'k11' ? (k11InSilo ? 8.5 : 14.5) : (key === 'armor' ? 5.8 : (key === 'kei' ? 2.7 : 4.2));
+        const chaseDist = key === 'null_force'
+          ? 8.8
+          : (key === 'k11' ? (k11InSilo ? 19.5 : 38.0) : (key === 'armor' ? 15.8 : (key === 'kei' ? 5.6 : 9.6)));
+        const chaseH = key === 'null_force'
+          ? 2.85
+          : (key === 'k11' ? (k11InSilo ? 8.5 : 14.5) : (key === 'armor' ? 5.8 : (key === 'kei' ? 2.7 : 4.2)));
         const lookBackX = Math.sin(this.yaw);
         const lookBackZ = Math.cos(this.yaw);
         let cx = vp.cx + lookBackX * chaseDist;
@@ -5693,12 +6548,26 @@ export class FirstPersonHouseExplorer {
           if (cy < groundAtCam + 1.15) cy = groundAtCam + 1.15;
         }
         this.camera.position.set(cx, cy, cz);
-        _euler.set(Math.max(-0.55, Math.min(0.35, this.pitch - 0.18)), this.yaw, 0, 'YXZ');
+        _euler.set(Math.max(-0.55, Math.min(0.35, this.pitch - (key === 'null_force' ? 0.14 : 0.18))), this.yaw, 0, 'YXZ');
         this.camera.quaternion.setFromEuler(_euler);
       }
       if (this.flashlightTarget) {
         this.flashlightTarget.position.set(0, -0.08, -6.0);
       }
+      this.camera.updateMatrixWorld(true);
+      return;
+    }
+
+    if (this.drivingVehicle === 'null_force' && this.house?.nullForce) {
+      // Zero-G crisp seated view inside the 2-person white curved-window cabin!
+      const eyeW = this.nullForceLocalToWorld3D(
+        NULL_FORCE.cabin.eyeRel.x,
+        NULL_FORCE.cabin.eyeRel.y,
+        NULL_FORCE.cabin.eyeRel.z,
+      );
+      this.camera.position.set(eyeW.x, eyeW.y, eyeW.z);
+      _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(_euler);
       this.camera.updateMatrixWorld(true);
       return;
     }
@@ -5972,6 +6841,8 @@ export class FirstPersonHouseExplorer {
     const distNull = Math.hypot(cx - NULL_EREA.originX, cz - NULL_EREA.originZ);
     const k11Pose = this.house.airshipK11?.pose;
     const distK11 = k11Pose ? Math.hypot(cx - k11Pose.cx, cz - k11Pose.cz) : 99999;
+    const nfPose = this.house.nullForce?.pose;
+    const distNf = nfPose ? Math.hypot(cx - nfPose.cx, cz - nfPose.cz) : 99999;
 
     // Hierarchical Group-Level Frustum Culling (7 sphere tests skip 800+ behind-camera child meshes!)
     let frust = null;
@@ -6007,6 +6878,12 @@ export class FirstPersonHouseExplorer {
     setZoneVis(this.house.village?.root, distVillage < 550.0 || this.activeBuilding === 'village');
     setZoneVis(this.house.nullErea?.root, distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift);
     setZoneVis(this.house.airshipK11?.root, distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11');
+    setZoneVis(this.house.nullForce?.root, distNf < 1800.0 || this.activeBuilding === 'null_force' || this.drivingVehicle === 'null_force');
+    if (this.house.nullForce?.cabinLight) {
+      const litNf = this.drivingVehicle === 'null_force' || distNf < 12.0;
+      this.house.nullForce.cabinLight.visible = litNf;
+      this.house.nullForce.cabinLight.intensity = litNf ? (this.drivingVehicle === 'null_force' ? 1.15 : 0.72) : 0.0;
+    }
     if (this.house.camper?.root) {
       const p = this.house.camper.pose;
       const py = this.house.camper.root.position.y + 1.8;
@@ -6302,6 +7179,7 @@ export class FirstPersonHouseExplorer {
         this.moonLight.target.updateMatrixWorld();
         if (this.terreno.storm?.group?.visible) this.terreno.storm.group.updateMatrixWorld(true);
         if (this.house.airshipK11?.root?.visible) this.house.airshipK11.root.updateMatrixWorld(true);
+        if (this.house.nullForce?.root?.visible) this.house.nullForce.root.updateMatrixWorld(true);
         if (this.house.nullErea?.root?.visible) this.house.nullErea.root.updateMatrixWorld(true);
         if (this.house.extElevator?.root?.visible) this.house.extElevator.root.updateMatrixWorld(true);
         if (this.house.elevator?.root?.visible) this.house.elevator.root.updateMatrixWorld(true);
@@ -6453,6 +7331,9 @@ export class FirstPersonHouseExplorer {
     } else if (this.currentFloor <= 0) {
       this.audio.updateOcclusion(0.015);
       acousticZone = this.currentFloor === -2 ? 'stone_bath' : (this.currentFloor === -3 ? 'basement_lab' : 'wood_room');
+    } else if (this.activeBuilding === 'null_force') {
+      this.audio.updateOcclusion(0.08);
+      acousticZone = 'airship_cabin';
     } else if (this.activeBuilding === 'k11') {
       const hatchOpen = doorOpenMap['DK11-W'] || doorOpenMap['DK11-R'];
       this.audio.updateOcclusion(hatchOpen ? 0.56 : 0.18);
@@ -6621,6 +7502,18 @@ export class FirstPersonHouseExplorer {
       else if (st.phase === 'RUNNING') msg = `リアルELV 昇降中 (${st.speedMs.toFixed(1)}m/s → ${targetCode} / ${st.cabY.toFixed(1)}m)`;
       else if (st.phase === 'RELEVELING') msg = `精密微速着床中 (${targetCode} レベリング)`;
       return { id: 'elevator_cab', code: 'ELV-1', floor: this.currentFloor, building: 'main', nameJp: msg };
+    }
+    if (this.drivingVehicle === 'null_force' && this.house.nullForce) {
+      const nf = this.house.nullForce;
+      const kmh = Math.round(nf.totalSpeedKmh || 0);
+      const alt = Math.round(nf.altitudeAGL || 0);
+      return {
+        id: 'null_force_aboard',
+        code: 'NF',
+        floor: 1,
+        building: 'null_force',
+        nameJp: `null force 搭乗中 (${kmh}km/h・高度${alt}m)`,
+      };
     }
     if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
       const k11 = this.house.airshipK11;
@@ -6995,6 +7888,11 @@ export class FirstPersonHouseExplorer {
         }
 
         const storm = this.terreno ? this.terreno.storm : null;
+        const nfObj = this.house.nullForce;
+        const nfActiveDest = nfObj && (nfObj.selectedDest || nfObj.queuedDest);
+        const nfRoutePts = (nfObj && nfObj.pose && nfActiveDest)
+          ? [[nfObj.pose.cx, nfObj.pose.cz], [nfActiveDest.x, nfActiveDest.z]]
+          : null;
         const activeRoute = this.autopilotRoutes[this.selectedAutopilotVehicle] || this.autopilotRoutes.k11 || this.autopilotRoutes.camper || this.autopilotRoutes.armor;
         const hasAnyAuto = Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
         this.callbacks.onPoseUpdate({
@@ -7015,6 +7913,7 @@ export class FirstPersonHouseExplorer {
           keiPose: this.house.kei.pose,
           armorPose: this.house.armorCamper.pose,
           k11Pose: this.house.airshipK11 ? this.house.airshipK11.pose : null,
+          nullForcePose: nfObj ? nfObj.pose : null,
           containerPose: this.house.towContainer.pose,
           containerHitched: this.house.towContainer.hitched,
           floodRise: storm ? storm.getFloodRise() : 0,
@@ -7024,6 +7923,7 @@ export class FirstPersonHouseExplorer {
             camper: this.autopilotRoutes.camper ? this.autopilotRoutes.camper.points : null,
             armor: this.autopilotRoutes.armor ? this.autopilotRoutes.armor.points : null,
             k11: this.autopilotRoutes.k11 ? this.autopilotRoutes.k11.points : null,
+            null_force: nfRoutePts,
           },
           autopilotPredictions: hasAnyAuto ? this.getLiveAutopilotPredictions() : null,
           autopilotRoute: activeRoute ? activeRoute.points : null,

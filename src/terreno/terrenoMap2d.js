@@ -14,6 +14,7 @@ import { GARAGE, ARMOR_CAMPER, TOW_CONTAINER } from '../warehouseAndArmorData.js
 import { CAMPER } from '../camperData.js';
 import { KEI } from '../keiData.js';
 import { NULL_EREA } from '../airshipData.js';
+import { NULL_FORCE } from '../nullForceData.js';
 import { createTerrenoMap2DGpu } from './terrenoMap2dGpu.js';
 
 /**
@@ -570,7 +571,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
   }
 
   function setSelectedVehicle(v) {
-    activeAutoVeh = v === 'k11' ? 'k11' : (v === 'armor' ? 'armor' : 'camper');
+    activeAutoVeh = v === 'null_force' ? 'null_force' : (v === 'k11' ? 'k11' : (v === 'armor' ? 'armor' : 'camper'));
     vehButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vehKey === activeAutoVeh);
     });
@@ -829,6 +830,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       { id: 'dyn_kei', code: '軽', kind: 'kei', x: state?.keiPose?.cx ?? KEI.initialPose.cx, z: state?.keiPose?.cz ?? KEI.initialPose.cz, yaw: state?.keiPose?.yaw ?? KEI.initialPose.yaw, w: KEI.width, l: KEI.length, color: '#facc15' },
       { id: 'dyn_container', code: '箱', kind: 'container', x: state?.containerPose?.cx ?? TOW_CONTAINER.initialPose.cx, z: state?.containerPose?.cz ?? TOW_CONTAINER.initialPose.cz, yaw: state?.containerPose?.yaw ?? TOW_CONTAINER.initialPose.yaw, w: TOW_CONTAINER.width, l: TOW_CONTAINER.length, color: '#a3e635' },
       { id: 'dyn_k11', code: 'K-11', kind: 'k11', x: state?.k11Pose?.cx ?? NULL_EREA.originX, z: state?.k11Pose?.cz ?? NULL_EREA.originZ, yaw: state?.k11Pose?.yaw ?? 0, w: 11.6, l: 34.0, color: '#c084fc' },
+      { id: 'dyn_null_force', code: 'null force', kind: 'null_force', x: state?.nullForcePose?.cx ?? NULL_FORCE.initialPose.cx, z: state?.nullForcePose?.cz ?? NULL_FORCE.initialPose.cz, yaw: state?.nullForcePose?.yaw ?? NULL_FORCE.initialPose.yaw, w: NULL_FORCE.hull.width, l: NULL_FORCE.hull.length, color: '#f8fafc' },
     ];
   }
 
@@ -866,6 +868,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       { key: 'camper', label: 'RV', dot: '#fb923c' },
       { key: 'armor',  label: '装甲', dot: '#34d399' },
       { key: 'k11',    label: 'K-11', dot: '#c084fc' },
+      { key: 'null_force', label: 'NF', dot: '#ffffff' },
     ].forEach((v) => {
       const vb = document.createElement('button');
       vb.type = 'button';
@@ -898,7 +901,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       if (hasFor(activeAutoVeh)) {
         callbacks.onCancelAutopilot(activeAutoVeh);
       } else {
-        const activeKeys = ['camper', 'armor', 'k11'].filter(hasFor);
+        const activeKeys = ['camper', 'armor', 'k11', 'null_force'].filter(hasFor);
         if (activeKeys.length > 0) {
           activeKeys.forEach((k) => callbacks.onCancelAutopilot(k));
         } else {
@@ -1171,7 +1174,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           if (d < bestD) { bestD = d; best = a; }
         }
         if (best && callbacks.onSelectDynamicTarget) {
-          tapRipple = { wx: best.x, wz: best.z, t0: performance.now(), color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8') };
+          tapRipple = { wx: best.x, wz: best.z, t0: performance.now(), color: activeAutoVeh === 'null_force' ? '#f8fafc' : (activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8')) };
           startAnimLoop();
           callbacks.onSelectDynamicTarget(best.kind, activeAutoVeh);
           return;
@@ -1180,7 +1183,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
       const w = pxToWorld(px, py);
       if (w && callbacks.onSelectWorldPoint) {
-        tapRipple = { wx: w.x, wz: w.z, t0: performance.now(), color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8') };
+        tapRipple = { wx: w.x, wz: w.z, t0: performance.now(), color: activeAutoVeh === 'null_force' ? '#f8fafc' : (activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8')) };
         startAnimLoop();
         callbacks.onSelectWorldPoint(w.x, w.z, activeAutoVeh);
       }
@@ -2135,6 +2138,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       drawCoupledPrediction(predsByVeh?.camper, routesByVeh?.camper, '#38bdf8', 'rgba(56, 189, 248, 0.28)', 'RV');
       drawCoupledPrediction(predsByVeh?.armor, routesByVeh?.armor, '#34d399', 'rgba(52, 211, 153, 0.28)', '装甲');
       drawCoupledPrediction(predsByVeh?.k11, routesByVeh?.k11, '#c084fc', 'rgba(192, 132, 252, 0.28)', 'K-11');
+      drawCoupledPrediction(null, routesByVeh?.null_force, '#f8fafc', 'rgba(186, 230, 253, 0.42)', 'null force');
     } else if (state?.autopilotRoute && state.autopilotRoute.length >= 2) {
       drawCoupledPrediction(null, state.autopilotRoute, '#38bdf8', 'rgba(56, 189, 248, 0.28)', '目的地');
     }
@@ -2178,6 +2182,38 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         if (p.px < -cullPad || p.px > CW + cullPad || p.py < -cullPad || p.py > CH + cullPad) continue;
         const isSelected = a.kind === activeAutoVeh;
 
+        if (a.kind === 'null_force') {
+          ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(-a.yaw);
+          const rx = Math.max(5.0 * dpr, a.w * 0.5 * pxPerMeter);
+          const ry = Math.max(8.0 * dpr, a.l * 0.5 * pxPerMeter);
+          // Ethereal pale-cyan anti-gravity aura halo
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx + 3.5 * dpr, ry + 3.5 * dpr, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Pure white seamless ellipsoid hull
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = isSelected ? '#38bdf8' : '#7dd3fc';
+          ctx.lineWidth = (isSelected ? 2.0 : 1.4) * dpr;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          // Curved dark-pearl forward panoramic window arc
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+          ctx.lineWidth = Math.max(1.4 * dpr, rx * 0.28);
+          ctx.beginPath();
+          ctx.ellipse(0, -ry * 0.12, rx * 0.68, ry * 0.54, 0, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+          ctx.restore();
+          if (zoom >= 10) {
+            ctx.font = `700 ${Math.round(7.8 * dpr)}px sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = 'rgba(7, 12, 20, 0.88)'; ctx.fillStyle = '#f0f9ff';
+            ctx.strokeText(a.code, p.px, p.py + Math.max(10 * dpr, ry + 4 * dpr));
+            ctx.fillText(a.code, p.px, p.py + Math.max(10 * dpr, ry + 4 * dpr));
+          }
+          continue;
+        }
         if (a.kind === 'k11') {
           ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(-a.yaw);
           const kw = Math.max(9.6 * dpr, a.w * pxPerMeter);
