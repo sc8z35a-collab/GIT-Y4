@@ -31,6 +31,7 @@ import {
   evalExactTrunkAtHeight,
 } from './physics/realEngine.js';
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
+import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -234,6 +235,13 @@ export class FirstPersonHouseExplorer {
     this._contextLost = false;
     this._boundListeners = [];
 
+    // Paranormal Entity 「null fire」 & Player 2-Hit Lethality State
+    this.playerDead = false;
+    this.playerDeathAnim = 0.0;
+    this.nullFireCamShake = 0.0;
+    this._nullFirePlayerPos = { x: 0, y: 0, z: 0 };
+    this._nullFirePlayerVel = { x: 0, y: 0, z: 0 };
+
     this._initRenderer();
     this._initScene();
     this._initDarkForestLighting();
@@ -245,6 +253,7 @@ export class FirstPersonHouseExplorer {
     this.postfx = new SinglePassPostFX(this.renderer);
     this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house, this.scene);
     this.audio = new SpatialForestAudio();
+    this.nullFire = new NullFireEntity(this.scene);
 
     // BIO-WALKER v1.0 "APEX-BIPED G4": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
     this.npcSystem = createBioWalkerNpcSystem(this.scene, this.terreno, {
@@ -531,12 +540,13 @@ export class FirstPersonHouseExplorer {
   }
 
   applyTouchLook(dx, dy) {
+    if (this.playerDead) return;
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const s = this.cameraSensitivity;
     const cdx = Math.max(-240, Math.min(240, dx));
     const cdy = Math.max(-240, Math.min(240, dy));
     this.yaw = _wrapAnglePi(this.yaw - cdx * 0.0048 * s);
-    this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - cdy * 0.0040 * s));
+    this.pitch = Math.max(-1.22, Math.min(1.46, this.pitch - cdy * 0.0040 * s));
   }
 
   toggleFlashlight(force = null) {
@@ -550,6 +560,7 @@ export class FirstPersonHouseExplorer {
   }
 
   toggleCrouch() {
+    if (this.playerDead) return;
     this.audio.init();
     this.crouching = !this.crouching;
     this.targetEyeHeight = this.crouching ? 1.04 : 1.56;
@@ -565,6 +576,7 @@ export class FirstPersonHouseExplorer {
   }
 
   interact() {
+    if (this.playerDead) return false;
     this.audio.init();
     if (this.drivingVehicle) {
       this.toggleVehicleDrive(this.drivingVehicle, false);
@@ -574,6 +586,7 @@ export class FirstPersonHouseExplorer {
   }
 
   interactAtScreenPoint(clientX, clientY) {
+    if (this.playerDead) return false;
     this.audio.init();
     if (this.drivingVehicle) return false;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -586,6 +599,130 @@ export class FirstPersonHouseExplorer {
       if (hit) return this._triggerInteractHit(hit);
     }
     return this._interactAimed();
+  }
+
+  _getNullFirePlayerKinematics() {
+    const pos = this._nullFirePlayerPos;
+    const vel = this._nullFirePlayerVel;
+    pos.x = this.playerPos.x;
+    pos.y = (this.floorY || 0) + (this.jumpOffset || 0) + (this.eyeHeight || 1.56) * 0.62;
+    pos.z = this.playerPos.z;
+
+    let hitRadius = 0.72;
+    if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
+      const k = this.house.airshipK11;
+      vel.x = k.velX || 0;
+      vel.y = k.velY || 0;
+      vel.z = k.velZ || 0;
+      hitRadius = 2.35;
+    } else if (this.drivingVehicle) {
+      const v = this._getVehicleObj(this.drivingVehicle);
+      vel.x = v?.velX || 0;
+      vel.y = v?.velY || 0;
+      vel.z = v?.velZ || 0;
+      hitRadius = this.drivingVehicle === 'armor' ? 1.85 : 1.55;
+    } else if (this.activeBuilding === 'k11' && this.house.airshipK11) {
+      const k = this.house.airshipK11;
+      vel.x = (k.velX || 0) + this.playerVel.x;
+      vel.y = k.velY || 0;
+      vel.z = (k.velZ || 0) + this.playerVel.z;
+      hitRadius = 1.15;
+    } else {
+      vel.x = this.playerVel.x || 0;
+      vel.y = this.jumpVelY || 0;
+      vel.z = this.playerVel.z || 0;
+    }
+    return { pos, vel, hitRadius };
+  }
+
+  _onNullFireManifested(st) {
+    if (this.audio && typeof this.audio.playNullFireSpawn === 'function') {
+      this.audio.playNullFireSpawn();
+    }
+    const altM = Math.round(st?.altAbovePlayerM ?? NULL_FIRE_CONFIG.spawnAltitudeM);
+    this._notifyStatus(`警告：超常物体「null fire」が上空 ${altM.toLocaleString()}m に突如出現！`, 'warn');
+    if (navigator.vibrate) navigator.vibrate([65, 45, 95]);
+    if (this.callbacks.onNullFireSpawn) this.callbacks.onNullFireSpawn(st);
+  }
+
+  spawnNullFire(opts = {}) {
+    if (!this.nullFire || this.playerDead) return false;
+    this.nullFire.setEnabled(true);
+    const { pos } = this._getNullFirePlayerKinematics();
+    const getTerrainH = this.terreno ? (x, z) => this.terreno.getHeightAt(x, z) : null;
+    const ok = this.nullFire.spawn(pos, getTerrainH, { playerYaw: this.yaw, ...opts });
+    if (ok) {
+      const st = this.getNullFireState();
+      this._onNullFireManifested(st);
+      if (this.callbacks.onNullFireUpdate) this.callbacks.onNullFireUpdate(st);
+    }
+    return ok;
+  }
+
+  dismissNullFire(reschedule = true) {
+    if (!this.nullFire) return;
+    this.nullFire.dismiss(reschedule);
+    if (this.audio && typeof this.audio.updateNullFireDrone === 'function') {
+      this.audio.updateNullFireDrone(false, 3000, 0, 0);
+    }
+    if (this.callbacks.onNullFireUpdate) this.callbacks.onNullFireUpdate(this.getNullFireState());
+  }
+
+  setNullFireEnabled(enabled) {
+    if (!this.nullFire) return false;
+    const next = this.nullFire.setEnabled(enabled);
+    if (!next && this.audio && typeof this.audio.updateNullFireDrone === 'function') {
+      this.audio.updateNullFireDrone(false, 3000, 0, 0);
+    }
+    if (this.callbacks.onNullFireEnabledChange) this.callbacks.onNullFireEnabledChange(next);
+    if (this.callbacks.onNullFireUpdate) this.callbacks.onNullFireUpdate(this.getNullFireState());
+    return next;
+  }
+
+  getNullFireState() {
+    if (!this.nullFire) return null;
+    const st = this.nullFire.getState();
+    st.playerDead = this.playerDead;
+    return st;
+  }
+
+  respawnPlayer() {
+    if (this.drivingVehicle === 'k11') {
+      this.toggleK11Pilot(false);
+    } else if (this.drivingVehicle) {
+      this.toggleVehicleDrive(this.drivingVehicle, false);
+    }
+    this.cancelAutopilot();
+    this.playerDead = false;
+    this.playerDeathAnim = 0.0;
+    this.nullFireCamShake = 0.0;
+    this.keys.clear();
+    this.virtualMove.x = 0;
+    this.virtualMove.z = 0;
+    this.virtualMove.sprint = false;
+    this.k11ClimbInput = 0;
+    this.vehJetClimbInput = 0;
+    this.inElevator = false;
+    this.inExtElevator = false;
+    this.inNullElevator = false;
+    this.onNullLift = false;
+    this.activeFlight = null;
+    this.crouching = false;
+
+    // Return safely to NARROW-50 1F home base
+    this.setPose(1.62, 6.25, Math.PI - 0.24, -0.04, HOUSE.spawnFloor);
+
+    // Vanish null fire & schedule a fresh sudden appearance ("死んでも突如現れることがある")
+    if (this.nullFire) {
+      this.nullFire.onPlayerRespawn();
+    }
+    if (this.audio && typeof this.audio.updateNullFireDrone === 'function') {
+      this.audio.updateNullFireDrone(false, 3000, 0, 0);
+    }
+    this._notifyStatus('復活しました（超常物体「null fire」は再び上空3,000mに突如現れることがあります）', 'info');
+    if (this.callbacks.onPlayerRespawn) this.callbacks.onPlayerRespawn(this.getNullFireState());
+    if (this.callbacks.onNullFireUpdate) this.callbacks.onNullFireUpdate(this.getNullFireState());
+    return true;
   }
 
   worldToCamperLocal(wx, wz) {
@@ -3086,7 +3223,7 @@ export class FirstPersonHouseExplorer {
     let throttle = 0;
     let steerIn = 0;
     let altIn = 0;
-    if (isPlayerDriving && !this.mapOpen) {
+    if (isPlayerDriving && !this.mapOpen && !this.playerDead) {
       if (this.keys.has('w') || this.keys.has('arrowup')) throttle += 1;
       if (this.keys.has('s') || this.keys.has('arrowdown')) throttle -= 1;
       if (this.keys.has('a') || this.keys.has('arrowleft')) steerIn += 1;
@@ -3888,7 +4025,7 @@ export class FirstPersonHouseExplorer {
     let fwdIn = 0;
     let yawIn = 0;
     let altIn = 0;
-    if (isPiloted && !this.mapOpen) {
+    if (isPiloted && !this.mapOpen && !this.playerDead) {
       if (this.keys.has('w') || this.keys.has('arrowup')) fwdIn += 1;
       if (this.keys.has('s') || this.keys.has('arrowdown')) fwdIn -= 1;
       if (this.keys.has('a') || this.keys.has('arrowleft')) yawIn += 1;
@@ -4686,7 +4823,7 @@ export class FirstPersonHouseExplorer {
     };
 
     addListener(dom, 'pointerdown', (e) => {
-      if (this.mapOpen || e.pointerType === 'touch' || e.button !== 0) return;
+      if (this.mapOpen || this.playerDead || e.pointerType === 'touch' || e.button !== 0) return;
       this.audio.init();
       this.isDragging = true;
       this.dragMoved = 0;
@@ -4697,7 +4834,7 @@ export class FirstPersonHouseExplorer {
     });
 
     addListener(dom, 'click', (e) => {
-      if (this.mapOpen || e.pointerType === 'touch') return;
+      if (this.mapOpen || this.playerDead || e.pointerType === 'touch') return;
       this.audio.init();
       if (!this.isLocked && this.dragMoved < 6) {
         const didInteract = this.interactAtScreenPoint(e.clientX, e.clientY);
@@ -4711,19 +4848,19 @@ export class FirstPersonHouseExplorer {
     });
 
     addListener(window, 'pointermove', (e) => {
-      if (this.mapOpen || e.pointerType === 'touch') return;
+      if (this.mapOpen || this.playerDead || e.pointerType === 'touch') return;
       const s = this.cameraSensitivity;
       if (this.isLocked) {
         const mx = Number.isFinite(e.movementX) ? Math.max(-240, Math.min(240, e.movementX)) : 0;
         const my = Number.isFinite(e.movementY) ? Math.max(-240, Math.min(240, e.movementY)) : 0;
         this.yaw = _wrapAnglePi(this.yaw - mx * 0.0022 * s);
-        this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - my * 0.0020 * s));
+        this.pitch = Math.max(-1.22, Math.min(1.46, this.pitch - my * 0.0020 * s));
       } else if (this.isDragging) {
         const dx = Math.max(-240, Math.min(240, e.clientX - this.lastMouse.x));
         const dy = Math.max(-240, Math.min(240, e.clientY - this.lastMouse.y));
         this.dragMoved += Math.hypot(dx, dy);
         this.yaw = _wrapAnglePi(this.yaw - dx * 0.0042 * s);
-        this.pitch = Math.max(-1.22, Math.min(1.18, this.pitch - dy * 0.0036 * s));
+        this.pitch = Math.max(-1.22, Math.min(1.46, this.pitch - dy * 0.0036 * s));
         this.lastMouse = { x: e.clientX, y: e.clientY };
       }
     });
@@ -4742,6 +4879,7 @@ export class FirstPersonHouseExplorer {
       if (ae && (['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) || ae.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (this.playerDead) return;
       if (k === 'm') { if (!e.repeat && this.callbacks.onToggleMap) this.callbacks.onToggleMap(); return; }
       if (k === 'p') { if (!e.repeat && this.callbacks.onToggleTelemetry) this.callbacks.onToggleTelemetry(); return; }
       if (this.mapOpen) {
@@ -4831,6 +4969,7 @@ export class FirstPersonHouseExplorer {
     }
     this._disposeGpuPrewarmer();
     if (this.adaptive?.dispose) this.adaptive.dispose();
+    if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
     if (this.atmosphere?.dispose) this.atmosphere.dispose();
     if (this.terreno?.realEngine?.dispose) this.terreno.realEngine.dispose();
@@ -6193,6 +6332,11 @@ export class FirstPersonHouseExplorer {
   _updateMovement(dt, elapsed = 0) {
     if (!Number.isFinite(dt) || dt <= 0) return;
     this._updateAllVehicles(dt, elapsed);
+    if (this.playerDead) {
+      this.playerVel.multiplyScalar(Math.exp(-8.0 * dt));
+      this.playerDeathAnim = Math.min(1.0, this.playerDeathAnim + dt * 1.35);
+      return;
+    }
     if (this.mapOpen) return;
     if (this.drivingVehicle) return;
 
@@ -6573,6 +6717,14 @@ export class FirstPersonHouseExplorer {
   }
 
   _updateCameraTransform(elapsed) {
+    const shake = this.nullFireCamShake > 0.002 ? this.nullFireCamShake : 0;
+    const shakePitch = shake ? Math.sin(elapsed * 58.0) * 0.075 * shake : 0;
+    const shakeYaw = shake ? Math.cos(elapsed * 49.0) * 0.065 * shake : 0;
+    const shakeRoll = shake ? Math.sin(elapsed * 71.0) * 0.11 * shake : 0;
+    const deathEase = this.playerDead ? (1.0 - Math.pow(1.0 - this.playerDeathAnim, 3)) : 0;
+    const deathRoll = deathEase * 0.72;
+    const deathPitch = deathEase * 0.34;
+
     if (this.drivingVehicle && this.driveCamMode !== 'cockpit') {
       const key = this.drivingVehicle;
       const veh = this._getVehicleObj(key);
@@ -6588,7 +6740,7 @@ export class FirstPersonHouseExplorer {
               : { w: CAMPER.width, l: CAMPER.length, ly: 2.38, lz: -0.18 }));
         const w3 = vehicleLocalToWorld3D(vp, spec.w, spec.l, spec.w * 0.5, spec.ly, spec.lz);
         this.camera.position.set(w3.x, w3.y, w3.z);
-        _euler.set(this.pitch - 0.04, this.yaw, 0, 'YXZ');
+        _euler.set(this.pitch - 0.04 + shakePitch + deathPitch, this.yaw + shakeYaw, shakeRoll + deathRoll, 'YXZ');
         this.camera.quaternion.setFromEuler(_euler);
       } else {
         // Elevated wide chase camera following behind vehicle / K-11 airship, respecting user orbit look!
@@ -6610,7 +6762,7 @@ export class FirstPersonHouseExplorer {
           if (cy < groundAtCam + 1.15) cy = groundAtCam + 1.15;
         }
         this.camera.position.set(cx, cy, cz);
-        _euler.set(Math.max(-0.55, Math.min(0.35, this.pitch - 0.18)), this.yaw, 0, 'YXZ');
+        _euler.set(Math.max(-0.55, Math.min(0.45, this.pitch - 0.18 + shakePitch + deathPitch)), this.yaw + shakeYaw, shakeRoll + deathRoll, 'YXZ');
         this.camera.quaternion.setFromEuler(_euler);
       }
       if (this.flashlightTarget) {
@@ -6626,16 +6778,17 @@ export class FirstPersonHouseExplorer {
     const elvRideMotion = (this.inElevator && this.house.elevator)
       ? (this.house.elevator.cabSettleOffset + this.house.elevator.railVibration)
       : 0;
+    const deathDropY = -this.eyeHeight * 0.72 * deathEase;
 
     const rightX = Math.cos(this.yaw);
     const rightZ = -Math.sin(this.yaw);
 
     this.camera.position.set(
       this.playerPos.x + rightX * bobSide,
-      this.floorY + this.jumpOffset + this.eyeHeight + bobY + idleBreath + elvRideMotion,
+      this.floorY + this.jumpOffset + this.eyeHeight + deathDropY + bobY + idleBreath + elvRideMotion,
       this.playerPos.z + rightZ * bobSide,
     );
-    _euler.set(this.pitch, this.yaw, 0, 'YXZ');
+    _euler.set(Math.max(-1.22, Math.min(1.48, this.pitch + shakePitch + deathPitch)), this.yaw + shakeYaw, shakeRoll + deathRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
     if (this.flashlightTarget) {
@@ -7878,6 +8031,89 @@ export class FirstPersonHouseExplorer {
       landslideNear,
     });
 
+    // Decay camera hit-shake cleanly
+    if (this.nullFireCamShake > 0) {
+      this.nullFireCamShake *= Math.exp(-8.5 * dt);
+      if (this.nullFireCamShake < 0.002) this.nullFireCamShake = 0;
+    }
+
+    // Paranormal Hunter Entity 「null fire」 Update (3,000m Sudden Manifestation / 400 km/h Pursuit / 2-Hit Kill)
+    if (this.nullFire) {
+      const { pos: nfPlayerPos, vel: nfPlayerVel, hitRadius } = this._getNullFirePlayerKinematics();
+      const getTerrH = this.terreno ? (tx, tz) => this.terreno.getHeightAt(tx, tz) : null;
+      const nfState = this.nullFire.update(dt, elapsed, {
+        playerPos: nfPlayerPos,
+        playerVel: nfPlayerVel,
+        playerYaw: this.yaw,
+        playerHitRadius: hitRadius,
+        isUnderground: this.currentFloor <= -1 || deepSub,
+        isIndoors: this.activeBuilding !== 'courtyard' && !this.drivingVehicle,
+        isPaused: this.mapOpen,
+        playerDead: this.playerDead,
+        getTerrainHeight: getTerrH,
+        camera: this.camera,
+        onSpawn: (st) => this._onNullFireManifested(st),
+        onCharge: (d) => {
+          if (this.audio && typeof this.audio.playNullFireCharge === 'function') {
+            this.audio.playNullFireCharge(d);
+          }
+        },
+        onFire: (d, pan) => {
+          if (this.audio && typeof this.audio.playNullFireShot === 'function') {
+            this.audio.playNullFireShot(d, pan);
+          }
+        },
+        onWhiz: (pan) => {
+          if (this.audio && typeof this.audio.playNullFireWhiz === 'function') {
+            this.audio.playNullFireWhiz(pan);
+          }
+        },
+        onPlayerHit: (info) => {
+          this.nullFireCamShake = 0.55;
+          if (this.audio && typeof this.audio.playNullFireHit === 'function') {
+            this.audio.playNullFireHit(false);
+          }
+          if (navigator.vibrate) navigator.vibrate([95, 40, 125]);
+          this._notifyStatus(`「null fire」の銃弾に被弾！ (${info.hitsTaken}/${info.maxHits}) — あと一発で死亡`, 'warn');
+          if (this.callbacks.onNullFireHit) this.callbacks.onNullFireHit(info);
+        },
+        onPlayerDeath: (st) => {
+          this.playerDead = true;
+          this.playerDeathAnim = 0.0;
+          this.nullFireCamShake = 0.85;
+          this.keys.clear();
+          this.virtualMove.x = 0;
+          this.virtualMove.z = 0;
+          this.virtualMove.sprint = false;
+          this.k11ClimbInput = 0;
+          this.vehJetClimbInput = 0;
+          this.cancelAutopilot();
+          if (typeof document !== 'undefined' && document.pointerLockElement && document.exitPointerLock) {
+            try { document.exitPointerLock(); } catch (_) {}
+          }
+          if (this.audio && typeof this.audio.playNullFireHit === 'function') {
+            this.audio.playNullFireHit(true);
+          }
+          if (navigator.vibrate) navigator.vibrate([180, 60, 260]);
+          st.playerDead = true;
+          if (this.callbacks.onPlayerDeath) this.callbacks.onPlayerDeath(st);
+        },
+      });
+      nfState.playerDead = this.playerDead;
+
+      if (this.audio && typeof this.audio.updateNullFireDrone === 'function') {
+        this.audio.updateNullFireDrone(
+          nfState.active && !this.mapOpen,
+          nfState.distM ?? 3000,
+          nfState.speedMs / NULL_FIRE_CONFIG.maxSpeedMs,
+          nfState.chargeProgress,
+        );
+      }
+      if (this.callbacks.onNullFireUpdate) {
+        this.callbacks.onNullFireUpdate(nfState);
+      }
+    }
+
     return { anyDoorAnimating, doorOpenMap, propStates, deepSub };
   }
 
@@ -8168,7 +8404,7 @@ export class FirstPersonHouseExplorer {
       this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
       this._stepGpuPrewarmer();
 
-      const aim = this.mapOpen ? null : this._raycastInteractable();
+      const aim = (this.mapOpen || this.playerDead) ? null : this._raycastInteractable();
       if (this.callbacks.onAimChange) this.callbacks.onAimChange(aim);
 
       if (this.callbacks.onPoseUpdate) {
@@ -8322,6 +8558,7 @@ export class FirstPersonHouseExplorer {
           autopilotTargetId: activeRoute ? activeRoute.targetId : null,
           weatherState: this.terreno?.weather ? this.terreno.weather.getState(this.floorY) : null,
           npcs: this.npcSystem ? this.npcSystem.getNpcMapData() : [],
+          nullFire: this.getNullFireState(),
         });
       }
 
