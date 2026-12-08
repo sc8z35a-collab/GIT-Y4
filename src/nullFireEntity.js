@@ -4,6 +4,7 @@ import {
   stepNullFireRigidBody,
   sweepSegmentAgainstWorld,
 } from './nullFirePhysics.js';
+import { scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 
 /**
  * 超常物体「null fire」— Futuristic 2m × 4m Solid Red Ellipsoidal Hunter Entity
@@ -948,6 +949,7 @@ export class NullFireEntity {
       onCollision = null,
       onPlayerHit = null,
       onPlayerDeath = null,
+      aeroHunterPolicy = null,
     } = ctx;
 
     // 1. DORMANT: Countdown to sudden manifestation at 3,000m altitude
@@ -1110,6 +1112,63 @@ export class NullFireEntity {
       if (dSpd > maxSpeedMs) {
         _vDesiredVel.multiplyScalar(maxSpeedMs / dSpd);
       }
+    }
+
+    // AERO-HUNTER 3D Neural/Analytical Terrain-Skimming & Snag-Free Flank Guidance (TPU v6e-1 compatible!)
+    if (aeroHunterPolicy) {
+      if (!this._radar24) this._radar24 = new Float32Array(24);
+      const nfYaw = Math.atan2(-(playerPos.x - this.pos.x), -(playerPos.z - this.pos.z));
+      const cy = Math.cos(nfYaw);
+      const sy = Math.sin(nfYaw);
+      const scanRange = clamp(42.0 + this.speedMs * 1.65, 42.0, 220.0);
+      scanTerrainRadar24(this._radar24, this.pos.x, this.pos.y, this.pos.z, nfYaw, getTerrainHeight, scanRange, ry + 0.8);
+
+      const dx = playerPos.x - this.pos.x;
+      const dy = playerPos.y - this.pos.y;
+      const dz = playerPos.z - this.pos.z;
+      const gLocalX = dx * cy - dz * sy;
+      const gLocalZ = dx * sy + dz * cy;
+      const tLocalVx = pVx * cy - pVz * sy;
+      const tLocalVz = pVx * sy + pVz * cy;
+      const myLocalVx = this.vel.x * cy - this.vel.z * sy;
+      const myLocalVz = this.vel.x * sy + this.vel.z * cy;
+      const surfHere = typeof getTerrainHeight === 'function' ? getTerrainHeight(this.pos.x, this.pos.z) : 0;
+
+      const obs = aeroHunterPolicy.encodeObservation(this._radar24, {
+        craftId: 2, // null_fire
+        goalLocalX: gLocalX,
+        goalLocalY: dy,
+        goalLocalZ: gLocalZ,
+        goalDist: dist,
+        targetLocalVx: tLocalVx,
+        targetLocalVy: pVy,
+        targetLocalVz: tLocalVz,
+        hasLOS: !this.inContact && dist < NULL_FIRE_CONFIG.fireRangeM,
+        threatActive: false,
+        localVx: myLocalVx,
+        localVy: this.vel.y,
+        localVz: myLocalVz,
+        agl: Math.max(0, this.pos.y - (Number.isFinite(surfHere) ? surfHere : 0)),
+        hullRx: rx,
+        hullRy: ry,
+        hullRz: rz,
+        speedRatio: this.speedMs / maxSpeedMs,
+        inContact: this.inContact || this.snagged,
+        missionMode: isIndoors || isUnderground ? -1.0 : 1.0,
+      });
+      const ai = aeroHunterPolicy.infer(obs, 'null_fire');
+      const frontClr = Math.min(this._radar24[0], this._radar24[1], this._radar24[2], this._radar24[8]);
+      // Strongly blend neural/analytical flanking when TPU weights are loaded OR approaching cliff/building!
+      const blendW = ai.isNeural ? 0.58 : ((this.inContact || this.snagged || frontClr < 0.55) ? 0.48 : 0.16);
+      const steerScale = Math.min(maxSpeedMs, Math.max(24.0, this.speedMs + 26.0));
+      const aiWorldVx = (ai.ax * cy + (-ai.az) * sy) * steerScale;
+      const aiWorldVz = (-ai.ax * sy + (-ai.az) * cy) * steerScale;
+      const aiWorldVy = ai.ay * Math.min(58.0, steerScale * 0.72);
+      _vDesiredVel.x = _vDesiredVel.x * (1.0 - blendW) + aiWorldVx * blendW;
+      _vDesiredVel.y = _vDesiredVel.y * (1.0 - blendW) + aiWorldVy * blendW;
+      _vDesiredVel.z = _vDesiredVel.z * (1.0 - blendW) + aiWorldVz * blendW;
+      const postSpd = _vDesiredVel.length();
+      if (postSpd > maxSpeedMs) _vDesiredVel.multiplyScalar(maxSpeedMs / postSpd);
     }
 
     // If currently pressed against a solid wall/roof, strip inward acceleration component to eliminate wall jitter!

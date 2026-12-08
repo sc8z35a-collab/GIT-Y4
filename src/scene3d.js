@@ -40,6 +40,8 @@ import {
   getHyperSectorLabelJp,
 } from './hyperPodData.js';
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
+import { createCrowd300System } from './npc/crowd300System.js';
+import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
   buildStaticWorldColliders,
@@ -345,7 +347,63 @@ export class FirstPersonHouseExplorer {
         { kind: 'vehicle', x: 0, z: 0, radius: 2.6, speed: 0 },
         { kind: 'vehicle', x: 0, z: 0, radius: 1.9, speed: 0 },
       ],
+      playerFloor: 1,
+      canRequestVehicleTrip: false,
     };
+
+    // AERO-HUNTER 3D v1.0 ("TRILLIUM-3D") — Unified 3D Flight & Hunter Neural Brain (null force / K-11 / null fire)
+    this.aeroHunterPolicy = createAeroHunterPolicy();
+    this._aerialRadar24 = new Float32Array(24);
+    this._aerialColSoundCd = 0;
+
+    // BIO-WALKER CROWD-300 + CITIZEN-MIND v1.0 — 297 GPU-Instanced Living Citizens (+3 Heroes = 300 Total NPCs!)
+    this.crowd300 = createCrowd300System(this.scene, this.terreno, {
+      onShoulderBump: (_c, amp, dist) => {
+        if (!this.audio || this.audio.muted || dist > 4.0) return;
+        if (typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
+      },
+      onVehicleHit: (_c, spd, dist) => {
+        if (!this.audio || this.audio.muted || dist > 22.0) return;
+        if (typeof this.audio.playVehicleCollision === 'function') {
+          this.audio.playVehicleCollision(Math.min(0.75, 0.20 + spd * 0.035));
+        }
+      },
+      onCabinReaction: (_c, mood, lineJp) => {
+        if (mood === 'FALLEN') {
+          this._notifyStatus(lineJp, 'warn');
+          if (this.audio && !this.audio.muted && typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
+        } else if (mood === 'LURCH' || mood === 'STORM_SCARED') {
+          this._notifyStatus(lineJp, 'info');
+        }
+      },
+      onRequestVehicleTrip: (citizen, destHub) => {
+        // Only borrow an idle parked KEI-340 or CAMPER-75 when player is not using it or near its driver seat!
+        const candidates = ['kei', 'camper'];
+        for (let ci = 0; ci < candidates.length; ci++) {
+          const vk = candidates[ci];
+          if (this.drivingVehicle === vk || this.autopilotRoutes[vk]) continue;
+          const veh = vk === 'kei' ? this.house.kei : this.house.camper;
+          if (!veh || !veh.pose) continue;
+          const distPlayer = Math.hypot(veh.pose.cx - this.playerPos.x, veh.pose.cz - this.playerPos.z);
+          if (distPlayer < 8.5) continue;
+          if (typeof this.setAutopilotDestination === 'function') {
+            this.setAutopilotDestination(vk, destHub.x, destHub.z, `NPC交易便(${citizen.roleJp}→${destHub.nameJp})`);
+            return true;
+          }
+        }
+        return false;
+      },
+    });
+    this.npcChauffeur = {
+      active: false,
+      vehicleKey: null,
+      driverIdx: -1,
+      quirk: null,
+      destNameJp: '',
+      dwellTimer: 0,
+    };
+    this._vehKinPrev = { vx: 0, vy: 0, vz: 0, yaw: 0, key: null };
+    this._lastElapsedSec = 0;
 
     if (this.terreno && this.terreno.storm) {
       this.terreno.storm.setThunderCallback((distM) => this.audio.playThunder(distM));
@@ -4125,6 +4183,11 @@ export class FirstPersonHouseExplorer {
             } else if (wasPickup) {
               if (this.audio && this.audio.playElevatorChime) this.audio.playElevatorChime(1);
               this._notifyStatus('✅ 送迎完了：車両がプレイヤー横の安全位置に停車しました', 'ok');
+            } else if (this.npcChauffeur && this.npcChauffeur.active && this.npcChauffeur.vehicleKey === vehicleKey) {
+              this.npcChauffeur.dwellTimer = 9.0;
+              const drv = this.crowd300?.citizens?.[this.npcChauffeur.driverIdx];
+              this._notifyStatus(`🏔️ ${drv?.nameJp || 'NPC運転手'}:「おすすめ『${this.npcChauffeur.destNameJp || '絶景'}』に着いたよ！9秒後に次のおすすめへ出発！」`, 'ok');
+              if (this.audio && this.audio.playAutopilotCue) this.audio.playAutopilotCue('arrived');
             } else if (this.audio && this.audio.playAutopilotCue) {
               this.audio.playAutopilotCue('arrived');
             }
@@ -4132,6 +4195,20 @@ export class FirstPersonHouseExplorer {
           } else {
             throttle = Number.isFinite(ctrl.throttle) ? Math.max(-1, Math.min(1, ctrl.throttle)) : 0;
             steerIn = Number.isFinite(ctrl.steer) ? Math.max(-1, Math.min(1, ctrl.steer)) : 0;
+            // Apply Human Driving Quirk + Live Fatigue/Stress Roughness when an NPC Chauffeur is at the wheel!
+            if (this.npcChauffeur && this.npcChauffeur.active && this.npcChauffeur.vehicleKey === vehicleKey) {
+              const drv = this.crowd300?.citizens?.[this.npcChauffeur.driverIdx];
+              const qk = drv?.drivingQuirk || this.npcChauffeur.quirk;
+              if (qk) {
+                const stormNow = this.terreno?.storm ? this.terreno.storm.getIntensity() : 0;
+                const spdMod = qk.speedScale * (stormNow > 0.35 ? qk.stormCaution : 1.0);
+                if (throttle > 0) throttle = Math.max(0.08, Math.min(1.0, throttle * spdMod));
+                const tiredRough = drv ? (drv.recklessDriver || 0) : 0;
+                const tNow = this._lastElapsedSec || 0;
+                const humanWobble = Math.sin(tNow * 2.1 + (drv?.idx || 1)) * (qk.wobbleAmp * 0.14 + tiredRough * 0.24);
+                steerIn = Math.max(-1, Math.min(1, steerIn * (0.85 + 0.15 * qk.steerSmooth) + humanWobble));
+              }
+            }
             autopilotActive = true;
           }
         }
@@ -4834,6 +4911,30 @@ export class FirstPersonHouseExplorer {
     k11.velY += (desiredVy - k11.velY) * vertAccel;
     k11.yawRate += (targetYawRate - k11.yawRate) * Math.min(1, dt * 4.5);
 
+    // AERO-HUNTER 3D: Real 3D Terrain/Cliff Hull Avoidance & Incoming Enemy Fire Evasion for K-11!
+    if (!k11.dockedInSilo && k11.altitudeAGL > 2.2) {
+      const routeG = this.autopilotRoutes.k11;
+      const gX = routeG ? routeG.goalX : (k11.pose.cx - Math.sin(k11.pose.yaw) * 180);
+      const gZ = routeG ? routeG.goalZ : (k11.pose.cz - Math.cos(k11.pose.yaw) * 180);
+      const def = this._evalAerialDefenseAndCollision(
+        1, 'k11', k11.pose.cx, k11.pose.y, k11.pose.cz,
+        k11.velX, k11.velY, k11.velZ, k11.pose.yaw,
+        AIRSHIP_K11.hull.totalSpan * 0.5, AIRSHIP_K11.hull.overallHeight * 0.5, AIRSHIP_K11.hull.overallLength * 0.5,
+        AIRSHIP_K11.maxSpeedMs, gX, k11.pose.y, gZ, windX, windZ, k11.fuelL / AIRSHIP_K11.maxFuelL, dt,
+      );
+      if (def.evadeW > 0.02) {
+        k11.velX += def.addVx;
+        k11.velY += def.addVy;
+        k11.velZ += def.addVz;
+      }
+      if (def.hitTerrain) {
+        k11.pose.y = Math.max(k11.pose.y, def.safeY);
+        k11.velX = def.resolvedVx;
+        k11.velY = def.resolvedVy;
+        k11.velZ = def.resolvedVz;
+      }
+    }
+
     k11.pose.yaw = _wrapAnglePi(k11.pose.yaw + k11.yawRate * dt);
     k11.pose.cx = Math.max(TERRENO_WORLD.playMinX + 20, Math.min(TERRENO_WORLD.playMaxX - 20, k11.pose.cx + k11.velX * dt));
     k11.pose.cz = Math.max(TERRENO_WORLD.playMinZ + 20, Math.min(TERRENO_WORLD.playMaxZ - 20, k11.pose.cz + k11.velZ * dt));
@@ -4905,6 +5006,358 @@ export class FirstPersonHouseExplorer {
   }
 
   /**
+   * Unified AERO-HUNTER 3D Defense, Real Multi-Point Terrain/Cliff Hull Collision & Incoming Projectile Evasion
+   * for `null force` (craftId=0, 700 km/h) and `Airship K-11` (craftId=1, 250 km/h)!
+   */
+  _evalAerialDefenseAndCollision(
+    craftId, entityKey, wx, wy, wz, vx, vy, vz, yaw,
+    hullRx, hullRy, hullRz, maxSpdMs, goalX, goalY, goalZ, windX, windZ, fuelNorm, dt,
+  ) {
+    const out = { evadeW: 0, addVx: 0, addVy: 0, addVz: 0, hitTerrain: false, safeY: wy, resolvedVx: vx, resolvedVy: vy, resolvedVz: vz };
+    if (!this.terreno || !this.aeroHunterPolicy) return out;
+
+    const getH = (x, z) => this.terreno.getHeightAt(x, z);
+    const cy = Math.cos(yaw || 0);
+    const sy = Math.sin(yaw || 0);
+    const spdNow = Math.hypot(vx, vy, vz);
+
+    // 1. Multi-Point 3D Hull vs Terrain/Mountain Wall Collision Detection (center + nose + tail + L/R flanks!)
+    const probes = [
+      [0, 0], [0, -hullRz], [0, hullRz], [-hullRx, 0], [hullRx, 0],
+    ];
+    let maxGroundUnderHull = -1e9;
+    let penX = 0;
+    let penZ = 0;
+    for (let i = 0; i < probes.length; i++) {
+      const px = wx + probes[i][0] * cy + probes[i][1] * sy;
+      const pz = wz - probes[i][0] * sy + probes[i][1] * cy;
+      const gh = getH(px, pz);
+      if (Number.isFinite(gh) && gh > maxGroundUnderHull) {
+        maxGroundUnderHull = gh;
+        penX = px;
+        penZ = pz;
+      }
+    }
+    const minHullBottomY = maxGroundUnderHull + 0.65;
+    if (wy < minHullBottomY) {
+      out.hitTerrain = true;
+      out.safeY = minHullBottomY;
+      // Compute terrain cliff normal to smoothly deflect craft away from rock face (zero clipping!)
+      const gE = getH(penX + 2.0, penZ);
+      const gW = getH(penX - 2.0, penZ);
+      const gS = getH(penX, penZ + 2.0);
+      const gN = getH(penX, penZ - 2.0);
+      const nx = -(gE - gW) * 0.25;
+      const nz = -(gS - gN) * 0.25;
+      const nLen = Math.hypot(nx, 1.0, nz);
+      const unx = nx / nLen;
+      const uny = 1.0 / nLen;
+      const unz = nz / nLen;
+      const vn = vx * unx + vy * uny + vz * unz;
+      if (vn < 0) {
+        out.resolvedVx = vx - vn * 1.25 * unx;
+        out.resolvedVy = Math.max(4.0, vy - vn * 1.35 * uny);
+        out.resolvedVz = vz - vn * 1.25 * unz;
+      }
+      if (this._aerialColSoundCd <= 0 && spdNow > 8.0 && this.audio && typeof this.audio.playVehicleCollision === 'function') {
+        this._aerialColSoundCd = 0.6;
+        this.audio.playVehicleCollision(Math.min(0.85, 0.25 + spdNow * 0.015));
+      }
+    }
+
+    // 2. Scan 24-Ray 3D Terrain Radar & Detect Nearest Incoming Enemy (`null fire` + Crimson Bullets!)
+    const scanRange = Math.max(80.0, Math.min(480.0, 75.0 + spdNow * 2.2));
+    scanTerrainRadar24(this._aerialRadar24, wx, wy, wz, yaw, getH, scanRange, hullRy + 2.5);
+
+    let threatActive = false;
+    let tLocalX = 0; let tLocalY = 0; let tLocalZ = 0;
+    let tLocalVx = 0; let tLocalVy = 0; let tLocalVz = 0;
+    let bestTTI = 5.0;
+    let threatCharge = 0.0;
+    let attackerDist = 600.0;
+
+    const nfEnt = this.nullFire;
+    if (nfEnt && typeof nfEnt.isActive === 'function' && nfEnt.isActive() && nfEnt.pos) {
+      const dxN = nfEnt.pos.x - wx;
+      const dyN = nfEnt.pos.y - wy;
+      const dzN = nfEnt.pos.z - wz;
+      attackerDist = Math.hypot(dxN, dyN, dzN);
+      threatCharge = nfEnt.chargeProgress || 0;
+      if (attackerDist < 340.0) {
+        threatActive = true;
+        tLocalX = dxN * cy - dzN * sy;
+        tLocalY = dyN;
+        tLocalZ = dxN * sy + dzN * cy;
+        const rvx = (nfEnt.vel?.x || 0) - vx;
+        const rvy = (nfEnt.vel?.y || 0) - vy;
+        const rvz = (nfEnt.vel?.z || 0) - vz;
+        tLocalVx = rvx * cy - rvz * sy;
+        tLocalVy = rvy;
+        tLocalVz = rvx * sy + rvz * cy;
+        bestTTI = Math.min(5.0, attackerDist / Math.max(25.0, Math.hypot(rvx, rvy, rvz)));
+      }
+      // Check live crimson bullets for imminent Time-to-Impact!
+      const bullets = nfEnt.bullets || [];
+      for (let bi = 0; bi < bullets.length; bi++) {
+        const b = bullets[bi];
+        if (!b || !b.active || !b.pos || !b.vel) continue;
+        const bx = b.pos.x - wx;
+        const by = b.pos.y - wy;
+        const bz = b.pos.z - wz;
+        const bd = Math.hypot(bx, by, bz);
+        if (bd > 260.0) continue;
+        const rvx = b.vel.x - vx;
+        const rvy = b.vel.y - vy;
+        const rvz = b.vel.z - vz;
+        const closing = -(bx * rvx + by * rvy + bz * rvz) / Math.max(0.5, bd);
+        if (closing > 20.0) {
+          const tti = bd / closing;
+          if (tti < bestTTI) {
+            bestTTI = tti;
+            threatActive = true;
+            tLocalX = bx * cy - bz * sy;
+            tLocalY = by;
+            tLocalZ = bx * sy + bz * cy;
+            tLocalVx = rvx * cy - rvz * sy;
+            tLocalVy = rvy;
+            tLocalVz = rvx * sy + rvz * cy;
+          }
+        }
+      }
+    }
+
+    // 3. Query Unified AERO-HUNTER 3D Neural/Analytical Brain!
+    const frontClr = Math.min(this._aerialRadar24[0], this._aerialRadar24[1], this._aerialRadar24[2], this._aerialRadar24[8]);
+    if (threatActive || frontClr < 0.72 || this.aeroHunterPolicy.getMeta().isCustom) {
+      const gdx = goalX - wx;
+      const gdy = goalY - wy;
+      const gdz = goalZ - wz;
+      const obs = this.aeroHunterPolicy.encodeObservation(this._aerialRadar24, {
+        craftId,
+        goalLocalX: gdx * cy - gdz * sy,
+        goalLocalY: gdy,
+        goalLocalZ: gdx * sy + gdz * cy,
+        goalDist: Math.hypot(gdx, gdy, gdz),
+        threatLocalX: tLocalX,
+        threatLocalY: tLocalY,
+        threatLocalZ: tLocalZ,
+        threatLocalVx: tLocalVx,
+        threatLocalVy: tLocalVy,
+        threatLocalVz: tLocalVz,
+        threatTTI: bestTTI,
+        threatActive,
+        threatCharge,
+        attackerDist,
+        localVx: vx * cy - vz * sy,
+        localVy: vy,
+        localVz: vx * sy + vz * cy,
+        agl: Math.max(0, wy - maxGroundUnderHull),
+        hullRx, hullRy, hullRz,
+        speedRatio: spdNow / Math.max(10, maxSpdMs),
+        inContact: out.hitTerrain,
+        windLocalX: windX * cy - windZ * sy,
+        windLocalZ: windX * sy + windZ * cy,
+        fuelNorm,
+        missionMode: threatActive ? 1.0 : 0.0,
+      });
+      const ai = this.aeroHunterPolicy.infer(obs, entityKey);
+      const activeUrg = threatActive ? Math.max(0.45, ai.evadeUrgency) : (frontClr < 0.72 ? (0.72 - frontClr) : 0.0);
+      if (activeUrg > 0.04) {
+        const jukeAccel = (craftId === 0 ? 58.0 : 28.0) * activeUrg * dt;
+        out.evadeW = activeUrg;
+        out.addVx = (ai.ax * cy + (-ai.az) * sy * 0.25) * jukeAccel;
+        out.addVz = (-ai.ax * sy + (-ai.az) * cy * 0.25) * jukeAccel;
+        out.addVy = ai.ay * jukeAccel * 0.85;
+      }
+    }
+    return out;
+  }
+
+  loadAeroHunterWeights(raw, persist = true) {
+    return this.aeroHunterPolicy ? this.aeroHunterPolicy.loadWeightsFromJSON(raw, persist) : null;
+  }
+
+  resetAeroHunterWeights() {
+    return this.aeroHunterPolicy ? this.aeroHunterPolicy.resetToBuiltin() : null;
+  }
+
+  getAeroHunterMeta() {
+    return this.aeroHunterPolicy ? this.aeroHunterPolicy.getMeta() : null;
+  }
+
+  loadCitizenMindWeights(raw, persist = true) {
+    return this.crowd300 ? this.crowd300.loadMindWeightsFromJSON(raw, persist) : null;
+  }
+
+  resetCitizenMindWeights() {
+    return this.crowd300 ? this.crowd300.resetMindWeights() : null;
+  }
+
+  getCrowd300Stats() {
+    return this.crowd300 ? this.crowd300.getStats() : null;
+  }
+
+  _resolveTargetGroundVehicleKey() {
+    if (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'kei') return this.drivingVehicle;
+    if (this.activeBuilding === 'camper' || this.activeBuilding === 'armor' || this.activeBuilding === 'kei') return this.activeBuilding;
+    // Otherwise pick closest ground vehicle to player!
+    const candidates = [
+      { key: 'camper', veh: this.house?.camper },
+      { key: 'armor', veh: this.house?.armorCamper },
+      { key: 'kei', veh: this.house?.kei },
+    ];
+    let bestKey = 'camper', bestD = Infinity;
+    for (let i = 0; i < candidates.length; i++) {
+      const p = candidates[i].veh?.pose;
+      if (!p) continue;
+      const d = Math.hypot(p.cx - this.playerPos.x, p.cz - this.playerPos.z);
+      if (d < bestD) { bestD = d; bestKey = candidates[i].key; }
+    }
+    return bestKey;
+  }
+
+  giveGiftToNearbyNpc() {
+    if (!this.crowd300) return null;
+    const res = this.crowd300.giveGiftToNearest(this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0);
+    if (res) this._notifyStatus(res.messageJp, 'ok');
+    else this._notifyStatus('近くに物を渡せるNPCがいません（14m以内へ近づいてください）', 'info');
+    return res;
+  }
+
+  toggleNpcCompanion() {
+    if (!this.crowd300) return null;
+    const res = this.crowd300.toggleCompanionNearest(this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0);
+    if (res) this._notifyStatus(res.messageJp, res.joined ? 'ok' : 'info');
+    else this._notifyStatus('近くに冒険に誘えるNPCがいません（16m以内へ近づいてください）', 'info');
+    return res;
+  }
+
+  inviteNpcsToVehicle(fromCommunityOnly = false) {
+    if (!this.crowd300) return null;
+    const vk = this._resolveTargetGroundVehicleKey();
+    const res = this.crowd300.inviteIntoVehicle(vk, this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0, fromCommunityOnly);
+    if (res) this._notifyStatus(res.messageJp, res.boarded?.length > 0 ? 'ok' : 'info');
+    return res;
+  }
+
+  ejectNpcPassengers() {
+    if (!this.crowd300) return 0;
+    const vk = this._resolveTargetGroundVehicleKey();
+    if (this.npcChauffeur.active && this.npcChauffeur.vehicleKey === vk) {
+      this.npcChauffeur.active = false;
+      this.autopilotRoutes[vk] = null;
+    }
+    const n = this.crowd300.ejectVehiclePassengers(vk, this.playerPos.x, this.playerPos.z);
+    if (n > 0) this._notifyStatus(`🚪 同乗NPC ${n}人が降車しました`, 'info');
+    return n;
+  }
+
+  toggleNpcChauffeurDrive() {
+    if (!this.crowd300) return null;
+    const vk = this._resolveTargetGroundVehicleKey();
+    const res = this.crowd300.assignNpcDriver(vk, this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0);
+    if (!res) {
+      this._notifyStatus('運転を交代できるNPCが見つかりませんでした', 'warn');
+      return null;
+    }
+    if (!res.active) {
+      this.npcChauffeur.active = false;
+      this.npcChauffeur.vehicleKey = null;
+      this.npcChauffeur.driverIdx = -1;
+      this.autopilotRoutes[vk] = null;
+      this._notifyStatus(res.messageJp, 'info');
+      this._notifyDriveHUD();
+      return res;
+    }
+    this.npcChauffeur.active = true;
+    this.npcChauffeur.vehicleKey = vk;
+    this.npcChauffeur.driverIdx = res.driver.idx;
+    this.npcChauffeur.quirk = res.quirk;
+    this.npcChauffeur.destNameJp = res.destination.nameJp;
+    this.npcChauffeur.dwellTimer = 0;
+    if (typeof this.setAutopilotDestination === 'function') {
+      this.setAutopilotDestination(vk, res.destination.x, res.destination.z, `NPC運転(${res.driver.nameJp}→${res.destination.nameJp})`);
+    }
+    this._notifyStatus(res.messageJp, 'ok');
+    this._notifyDriveHUD();
+    return res;
+  }
+
+  getNearbyNpcInfo() {
+    if (!this.crowd300) return null;
+    const activeVk = (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'kei')
+      ? this.drivingVehicle
+      : ((this.activeBuilding === 'camper' || this.activeBuilding === 'armor' || this.activeBuilding === 'kei') ? this.activeBuilding : null);
+    return this.crowd300.getNearbyNpcSummary(this.playerPos.x, this.playerPos.z, 13.5, activeVk);
+  }
+
+  getCommunityHubState() {
+    if (!this.crowd300) return null;
+    return {
+      ...this.crowd300.getCommunitiesSnapshot(),
+      chauffeur: this.npcChauffeur.active ? {
+        vehicleKey: this.npcChauffeur.vehicleKey,
+        destNameJp: this.npcChauffeur.destNameJp,
+        quirkJp: this.npcChauffeur.quirk?.nameJp || '',
+      } : null,
+    };
+  }
+
+  joinNpcCommunity(commId) {
+    if (!this.crowd300) return null;
+    const res = this.crowd300.joinCommunity(commId, this._lastElapsedSec || 0);
+    if (res) this._notifyStatus(res.messageJp, res.joined ? 'ok' : 'info');
+    return res;
+  }
+
+  leaveNpcCommunity() {
+    if (!this.crowd300) return null;
+    const res = this.crowd300.leaveCommunity();
+    if (res) this._notifyStatus(res.messageJp, 'info');
+    return res;
+  }
+
+  foundNpcCommunity(missionType = 'EXPEDITION') {
+    if (!this.crowd300) return null;
+    const nf = this.nullFire;
+    const nfAct = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive() && nf.pos);
+    let gx = this.playerPos.x + 850, gz = this.playerPos.z - 650, label = '秘境ルート';
+    if (missionType === 'HUNT_NULL_FIRE' && nfAct) {
+      gx = nf.pos.x; gz = nf.pos.z; label = 'NULL FIRE';
+    } else if (missionType === 'ROAD_TRIP_CLUB') {
+      const rec = this.crowd300.pickNextRecommendedDestination(null);
+      gx = rec.x; gz = rec.z; label = rec.nameJp;
+    } else {
+      const rec = this.crowd300.pickNextRecommendedDestination(null);
+      gx = rec.x; gz = rec.z; label = rec.nameJp;
+    }
+    const comm = this.crowd300.foundPlayerCommunity(missionType, this.playerPos.x, this.playerPos.z, gx, gz, label);
+    if (comm) this._notifyStatus(`🚩 プレイヤー隊長として「${comm.nameJp}」(${comm.memberCount}体)を結成！`, 'ok');
+    return comm;
+  }
+
+  treatNpcCommunitySquad() {
+    if (!this.crowd300) return null;
+    const res = this.crowd300.treatCommunitySquad(this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0);
+    if (res) this._notifyStatus(res.messageJp, 'ok');
+    else this._notifyStatus('先に参加するコミュニティを選んでください', 'info');
+    return res;
+  }
+
+  navigateToCommunityGoal(commId) {
+    if (!this.crowd300) return false;
+    const comm = this.crowd300.communities.find((c) => c.id === commId);
+    if (!comm) return false;
+    const vk = this._resolveTargetGroundVehicleKey();
+    if (typeof this.setAutopilotDestination === 'function') {
+      this.setAutopilotDestination(vk, comm.goalX, comm.goalZ, comm.nameJp);
+      this._notifyStatus(`🎯 ${comm.nameJp} の目標地点へナビ設定しました！`, 'ok');
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Paranormal High-Speed Scenic Craft "null force" Physics & Guidance Engine:
    *  1. BOARDING_SEAL -> AUTO_ASCENT: Automatic vertical climb to 2,000 m AGL at max 100 km/h (27.78 m/s).
    *  2. HOVER_SELECT: Silent zero-G hover at 2,000 m opening Major Scenic Locations selector.
@@ -4917,6 +5370,7 @@ export class FirstPersonHouseExplorer {
     if (!nf || !nf.pose || !Number.isFinite(dt) || dt <= 0) {
       return { moved: false, totalDYaw: 0 };
     }
+    if (this._aerialColSoundCd > 0) this._aerialColSoundCd = Math.max(0, this._aerialColSoundCd - dt);
 
     const F = NULL_FORCE.flight;
     const H = NULL_FORCE.hull;
@@ -5075,6 +5529,24 @@ export class FirstPersonHouseExplorer {
           const targetVy = Math.max(-55.0, Math.min(55.0, dy * 0.95));
           nf.velY += (targetVy - nf.velY) * Math.min(1, dt * 3.8);
           nf.pose.y += nf.velY * dt;
+
+          // AERO-HUNTER 3D: Real Ellipsoid Terrain Collision & Incoming Enemy Projectile Evasion!
+          const nfDef = this._evalAerialDefenseAndCollision(
+            0, 'null_force', nf.pose.cx, nf.pose.y, nf.pose.cz,
+            nf.velX, nf.velY, nf.velZ, nf.pose.yaw,
+            H.rx, H.ry, H.rz, F.maxCruiseSpeedMs,
+            dest.x, desiredY, dest.z, 0, 0, 1.0, dt,
+          );
+          if (nfDef.evadeW > 0.05) {
+            nf.pose.cx += nfDef.addVx * 0.85;
+            nf.pose.cz += nfDef.addVz * 0.85;
+            nf.pose.y = Math.min(maxLocalY, nf.pose.y + nfDef.addVy * 0.85);
+            desiredRoll += Math.max(-0.28, Math.min(0.28, nfDef.addVx * 0.04));
+          }
+          if (nfDef.hitTerrain) {
+            nf.pose.y = Math.max(nf.pose.y, nfDef.safeY);
+            nf.velY = Math.max(nf.velY, nfDef.resolvedVy);
+          }
         }
 
         const speedRatio = nf.horizSpeedMs / F.maxCruiseSpeedMs;
@@ -5958,6 +6430,11 @@ export class FirstPersonHouseExplorer {
         if (!e.repeat) this.toggleVehicleAutopilot();
         return;
       }
+      if (k === 'g' && !this.drivingVehicle) { if (!e.repeat) this.giveGiftToNearbyNpc(); return; }
+      if (k === 'j') { if (!e.repeat) this.toggleNpcCompanion(); return; }
+      if (k === 'b') { if (!e.repeat) this.inviteNpcsToVehicle(false); return; }
+      if (k === 'n') { if (!e.repeat) this.toggleNpcChauffeurDrive(); return; }
+      if (k === 'k') { if (!e.repeat && this.callbacks.onToggleCommunityHub) this.callbacks.onToggleCommunityHub(); return; }
       if (k === 'h') { if (!e.repeat) this.toggleVehicleHeadlights(); return; }
       if (k === 'f' && this.drivingVehicle !== 'k11') {
         if (!e.repeat) {
@@ -9218,7 +9695,100 @@ export class FirstPersonHouseExplorer {
         obs[3].x = tp ? tp.cx : 1e9; obs[3].z = tp ? tp.cz : 1e9; obs[3].speed = this.house.towContainer?.hitched ? obs[2].speed : 0;
         const kp = this.house.kei?.pose;
         obs[4].x = kp ? kp.cx : 1e9; obs[4].z = kp ? kp.cz : 1e9; obs[4].speed = Math.abs(this.house.kei?.speed || 0);
+        nctx.playerFloor = this.currentFloor;
+        nctx.canRequestVehicleTrip = Boolean(!this.drivingVehicle && !this.autopilotRoutes.kei && !this.autopilotRoutes.camper);
+        this._lastElapsedSec = elapsed;
+
+        // Classify Player's Live Action for NPC Eyewitness Memory ("プレイヤーの行動を視認して記憶!")
+        const pSpd = Math.hypot(this.playerVel.x, this.playerVel.z);
+        const curVehObj = this.drivingVehicle === 'camper' ? this.house.camper
+          : (this.drivingVehicle === 'armor' ? this.house.armorCamper
+            : (this.drivingVehicle === 'kei' ? this.house.kei : null));
+        const curVehSpd = curVehObj ? Math.abs(curVehObj.speed || 0) : 0;
+        let pActId = 0; // IDLE_STAND
+        if (this.inHyperPod || this.currentFloor === -60) pActId = 6; // POD_TRAVEL
+        else if (this.drivingVehicle === 'k11' || this.inNullForce) pActId = 5; // FLYING_CRAFT
+        else if (curVehObj) pActId = curVehSpd > 24.0 ? 4 : 3; // DRIVING_RECKLESS vs DRIVING_CALM
+        else if (nfActive && nf.pos && Math.hypot(this.playerPos.x - nf.pos.x, this.playerPos.z - nf.pos.z) < 95.0) pActId = 9; // FOUGHT_NULL_FIRE
+        else if (pSpd > 3.6) pActId = 2; // SPRINTING
+        else if (pSpd > 0.35) pActId = 1; // WALKING
+        nctx.playerActionId = pActId;
+
+        const todCur = this.terreno?.getTimeOfDay ? this.terreno.getTimeOfDay() : null;
+        nctx.nightFactor = todCur && typeof todCur.sunElevation === 'number' ? Math.max(0, Math.min(1, -todCur.sunElevation * 2.5 + 0.15)) : 0;
+        nctx.stormInt = this.terreno?.storm ? this.terreno.storm.getIntensity() : 0;
+
+        // Compute real Vehicle Cabin G-Forces (latG / lonG / bumpG) so rough driving makes NPCs lurch & fall!
+        const activeVk = (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'kei')
+          ? this.drivingVehicle
+          : ((this.activeBuilding === 'camper' || this.activeBuilding === 'armor' || this.activeBuilding === 'kei')
+            ? this.activeBuilding
+            : (this.npcChauffeur.active ? this.npcChauffeur.vehicleKey : null));
+        const makeVehPose = (key, vObj) => {
+          if (!vObj || !vObj.pose) return null;
+          return {
+            key, cx: vObj.pose.cx, y: vObj.pose.y ?? this.terreno.getHeightAt(vObj.pose.cx, vObj.pose.cz),
+            cz: vObj.pose.cz, yaw: vObj.pose.yaw || 0, pitch: vObj.pose.pitch || 0, roll: vObj.pose.roll || 0,
+            speedMs: Math.abs(vObj.speed || 0), latG: 0, lonG: 0, bumpG: 0,
+          };
+        };
+        const vMap = {
+          camper: makeVehPose('camper', this.house.camper),
+          armor: makeVehPose('armor', this.house.armorCamper),
+          kei: makeVehPose('kei', this.house.kei),
+        };
+        const pv = activeVk ? vMap[activeVk] : null;
+        if (pv) {
+          const avObj = activeVk === 'camper' ? this.house.camper : (activeVk === 'armor' ? this.house.armorCamper : this.house.kei);
+          const vx = Number(avObj?.velX ?? (-Math.sin(pv.yaw) * (avObj?.speed || 0)));
+          const vz = Number(avObj?.velZ ?? (-Math.cos(pv.yaw) * (avObj?.speed || 0)));
+          const vy = Number(avObj?.velY ?? 0);
+          const safeD = Math.max(0.012, dt);
+          if (this._vehKinPrev.key === activeVk) {
+            const ax = (vx - this._vehKinPrev.vx) / safeD;
+            const az = (vz - this._vehKinPrev.vz) / safeD;
+            const ay = Math.abs(vy - this._vehKinPrev.vy) / safeD;
+            const fx = -Math.sin(pv.yaw), fz = -Math.cos(pv.yaw);
+            const rx = Math.cos(pv.yaw), rz = -Math.sin(pv.yaw);
+            const yawRate = _wrapAnglePi(pv.yaw - this._vehKinPrev.yaw) / safeD;
+            pv.lonG = (ax * fx + az * fz) / 9.81;
+            pv.latG = (ax * rx + az * rz + yawRate * pv.speedMs * 0.45) / 9.81;
+            pv.bumpG = (ay / 9.81) + Math.abs(pv.roll || 0) * 0.9 + Math.abs(pv.pitch || 0) * 0.5;
+          }
+          this._vehKinPrev.vx = vx; this._vehKinPrev.vy = vy; this._vehKinPrev.vz = vz;
+          this._vehKinPrev.yaw = pv.yaw; this._vehKinPrev.key = activeVk;
+        }
+        nctx.playerVehicle = pv;
+        nctx.vehiclesByKey = vMap;
+
+        // Step Endless NPC-Curated Scenic Road Trip when NPC Chauffeur is dwelling at a scenic spot!
+        if (this.npcChauffeur && this.npcChauffeur.active && this.crowd300) {
+          const vk = this.npcChauffeur.vehicleKey;
+          if (!this.autopilotRoutes[vk]) {
+            this.npcChauffeur.dwellTimer -= dt;
+            if (this.npcChauffeur.dwellTimer <= 0) {
+              const drv = this.crowd300.citizens[this.npcChauffeur.driverIdx];
+              if (drv && drv.isChauffeur) {
+                const nextDest = this.crowd300.pickNextRecommendedDestination(drv);
+                this.npcChauffeur.destNameJp = nextDest.nameJp;
+                this.npcChauffeur.dwellTimer = 0;
+                drv.lastReactionJp = nextDest.reasonJp;
+                if (typeof this.setAutopilotDestination === 'function') {
+                  this.setAutopilotDestination(vk, nextDest.x, nextDest.z, `NPC運転(${drv.nameJp}→${nextDest.nameJp})`);
+                }
+                this._notifyStatus(nextDest.reasonJp, 'ok');
+                this._notifyDriveHUD();
+              } else {
+                this.npcChauffeur.active = false;
+              }
+            }
+          }
+        }
+
         this.npcSystem.update(dt, elapsed, nctx);
+        if (this.crowd300) {
+          this.crowd300.update(dt, elapsed, nctx);
+        }
       }
 
       const tod = this.terreno.getTimeOfDay();
@@ -9636,6 +10206,7 @@ export class FirstPersonHouseExplorer {
           this._notifyStatus(`「null fire」の銃弾に被弾！ (${info.hitsTaken}/${info.maxHits}) — あと一発で死亡`, 'warn');
           if (this.callbacks.onNullFireHit) this.callbacks.onNullFireHit(info);
         },
+        aeroHunterPolicy: this.aeroHunterPolicy,
         onPlayerDeath: (st) => {
           this.playerDead = true;
           this.playerDeathAnim = 0.0;
@@ -9659,6 +10230,18 @@ export class FirstPersonHouseExplorer {
         },
       });
       nfState.playerDead = this.playerDead;
+      if (this.crowd300 && this.nullFire.isActive() && this.nullFire.bullets) {
+        const bullets = this.nullFire.bullets;
+        for (let bi = 0; bi < bullets.length; bi++) {
+          const b = bullets[bi];
+          if (!b || !b.active || !b.pos) continue;
+          const hitNpc = this.crowd300.findNearestNpcTarget(b.pos.x, b.pos.y, b.pos.z, 3.2);
+          if (hitNpc) {
+            b.active = false;
+            this.crowd300.notifyNullFireHitNpc(hitNpc.idx);
+          }
+        }
+      }
 
       if (this.audio && typeof this.audio.updateNullFireDrone === 'function') {
         this.audio.updateNullFireDrone(
@@ -10179,6 +10762,9 @@ export class FirstPersonHouseExplorer {
           autopilotTargetId: activeRoute ? activeRoute.targetId : null,
           weatherState: this.terreno?.weather ? this.terreno.weather.getState(this.floorY) : null,
           npcs: this.npcSystem ? this.npcSystem.getNpcMapData() : [],
+          crowdDots: this.crowd300 ? this.crowd300.getMapDots() : null,
+          venues: this.crowd300 ? this.crowd300.getMapVenues() : null,
+          communities: this.crowd300 ? this.crowd300.communities : null,
           nullFire: this.getNullFireState(),
         };
       }

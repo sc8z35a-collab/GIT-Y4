@@ -2532,6 +2532,98 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // 2i-a. BIO-WALKER CROWD-300: 66 Markets/Shops/Inns, 297 Living Citizens, Mini-Vehicles, Armed Airships & Communities!
+    if (subLayer === 0 && Array.isArray(state?.venues) && state.venues.length > 0 && zoom >= 4) {
+      ctx.save();
+      const vs = state.venues;
+      const showLbl = zoom >= 16;
+      const vr = (zoom >= 24 ? 4.4 : 3.0) * dpr;
+      ctx.font = `700 ${Math.round(7.4 * dpr)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let vi = 0; vi < vs.length; vi++) {
+        const v = vs[vi];
+        if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
+        const p = worldToPx(v.x, v.z);
+        if (p.px < -18 * dpr || p.px > CW + 18 * dpr || p.py < -18 * dpr || p.py > CH + 18 * dpr) continue;
+        ctx.fillStyle = v.type === 'INN' ? '#facc15' : (v.type === 'MARKET' ? '#fb923c' : '#38bdf8');
+        ctx.strokeStyle = 'rgba(7, 12, 20, 0.90)';
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.fillRect(p.px - vr, p.py - vr, vr * 2, vr * 2);
+        ctx.strokeRect(p.px - vr, p.py - vr, vr * 2, vr * 2);
+        if (showLbl) {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillText(v.type === 'INN' ? '宿' : (v.type === 'MARKET' ? '商' : '店'), p.px, p.py + 0.5 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
+    if (subLayer === 0 && Array.isArray(state?.crowdDots) && state.crowdDots.length > 0) {
+      ctx.save();
+      const dots = state.crowdDots;
+      const dotR = (zoom >= 24 ? 2.5 : 1.75) * dpr;
+      for (let i = 0; i < dots.length; i++) {
+        const c = dots[i];
+        if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.z) || c.stayingAtInnIdx >= 0) continue;
+        const p = worldToPx(c.x, c.z);
+        if (p.px < -12 * dpr || p.px > CW + 12 * dpr || p.py < -12 * dpr || p.py > CH + 12 * dpr) continue;
+        if (c.companionWithPlayer || c.inPlayerVehicleKey) {
+          const sr = 3.8 * dpr;
+          ctx.fillStyle = '#34d399';
+          ctx.strokeStyle = '#052e16';
+          ctx.lineWidth = 1.2 * dpr;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, sr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (c.hasAirship) {
+          const ar = 3.6 * dpr;
+          ctx.fillStyle = c.state === 'COMBAT' || c.state === 'HUNT_NULL_FIRE' ? '#fb7185' : '#38bdf8';
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py - ar);
+          ctx.lineTo(p.px + ar * 0.75, p.py);
+          ctx.lineTo(p.px, p.py + ar);
+          ctx.lineTo(p.px - ar * 0.75, p.py);
+          ctx.closePath();
+          ctx.fill();
+        } else if (c.mode === 'MINI_VEH') {
+          ctx.fillStyle = c.recklessDriver > 0.42 ? '#f97316' : '#22d3ee';
+          ctx.fillRect(p.px - dotR, p.py - dotR, dotR * 2, dotR * 2);
+        } else {
+          ctx.fillStyle = c.tradeFlashTimer > 0 ? '#fbbf24' : (c.state === 'COMBAT' ? '#f87171' : (c.role === 1 ? '#84cc16' : (c.role === 2 ? '#60a5fa' : (c.mapHex || '#a3e635'))));
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Active Autonomous Communities (数十体一斉出撃マーカー!)
+      if (Array.isArray(state?.communities) && state.communities.length > 0) {
+        ctx.font = `700 ${Math.round(8.2 * dpr)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        for (let ci = 0; ci < state.communities.length; ci++) {
+          const cm = state.communities[ci];
+          const gx = cm.phase === 'GATHERING' ? cm.rallyX : cm.goalX;
+          const gz = cm.phase === 'GATHERING' ? cm.rallyZ : cm.goalZ;
+          const p = worldToPx(gx, gz);
+          if (p.px < -40 * dpr || p.px > CW + 40 * dpr || p.py < -40 * dpr || p.py > CH + 40 * dpr) continue;
+          ctx.strokeStyle = cm.playerJoined ? '#34d399' : 'rgba(251, 191, 36, 0.85)';
+          ctx.lineWidth = (cm.playerJoined ? 2.4 : 1.6) * dpr;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, (cm.playerJoined ? 9.5 : 7.5) * dpr, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.lineWidth = 2.4 * dpr;
+          ctx.strokeStyle = 'rgba(7, 12, 20, 0.90)';
+          ctx.fillStyle = cm.playerJoined ? '#6ee7b7' : '#fde047';
+          const clbl = `${cm.playerJoined ? '★' : ''}🚩${cm.memberCount}体`;
+          ctx.strokeText(clbl, p.px, p.py - 8 * dpr);
+          ctx.fillText(clbl, p.px, p.py - 8 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
     // 2i-b. Live BIO-WALKER G4 Walking NPCs (3 simultaneous articulated humanoids — surface & 1000km/h pod transit!)
     if (Array.isArray(state?.npcs) && state.npcs.length > 0) {
       ctx.save();
