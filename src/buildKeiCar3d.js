@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { KEI, KEI_PLAN } from './keiData.js';
 import { makeSurfaceMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
+import { attachVehicleJetEngines } from './buildVehicleJets.js';
 
 /**
  * Builds the protagonist's daily-driver Japanese Kei-Van ("KEI-340"):
@@ -673,6 +674,19 @@ export function buildKeiCar3D(ctx) {
   });
 
   // =========================================================================
+  // 5b. TWIN VECTORED VTOL/AFTERBURNER JET ENGINES (2基 — KEI-340)
+  // =========================================================================
+  const yRoofTop = yRoofSoffit + KEI.roofThick;
+  const jetSys = attachVehicleJetEngines(
+    keiDynamic,
+    [
+      { x: rx(0.28), y: yRoofTop + 0.19, z: rz(2.26), pylonY: -0.19 },
+      { x: rx(1.20), y: yRoofTop + 0.19, z: rz(2.26), pylonY: -0.19 },
+    ],
+    { name: 'KeiJetRig_2x', radius: 0.145, length: 0.94, accentColor: 0xfacc15, lightRange: 12.0 },
+  );
+
+  // =========================================================================
   // 6. INTERNAL UV-BAKED STATIC BATCHING INSIDE MOVABLE KEI ROOT
   // =========================================================================
   const { batchedGroup: keiBatched, stats: keiBatchStats } = batchStaticGroups([keiStatic]);
@@ -706,6 +720,10 @@ export function buildKeiCar3D(ctx) {
     steerWheelGroup,
     driveProp,
     localColliders,
+    jetCount: jetSys.jetCount,
+    jetRig: jetSys.jetRig,
+    jetPods: jetSys.jetPods,
+    updateJetVisuals: jetSys.updateJetVisuals,
     batchStats: keiBatchStats,
   };
 }

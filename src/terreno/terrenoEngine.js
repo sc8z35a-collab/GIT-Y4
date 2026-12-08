@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   TERRENO_WORLD,
   TERRENO_LANDMARKS,
+  WORLD_STOCK_LOCATIONS,
   ATMOSPHERE_PRESETS,
   evalMainRiver,
 } from './terrenoConfig.js';
@@ -86,10 +87,11 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   bridges.group.matrixWorldAutoUpdate = false;
 
   const initPos = new THREE.Vector3(TERRENO_WORLD.compoundCenterX, 1.5, TERRENO_WORLD.compoundCenterZ);
+  const initBudget = { deadline: Infinity, committedLayer: false, velX: 0, velZ: 0, forceSync: true };
   clipmap.update(initPos);
-  naturalLocations.update(initPos);
-  forest.update(initPos);
-  ecosystems.update(initPos);
+  naturalLocations.update(initPos, true);
+  forest.update(initPos, initBudget);
+  ecosystems.update(initPos, initBudget);
   subterranean.update(initPos);
   weather.update(initPos, 0.016, 0.0);
 
@@ -105,6 +107,11 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   let map2dInstance = null;
   let map3dInstance = null;
   let prevElapsed = 0;
+  let prevCamX = initPos.x;
+  let prevCamZ = initPos.z;
+  let smoothVelX = 0;
+  let smoothVelZ = 0;
+  const _frameBudget = { deadline: 0, committedLayer: false, velX: 0, velZ: 0, forceSync: false };
 
   function setTimeOfDay(presetId) {
     if (!ATMOSPHERE_PRESETS[presetId]) return ATMOSPHERE_PRESETS[currentTodId];
@@ -134,7 +141,24 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (forest.setSurfaceSuper) forest.setSurfaceSuper(enabled, maxAniso);
   }
 
-  function update(cameraPos, elapsed, flashlightState = null, realPhysState = null) {
+  function getWarmupObjects() {
+    const objs = [];
+    if (forest.getWarmupMeshes) objs.push(...forest.getWarmupMeshes());
+    if (ecosystems.getWarmupMeshes) objs.push(...ecosystems.getWarmupMeshes());
+    if (naturalLocations.getWarmupMeshes) objs.push(...naturalLocations.getWarmupMeshes());
+    if (subterranean.getWarmupMeshes) objs.push(...subterranean.getWarmupMeshes());
+    const extraGroups = [clipmap.group, water.group, storm.group, weather.group];
+    for (let i = 0; i < extraGroups.length; i++) {
+      const g = extraGroups[i];
+      if (!g) continue;
+      g.traverse((o) => {
+        if (o.isMesh || o.isPoints || o.isLine || o.isSprite) objs.push(o);
+      });
+    }
+    return objs;
+  }
+
+  function update(cameraPos, elapsed, flashlightState = null, realPhysState = null, opts = null) {
     // Strictly monotonic elapsed time: prevents rewinding or phantom drift when elapsed <= prevElapsed!
     const safeElapsed = (Number.isFinite(elapsed) && elapsed >= prevElapsed) ? elapsed : prevElapsed;
     const dt = safeElapsed > prevElapsed ? Math.min(0.05, safeElapsed - prevElapsed) : 0.0;
@@ -182,6 +206,27 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
 
     if (!root.visible) return;
 
+    // Track smoothed horizontal travel velocity for predictive ahead tile prefetching
+    if (cameraPos && Number.isFinite(cameraPos.x) && Number.isFinite(cameraPos.z)) {
+      const dx = cameraPos.x - prevCamX;
+      const dz = cameraPos.z - prevCamZ;
+      prevCamX = cameraPos.x;
+      prevCamZ = cameraPos.z;
+      const stepD = Math.hypot(dx, dz);
+      if (realPhysState && (Math.abs(realPhysState.playerVx || 0) > 0.2 || Math.abs(realPhysState.playerVz || 0) > 0.2)) {
+        smoothVelX = smoothVelX * 0.7 + (realPhysState.playerVx || 0) * 0.3;
+        smoothVelZ = smoothVelZ * 0.7 + (realPhysState.playerVz || 0) * 0.3;
+      } else if (dt > 0.001 && stepD > 0.005 && stepD < 120.0) {
+        const ivx = dx / dt;
+        const ivz = dz / dt;
+        smoothVelX = smoothVelX * 0.72 + ivx * 0.28;
+        smoothVelZ = smoothVelZ * 0.72 + ivz * 0.28;
+      } else if (stepD < 0.002) {
+        smoothVelX *= 0.85;
+        smoothVelZ *= 0.85;
+      }
+    }
+
     // Deep subterranean optimization: when underground inside natural caverns, hide surface clipmap/forest/clouds/storm!
     const deepSub = subterranean.isDeepUnderground && subterranean.isDeepUnderground(cameraPos);
     clipmap.group.visible = !deepSub;
@@ -193,10 +238,17 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     if (deepSub) storm.group.visible = false;
 
     if (!deepSub) {
+      const forceSync = Boolean(opts && opts.forceSync);
+      _frameBudget.deadline = forceSync ? Infinity : (performance.now() + 1.5);
+      _frameBudget.committedLayer = false;
+      _frameBudget.velX = smoothVelX;
+      _frameBudget.velZ = smoothVelZ;
+      _frameBudget.forceSync = forceSync;
+
       clipmap.update(cameraPos);
-      naturalLocations.update(cameraPos);
-      forest.update(cameraPos);
-      ecosystems.update(cameraPos);
+      naturalLocations.update(cameraPos, forceSync);
+      forest.update(cameraPos, _frameBudget);
+      ecosystems.update(cameraPos, _frameBudget);
     }
     subterranean.update(cameraPos);
   }
@@ -281,6 +333,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
         totalProcesses: geomorph.landforms.length,
         activeProcessCount: geomorph.geologyState?.activeProcessCount || 0,
         multiOccurrenceFeatures: geomorph.emergentFeatures?.length || 0,
+        curatedWorldLocations: WORLD_STOCK_LOCATIONS.length,
       },
       subterranean: subterranean.getStats ? subterranean.getStats() : null,
       weather: weather.getState(0),
@@ -299,6 +352,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     root,
     world: TERRENO_WORLD,
     landmarks: TERRENO_LANDMARKS,
+    worldStockLocations: WORLD_STOCK_LOCATIONS,
     landforms: naturalLocations.locations,
     emergentFeatures: geomorph.emergentFeatures,
     geologyState: geomorph.geologyState,
@@ -340,6 +394,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     cycleTimeOfDay,
     getTimeOfDay,
     setVisible,
+    getWarmupObjects,
     update,
     dispose,
     getOrCreateMap2D,

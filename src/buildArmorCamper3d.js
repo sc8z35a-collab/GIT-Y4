@@ -5,6 +5,7 @@ import {
 } from './warehouseAndArmorData.js';
 import { makeSurfaceMat, makeFrontMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
+import { attachVehicleJetEngines } from './buildVehicleJets.js';
 
 /**
  * Builds:
@@ -632,6 +633,20 @@ export function buildArmorCamperAndContainer3D(ctx) {
     interiorLights.push({ name: ld.name, floor: 1, zone: 'armor', light: pt, baseInt: ld.int });
   });
 
+  // HEX HEAVY-LIFT VECTORED VTOL/AFTERBURNER JET ENGINES (6基 — ARMOR-155, strictly fits GARAGE-200 gate!)
+  const armorJetSys = attachVehicleJetEngines(
+    aDynamic,
+    [
+      { x: rx(-0.34),     y: yRoof - 0.34, z: rz(3.15),  pylonX: 0.34 },
+      { x: rx(W + 0.34),  y: yRoof - 0.34, z: rz(3.15),  pylonX: -0.34 },
+      { x: rx(-0.34),     y: yRoof - 0.34, z: rz(8.10),  pylonX: 0.34 },
+      { x: rx(W + 0.34),  y: yRoof - 0.34, z: rz(8.10),  pylonX: -0.34 },
+      { x: rx(-0.34),     y: yRoof - 0.34, z: rz(12.75), pylonX: 0.34 },
+      { x: rx(W + 0.34),  y: yRoof - 0.34, z: rz(12.75), pylonX: -0.34 },
+    ],
+    { name: 'ArmorJetRig_6x', radius: 0.28, length: 1.78, accentColor: 0x34d399, lightRange: 24.0 },
+  );
+
   const { batchedGroup: armorBatched, stats: armorStats } = batchStaticGroups([aStatic]);
   armorRoot.add(armorBatched);
 
@@ -826,6 +841,10 @@ export function buildArmorCamperAndContainer3D(ctx) {
       hitchBtnRear,
       hitchBtnCab,
       setHitchVisual,
+      jetCount: armorJetSys.jetCount,
+      jetRig: armorJetSys.jetRig,
+      jetPods: armorJetSys.jetPods,
+      updateJetVisuals: armorJetSys.updateJetVisuals,
       batchStats: armorStats,
     },
     towContainer: {

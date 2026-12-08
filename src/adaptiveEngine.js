@@ -1,24 +1,40 @@
 /**
  * INNOVATIONS 2 & 5: POCO F7 (Adreno 825 / 120Hz) Dynamic Resolution Scaler (DRS),
- * Demand-Driven Shadow Scheduler, and 6-Level Spatial Portal Light-Budget Culler (B1F..RF).
+ * Demand-Driven Shadow Scheduler, and Fixed-Size GPU Light Pool (Zero Shader Recompiles!).
  */
 
+import * as THREE from 'three';
 import { VILLAGE } from './villageData.js';
 import { NULL_EREA, NULL_ELEVATOR } from './airshipData.js';
 import { HYPER_HOME_STATION, HYPER_NULL_STATION } from './hyperPodData.js';
 
 const DRS_STEPS = [0.85, 1.0, 1.25, 1.5, 1.75, 2.0];
+const POINT_LIGHT_POOL_SIZE = 8;
+const SPOT_LIGHT_POOL_SIZE = 2;
+
+const _tmpWorldPos = new THREE.Vector3();
+const _tmpTargetPos = new THREE.Vector3();
+
+function getLightWorldPos(obj, out) {
+  if (!obj) return out.set(0, 0, 0);
+  if (obj.parent) {
+    return out.copy(obj.position).applyMatrix4(obj.parent.matrixWorld);
+  }
+  return out.copy(obj.position);
+}
 
 export class AdaptiveMobileEngine {
-  constructor(renderer, postfx, house) {
+  constructor(renderer, postfx, house, scene = null) {
     this.renderer = renderer;
     this.postfx = postfx;
     this.house = house;
+    this.scene = scene || house?.root?.parent || null;
 
     this.surfaceSuper = false;
     this.baseMaxPR = Math.min(window.devicePixelRatio || 1, 2.0);
     this.maxPR = this.baseMaxPR;
     this.stepIdx = this._findStepForPR(Math.min(this.maxPR, 1.5));
+    this._appliedPR = -1;
 
     this.emaFrameMs = 8.33;
     this.detectedHz = 120;
@@ -30,10 +46,203 @@ export class AdaptiveMobileEngine {
     this.shadowUpdatesThisSec = 0;
     this.shadowSecTimer = 0;
     this.lastShadowRate = 0;
+    this.activePointLightCount = 0;
+
+    this.pointPool = [];
+    this.spotPool = [];
+    this.virtualHeadlights = [];
+    this._pointCandidates = [];
+    this._initFixedLightPools();
 
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this._applyPixelRatio();
+  }
+
+  /**
+   * Lock NUM_POINT_LIGHTS (8) and NUM_SPOT_LIGHTS (2 vehicle + 1 camera flashlight = 3)
+   * permanently constant across the entire session so walking, turning, or entering
+   * buildings/villages/basements NEVER triggers Three.js shader recompilation stalls!
+   */
+  _initFixedLightPools() {
+    if (!this.scene) return;
+    const poolSet = new Set();
+
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0.0, 12.0, 1.7);
+      pl.name = `GPU_PointLightPool_${i}`;
+      pl.castShadow = false;
+      pl.visible = true;
+      pl.position.set(0, -9999, 0);
+      this.scene.add(pl);
+      pl.updateMatrixWorld();
+      this.pointPool.push(pl);
+      poolSet.add(pl);
+    }
+
+    for (let i = 0; i < SPOT_LIGHT_POOL_SIZE; i++) {
+      const sp = new THREE.SpotLight(0xfff5e0, 0.0, 48.0, Math.PI * 0.26, 0.48, 1.25);
+      sp.name = `GPU_SpotLightPool_${i}`;
+      sp.castShadow = false;
+      sp.visible = true;
+      sp.position.set(0, -9999, 0);
+      const tgt = new THREE.Object3D();
+      tgt.name = `GPU_SpotLightPoolTarget_${i}`;
+      tgt.position.set(0, -10000, -1);
+      sp.target = tgt;
+      this.scene.add(sp);
+      this.scene.add(tgt);
+      sp.updateMatrixWorld();
+      tgt.updateMatrixWorld();
+      this.spotPool.push(sp);
+      poolSet.add(sp);
+    }
+
+    // Collect all vehicle headlight SpotLights as virtual light sources
+    const vehicles = [
+      this.house?.camper,
+      this.house?.kei,
+      this.house?.armorCamper,
+      this.house?.airshipK11,
+    ];
+    for (let vi = 0; vi < vehicles.length; vi++) {
+      const v = vehicles[vi];
+      if (!v || !Array.isArray(v.headlights)) continue;
+      for (let hi = 0; hi < v.headlights.length; hi++) {
+        const spot = v.headlights[hi];
+        if (!spot) continue;
+        spot.visible = false;
+        this.virtualHeadlights.push({ spot, vehicle: v });
+      }
+    }
+
+    // Hide all original PointLights (interiorLights + exteriorFillLights) so Three.js only counts the fixed pool!
+    for (const entry of this.house?.interiorLights || []) {
+      entry._poolActive = entry.light.intensity > 0.025;
+      entry.light.visible = false;
+    }
+    for (const entry of this.house?.exteriorFillLights || []) {
+      if (entry && entry.light) entry.light.visible = false;
+    }
+
+    // Safety sweep: ensure no stray non-pool PointLight or non-flashlight SpotLight remains visible
+    this.scene.traverse((obj) => {
+      if (poolSet.has(obj)) return;
+      if (obj.isPointLight) {
+        obj.visible = false;
+      } else if (obj.isSpotLight && !obj.castShadow) {
+        obj.visible = false;
+      }
+    });
+
+    this._syncGpuLightPools(1.6, 5.8);
+  }
+
+  _syncGpuLightPools(playerX = 1.6, playerZ = 5.8) {
+    if (this.pointPool.length === 0) return;
+
+    const cands = this._pointCandidates;
+    cands.length = 0;
+
+    const interiors = this.house?.interiorLights || [];
+    for (let i = 0; i < interiors.length; i++) {
+      const entry = interiors[i];
+      const inten = entry.light.intensity;
+      entry.light.visible = false;
+      entry._poolActive = inten > 0.025;
+      if (inten <= 0.02) continue;
+      getLightWorldPos(entry.light, _tmpWorldPos);
+      const dx = _tmpWorldPos.x - playerX;
+      const dz = _tmpWorldPos.z - playerZ;
+      const d2 = dx * dx + dz * dz;
+      cands.push({
+        light: entry.light,
+        wx: _tmpWorldPos.x,
+        wy: _tmpWorldPos.y,
+        wz: _tmpWorldPos.z,
+        score: d2 / Math.max(0.2, inten),
+      });
+    }
+
+    const fills = this.house?.exteriorFillLights || [];
+    for (let i = 0; i < fills.length; i++) {
+      const entry = fills[i];
+      if (!entry || !entry.light) continue;
+      entry.light.visible = false;
+      const inten = entry.light.intensity;
+      if (inten <= 0.02) continue;
+      getLightWorldPos(entry.light, _tmpWorldPos);
+      const dx = _tmpWorldPos.x - playerX;
+      const dz = _tmpWorldPos.z - playerZ;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 4225.0) continue; // > 65m away
+      cands.push({
+        light: entry.light,
+        wx: _tmpWorldPos.x,
+        wy: _tmpWorldPos.y,
+        wz: _tmpWorldPos.z,
+        score: (d2 + 12.0) / Math.max(0.2, inten),
+      });
+    }
+
+    if (cands.length > POINT_LIGHT_POOL_SIZE) {
+      cands.sort((a, b) => a.score - b.score);
+    }
+
+    const activeCount = Math.min(POINT_LIGHT_POOL_SIZE, cands.length);
+    this.activePointLightCount = activeCount;
+    for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
+      const slot = this.pointPool[i];
+      slot.visible = true;
+      if (i < activeCount) {
+        const src = cands[i];
+        const l = src.light;
+        slot.position.set(src.wx, src.wy, src.wz);
+        slot.color.copy(l.color);
+        slot.intensity = l.intensity;
+        slot.distance = l.distance;
+        slot.decay = l.decay;
+        slot.updateMatrixWorld();
+      } else {
+        if (slot.intensity !== 0) {
+          slot.intensity = 0;
+        }
+      }
+    }
+
+    // Sync active vehicle headlights into the fixed 2-slot SpotLight pool
+    let spotUsed = 0;
+    for (let i = 0; i < this.virtualHeadlights.length && spotUsed < SPOT_LIGHT_POOL_SIZE; i++) {
+      const vh = this.virtualHeadlights[i];
+      const src = vh.spot;
+      src.visible = false;
+      if (!vh.vehicle?.headlightsOn || src.intensity <= 0.01) continue;
+      getLightWorldPos(src, _tmpWorldPos);
+      const dx = _tmpWorldPos.x - playerX;
+      const dz = _tmpWorldPos.z - playerZ;
+      if (dx * dx + dz * dz > 160000.0) continue; // > 400m away
+
+      const slot = this.spotPool[spotUsed++];
+      slot.visible = true;
+      slot.position.copy(_tmpWorldPos);
+      if (src.target) {
+        getLightWorldPos(src.target, _tmpTargetPos);
+        slot.target.position.copy(_tmpTargetPos);
+        slot.target.updateMatrixWorld();
+      }
+      slot.color.copy(src.color);
+      slot.intensity = src.intensity;
+      slot.distance = src.distance;
+      slot.angle = src.angle;
+      slot.penumbra = src.penumbra;
+      slot.decay = src.decay;
+      slot.updateMatrixWorld();
+    }
+    for (let i = spotUsed; i < SPOT_LIGHT_POOL_SIZE; i++) {
+      const slot = this.spotPool[i];
+      slot.visible = true;
+      if (slot.intensity !== 0) slot.intensity = 0;
+    }
   }
 
   _findStepForPR(targetPR) {
@@ -64,6 +273,8 @@ export class AdaptiveMobileEngine {
   _applyPixelRatio() {
     const baseScale = DRS_STEPS[this.stepIdx];
     const targetPR = this.surfaceSuper ? Math.min(baseScale * 1.1, this.maxPR) : Math.min(baseScale, this.maxPR);
+    if (Math.abs(targetPR - this._appliedPR) < 0.015) return;
+    this._appliedPR = targetPR;
     this.renderer.setPixelRatio(targetPR);
     if (this.postfx) this.postfx.resize();
   }
@@ -123,9 +334,10 @@ export class AdaptiveMobileEngine {
     const nullShaftX = NULL_ELEVATOR?.shaft?.cx ?? -25.0;
     const nullShaftZ = NULL_ELEVATOR?.shaft?.cz ?? NULL_EREA.originZ;
     for (const entry of this.house.interiorLights) {
+      entry.light.visible = false;
       if (this._isPropLightForcedOff(entry.name, propStates)) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       const b = entry.light.userData?.building
@@ -133,7 +345,7 @@ export class AdaptiveMobileEngine {
       if (b === 'hyper_pod') {
         const activeHP = activeBuilding === 'hyper_pod' || floorIdx === -60;
         entry.light.intensity = activeHP ? entry.baseInt : 0;
-        entry.light.visible = activeHP;
+        entry._poolActive = activeHP;
         continue;
       }
       if (b === 'hyper_station') {
@@ -141,7 +353,7 @@ export class AdaptiveMobileEngine {
         const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
         const activeHS = floorIdx === -60 && Math.hypot(playerX - st.cx, playerZ - st.cz) < 42.0;
         entry.light.intensity = activeHS ? entry.baseInt : 0;
-        entry.light.visible = activeHS;
+        entry._poolActive = activeHS;
         continue;
       }
       if (b === 'hyper_elv') {
@@ -149,56 +361,56 @@ export class AdaptiveMobileEngine {
         const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
         const activeHE = Math.hypot(playerX - st.cx, playerZ - st.cz) < 18.0;
         entry.light.intensity = activeHE ? entry.baseInt : 0;
-        entry.light.visible = activeHE;
+        entry._poolActive = activeHE;
         continue;
       }
       if (b === 'null_hangar') {
         const nearNull = Math.hypot(playerX - NULL_EREA.originX, playerZ - NULL_EREA.originZ) < 95.0;
         const activeNH = nearNull && (floorIdx === -40 || activeBuilding === 'null_hangar' || activeBuilding === 'k11');
         entry.light.intensity = activeNH ? entry.baseInt : 0;
-        entry.light.visible = activeNH;
+        entry._poolActive = activeNH;
         continue;
       }
       if (b === 'null_elv') {
         const nearNullElv = inNullElevator || Math.hypot(playerX - nullShaftX, playerZ - nullShaftZ) < 14.0;
         entry.light.intensity = nearNullElv ? entry.baseInt : 0;
-        entry.light.visible = nearNullElv;
+        entry._poolActive = nearNullElv;
         continue;
       }
       if (b === 'k11') {
         const activeK11 = activeBuilding === 'k11';
         entry.light.intensity = activeK11 ? entry.baseInt : 0;
-        entry.light.visible = activeK11;
+        entry._poolActive = activeK11;
         continue;
       }
       if (b === 'armor') {
         const activeArmor = activeBuilding === 'armor';
         entry.light.intensity = activeArmor ? entry.baseInt : 0;
-        entry.light.visible = activeArmor;
+        entry._poolActive = activeArmor;
         continue;
       }
       if (b === 'village') {
         const activeV = Boolean(villageNearSet && villageNearSet.has(entry.name));
         entry.light.intensity = activeV ? entry.baseInt : 0;
-        entry.light.visible = activeV;
+        entry._poolActive = activeV;
         continue;
       }
       if (b === 'elevator') {
         const activeElv = inElevator || (activeBuilding === 'main' && floorIdx <= 1 && (floorIdx === elvStop));
         entry.light.intensity = activeElv ? entry.baseInt : 0;
-        entry.light.visible = activeElv;
+        entry._poolActive = activeElv;
         continue;
       }
       if (b === 'ext_elv') {
         const activeExtElv = inExtElevator || (floorIdx === 1 && activeBuilding === 'courtyard') || floorIdx === 7;
         entry.light.intensity = activeExtElv ? entry.baseInt : 0;
-        entry.light.visible = activeExtElv;
+        entry._poolActive = activeExtElv;
         continue;
       }
       if (inElevator) {
         const activeNear = b === 'main' && entry.floor === floorIdx && (entry.zone === 'north' || entry.zone === 'elv' || entry.zone === 'studio' || entry.zone === 'living');
         entry.light.intensity = activeNear ? entry.baseInt * 0.9 : 0;
-        entry.light.visible = activeNear;
+        entry._poolActive = activeNear;
         continue;
       }
       const sameBuilding = (b === 'both' && nearCompound)
@@ -211,8 +423,9 @@ export class AdaptiveMobileEngine {
         active = b3NearSet.has(entry.name);
       }
       entry.light.intensity = active ? entry.baseInt : 0;
-      entry.light.visible = active;
+      entry._poolActive = active;
     }
+    this._syncGpuLightPools(playerX, playerZ);
   }
 
   update(dtMs, dtSec, context = {}) {
@@ -221,9 +434,13 @@ export class AdaptiveMobileEngine {
     if (!Number.isFinite(this.emaFrameMs)) this.emaFrameMs = 16.67;
 
     this.sampleCount++;
-    // Exclude initial shader-compile hitch frames (>40ms) from EMA & refresh-rate classification
-    if (safeDtMs < 40.0 || this.steadySamples >= 45) {
+    // Exclude one-off hitch spikes (>34ms) from corrupting EMA & causing DRS resize feedback stutters
+    if (safeDtMs < 34.0) {
       this.emaFrameMs = this.emaFrameMs * 0.92 + safeDtMs * 0.08;
+      this.steadySamples++;
+    } else if (this.steadySamples >= 45) {
+      const clampedSpike = Math.min(28.0, this.emaFrameMs * 1.12 + 2.0);
+      this.emaFrameMs = this.emaFrameMs * 0.96 + clampedSpike * 0.04;
       this.steadySamples++;
     }
 
@@ -251,7 +468,7 @@ export class AdaptiveMobileEngine {
 
     if (this.cooldownFrames > 0) {
       this.cooldownFrames--;
-    } else if (this.steadySamples > 60) {
+    } else if (this.steadySamples > 60 && !context.warmupBusy) {
       const nextStepScale = this.stepIdx < DRS_STEPS.length - 1
         ? DRS_STEPS[this.stepIdx + 1] * (this.surfaceSuper ? 1.1 : 1.0)
         : Infinity;
@@ -259,7 +476,7 @@ export class AdaptiveMobileEngine {
       if (this.emaFrameMs > this.targetFrameMs * 1.18 && this.stepIdx > 0) {
         this.stepIdx--;
         this._applyPixelRatio();
-        this.cooldownFrames = 55;
+        this.cooldownFrames = 75;
       } else if (
         this.emaFrameMs < this.targetFrameMs * 0.72 &&
         this.stepIdx < DRS_STEPS.length - 1 &&
@@ -267,7 +484,7 @@ export class AdaptiveMobileEngine {
       ) {
         this.stepIdx++;
         this._applyPixelRatio();
-        this.cooldownFrames = 90;
+        this.cooldownFrames = 110;
       }
     }
 
@@ -287,7 +504,8 @@ export class AdaptiveMobileEngine {
 
   /**
    * Multi-Unit + 11-Level Main Tower (B4F..6F+RF) Spatial Portal Light Culler:
-   * Strictly keeps <= 6–7 interior point lights active on the GPU at any instant on POCO F7!
+   * Computes virtual light intensities and mirrors the top <= 8 lights into the fixed GPU pool
+   * so NUM_POINT_LIGHTS & NUM_SPOT_LIGHTS remain permanently constant (0 shader recompiles!).
    */
   _updateFloorSpatialLightBudget(dtSec, {
     currentFloor = 1,
@@ -317,39 +535,40 @@ export class AdaptiveMobileEngine {
     const blend = Math.max(0, Math.min(1, dtSec * 7.0));
 
     for (const entry of this.house.interiorLights) {
+      entry.light.visible = false;
       if (entry.name === 'Tatami_Lantern' && !safeProps.lantern_1f) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === 'Study_Desk' && !safeProps.lamp_study) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === '5F_Studio_Drafting' && safeProps.lamp_5f_drafting === false) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === '5F_Conservatory_Lamp' && safeProps.lamp_5f_conservatory === false) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === '6F_Hearth_Fire' && safeProps.fireplace_6f === false) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === 'Attic_Lantern' && !safeProps.lantern_attic) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
       if (entry.name === 'Annex_Cafe_Lamp' && safeProps.lamp_annex_cafe === false) {
         entry.light.intensity = 0;
-        entry.light.visible = false;
+        entry._poolActive = false;
         continue;
       }
 
@@ -441,13 +660,31 @@ export class AdaptiveMobileEngine {
 
       const targetInt = entry.baseInt * weight;
       entry.light.intensity += (targetInt - entry.light.intensity) * blend;
-      entry.light.visible = entry.light.intensity > 0.025;
+      if (entry.light.intensity < 0.002 && targetInt === 0) entry.light.intensity = 0;
+      entry._poolActive = entry.light.intensity > 0.025;
     }
+
+    this._syncGpuLightPools(playerX, playerZ);
+  }
+
+  dispose() {
+    if (this.scene) {
+      for (let i = 0; i < this.pointPool.length; i++) {
+        this.scene.remove(this.pointPool[i]);
+      }
+      for (let i = 0; i < this.spotPool.length; i++) {
+        const sp = this.spotPool[i];
+        if (sp.target) this.scene.remove(sp.target);
+        this.scene.remove(sp);
+      }
+    }
+    this.pointPool.length = 0;
+    this.spotPool.length = 0;
+    this.virtualHeadlights.length = 0;
   }
 
   getTelemetry() {
     const info = this.renderer.info;
-    const activeLights = this.house.interiorLights.filter((l) => l.light.visible).length;
     const safeEma = Number.isFinite(this.emaFrameMs) ? Math.max(1, this.emaFrameMs) : 16.67;
     return {
       fps: Math.round(1000 / safeEma),
@@ -457,7 +694,7 @@ export class AdaptiveMobileEngine {
       surfaceSuper: this.surfaceSuper,
       drawCalls: (this.postfx && this.postfx.lastMainCalls) ? this.postfx.lastMainCalls : info.render.calls,
       triangles: (this.postfx && this.postfx.lastMainTris) ? this.postfx.lastMainTris : info.render.triangles,
-      activeLights,
+      activeLights: this.activePointLightCount,
       shadowRate: this.lastShadowRate,
     };
   }
