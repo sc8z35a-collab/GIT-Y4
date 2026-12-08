@@ -549,11 +549,11 @@ function renderMap3DLabels(m3d, pose) {
   if (map3dMetaLine && pose) {
     const hp = pose.hyperPodPose;
     if (hp && hp.isMoving) {
-      map3dMetaLine.textContent = `3D地形マップ • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h 走行中`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h`;
     } else if (pose.room && pose.room.nameJp) {
-      map3dMetaLine.textContent = `3D地形マップ • ${pose.room.nameJp}`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • ${pose.room.nameJp}`;
     } else {
-      map3dMetaLine.textContent = '3D地形マップ • 60×60km';
+      map3dMetaLine.textContent = '3D地形マップ • 150×200km';
     }
   }
 }

@@ -659,8 +659,8 @@ export const EXTENDED_TREE_SPECIES_V4 = ALL_TREE_SPECIES_28.slice(7);
  * Returns index `0..27` into `ALL_TREE_SPECIES_28`, or `-1` if soil/climate forbids trees!
  */
 export function pickPhytosociologicalSpecies(wx, wz, elevASL, slope, onRiverBank, eco, lfKind, roll) {
-  // 1. Strict ecological rejection: ZERO trees on bare rock, cliffs, lava, badlands, snow summits (>2,520m) or abyssal brine floor (<-700m)!
-  if (elevASL > 2520 || elevASL < -700) return -1;
+  // 1. Strict ecological rejection: ZERO trees on bare rock, cliffs, lava, badlands, snow summits (>1,300m) or abyssal brine floor (<-700m)!
+  if (elevASL > 1300 || elevASL < -700) return -1;
   const soil = eco ? eco.soilDepth : 0.65;
   const moist = eco ? eco.moisture : 0.55;
   const stand = eco ? eco.stand : 0.5;
@@ -669,18 +669,18 @@ export function pickPhytosociologicalSpecies(wx, wz, elevASL, slope, onRiverBank
   // Steep rock slopes (> 29° ≈ 0.56): only rare tenacious pines on ledges with pockets of soil
   if (slope > 0.56) {
     if (slope > 0.64 || soil < 0.25 || roll > 0.28) return -1;
-    return elevASL > 1650 ? 27 : (roll < 0.18 ? 5 : 14); // Akamatsu / Kuromatsu / Himekomatsu
+    return elevASL > 920 ? 27 : (roll < 0.18 ? 5 : 14); // Akamatsu / Kuromatsu / Himekomatsu
   }
 
-  // 2. High Alpine Timberline Krummholz Belt (+2,100m .. +2,520m ASL)
-  if (elevASL > 2100) {
+  // 2. High Alpine Timberline Krummholz Belt (+1,140m .. +1,300m ASL)
+  if (elevASL > 1140) {
     if (roll < 0.74) return 17; // Haimatsu Dwarf Stone Pine (74% pure alpine pine carpet!)
     if (roll < 0.90) return 18; // Dakekanba Subalpine Birch (16%)
     return 26;                  // Weathered Karekigi Silver Snag (10%)
   }
 
-  // 3. Subalpine Conifer & Birch Highlands (+1,480m .. +2,100m ASL)
-  if (elevASL > 1480) {
+  // 3. Subalpine Conifer & Birch Highlands (+880m .. +1,140m ASL)
+  if (elevASL > 880) {
     if (stand < 0.42) {
       // Pure Subalpine Conifer Belt: Momi Fir + Kometsuga Hemlock + Himekomatsu
       if (roll < 0.52) return 16; // Kometsuga Hemlock

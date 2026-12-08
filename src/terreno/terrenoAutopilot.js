@@ -46,6 +46,10 @@ export const AUTOPILOT_WAYPOINTS = [
   { id: 'wp29', num: '29', nameJp: '南部沖積松原口',     x:    640, z:  24200 },
   { id: 'wp30', num: '30', nameJp: '南東松原平原',       x:  13600, z:  24600 },
   { id: 'wp31', num: 'NL', nameJp: 'NULL EREA (K-11基地)', x:   28, z:  29910 },
+  { id: 'wp32', num: 'FN', nameJp: '極北氷冠山麓',       x: -24000, z: -76000 },
+  { id: 'wp33', num: 'FW', nameJp: '極西断層連峰口',     x: -54000, z:  12000 },
+  { id: 'wp34', num: 'FE', nameJp: '極東外輪火山口',     x:  56000, z: -22000 },
+  { id: 'wp35', num: 'FS', nameJp: '最南極光アルプス口', x:  18000, z:  82000 },
 ];
 
 export const DYNAMIC_TARGETS = [
@@ -59,7 +63,7 @@ export const DYNAMIC_TARGETS = [
 ];
 
 const GRID_W = 240;
-const GRID_H = 240;
+const GRID_H = 320;
 const CELL_W = TERRENO_WORLD.width / (GRID_W - 1);
 const CELL_H = TERRENO_WORLD.depth / (GRID_H - 1);
 

@@ -365,7 +365,7 @@ export class FirstPersonHouseExplorer {
     // Locked daylight countryside atmosphere
     this.currentTodId = 'day';
     this.lastNear = 0.16;
-    this.lastFar = 95000;
+    this.lastFar = 140000;
     this._lastShadowTargetX = 0.5;
     this._lastShadowTargetZ = 4.5;
     this._lastShadowMoveTime = 0;
@@ -426,7 +426,7 @@ export class FirstPersonHouseExplorer {
 
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.16, 95000);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.16, 140000);
     this.scene.add(this.camera);
   }
 
@@ -540,7 +540,7 @@ export class FirstPersonHouseExplorer {
     const outdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && !this.drivingVehicle;
     const inNullForce = this.drivingVehicle === 'null_force';
     const targetNear = this.currentFloor <= 0 ? 0.08 : (inNullForce ? 0.10 : (outdoors ? 0.22 : 0.16));
-    const targetFar = this.currentFloor === -60 ? 280 : (underground ? 140 : 95000);
+    const targetFar = this.currentFloor === -60 ? 280 : (underground ? 140 : 140000);
     const podSpeedKmh = (this.inHyperPod && this.house?.hyperPodSystem?.pod)
       ? (this.house.hyperPodSystem.pod.speedKmh || 0)
       : 0;

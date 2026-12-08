@@ -45,7 +45,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 2.6,
     windDirDeg: 245,
     seaLevelTempC: 21.0,
-    freezingLevelM: 3250,
+    freezingLevelM: 1620,
     pressureHpa: 1024,
     humidity: 0.42,
     wetness: 0.0,
@@ -73,7 +73,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 4.8,
     windDirDeg: 235,
     seaLevelTempC: 19.0,
-    freezingLevelM: 2950,
+    freezingLevelM: 1520,
     pressureHpa: 1017,
     humidity: 0.56,
     wetness: 0.0,
@@ -101,7 +101,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 7.4,
     windDirDeg: 210,
     seaLevelTempC: 15.0,
-    freezingLevelM: 2450,
+    freezingLevelM: 1380,
     pressureHpa: 1007,
     humidity: 0.78,
     wetness: 0.14,
@@ -129,7 +129,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 2.0,
     windDirDeg: 185,
     seaLevelTempC: 13.5,
-    freezingLevelM: 2400,
+    freezingLevelM: 1350,
     pressureHpa: 1015,
     humidity: 0.96,
     wetness: 0.34,
@@ -157,7 +157,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 5.5,
     windDirDeg: 255,
     seaLevelTempC: 18.0,
-    freezingLevelM: 2800,
+    freezingLevelM: 1460,
     pressureHpa: 1011,
     humidity: 0.84,
     wetness: 0.56,
@@ -185,7 +185,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 8.2,
     windDirDeg: 225,
     seaLevelTempC: 14.0,
-    freezingLevelM: 2250,
+    freezingLevelM: 1320,
     pressureHpa: 1003,
     humidity: 0.92,
     wetness: 0.72,
@@ -213,7 +213,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 15.5,
     windDirDeg: 230,
     seaLevelTempC: 12.5,
-    freezingLevelM: 2050,
+    freezingLevelM: 1260,
     pressureHpa: 994,
     humidity: 0.98,
     wetness: 0.96,
@@ -241,7 +241,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 24.0,
     windDirDeg: 240,
     seaLevelTempC: 11.5,
-    freezingLevelM: 1950,
+    freezingLevelM: 1220,
     pressureHpa: 982,
     humidity: 0.99,
     wetness: 1.0,
@@ -325,7 +325,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 18.5,
     windDirDeg: 295,
     seaLevelTempC: 3.5,
-    freezingLevelM: 750,
+    freezingLevelM: 680,
     pressureHpa: 992,
     humidity: 0.88,
     wetness: 0.74,
@@ -353,7 +353,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 19.0,
     windDirDeg: 278,
     seaLevelTempC: 27.5,
-    freezingLevelM: 4200,
+    freezingLevelM: 2200,
     pressureHpa: 1009,
     humidity: 0.24,
     wetness: 0.0,
@@ -366,7 +366,7 @@ export const WEATHER_TYPES = [
   {
     id: 'aurora',
     nameJp: 'オーロラ・極光',
-    descJp: '4000m峰の彼方に緑紫の立体オーロラカーテンが揺らめく',
+    descJp: '1500m峰の彼方に緑紫の立体オーロラカーテンが揺らめく',
     cloudCoverage: 0.20,
     cloudDarkness: 0.10,
     stormTower: 0.0,
@@ -381,7 +381,7 @@ export const WEATHER_TYPES = [
     windSpeedMs: 3.2,
     windDirDeg: 15,
     seaLevelTempC: 1.5,
-    freezingLevelM: 1150,
+    freezingLevelM: 880,
     pressureHpa: 1022,
     humidity: 0.48,
     wetness: 0.0,
@@ -1029,11 +1029,11 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     pushLobe(cx + (rng() - 0.5) * 140 * scale, cy + (210 + rng() * 120) * scale, cz + (rng() - 0.5) * 140 * scale, 1.0, (310 + rng() * 150) * scale, (250 + rng() * 120) * scale, seed, 0.95);
   }
 
-  // Layer 2: Orographic Lenticular & Summit Cap Clouds (12 clusters × 5 lobes = 60 lobes at y = 2,450..3,600m local!)
+  // Layer 2: Orographic Lenticular & Summit Cap Clouds (12 clusters × 5 lobes = 60 lobes hugging 1,350..1,500m summits!)
   for (let c = 0; c < 12; c++) {
     const cx = (rng() - 0.5) * 24000.0;
     const cz = (rng() - 0.5) * 24000.0;
-    const cy = 2480.0 + rng() * 1080.0;
+    const cy = 1040.0 + rng() * 440.0;
     const seed = rng();
     for (let k = 0; k < 5; k++) {
       const ang = (k / 5) * Math.PI * 2 + seed * 4.0;
@@ -1042,11 +1042,11 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     }
   }
 
-  // Layer 3: Towering Cumulonimbus Storm Anvils (12 towers × 6 lobes = 72 lobes at y = 1,450..3,200m local!)
+  // Layer 3: Towering Cumulonimbus Storm Anvils (12 towers × 6 lobes = 72 lobes at y = 1,150..2,400m local!)
   for (let c = 0; c < 12; c++) {
     const cx = (rng() - 0.5) * 24000.0;
     const cz = (rng() - 0.5) * 24000.0;
-    const cy = 1480.0 + rng() * 450.0;
+    const cy = 1150.0 + rng() * 350.0;
     const seed = rng();
     for (let k = 0; k < 6; k++) {
       const hFrac = k / 5.0; // 0 dark brooding base -> 1 high glowing anvil top
@@ -1054,7 +1054,7 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
       const ang = k * 2.1 + seed * 6.0;
       pushLobe(
         cx + Math.cos(ang) * spread * (0.4 + rng() * 0.6),
-        cy + hFrac * 1250.0,
+        cy + hFrac * 1050.0,
         cz + Math.sin(ang) * spread * (0.4 + rng() * 0.6),
         3.0,
         (hFrac > 0.7 ? 780 : 540) + rng() * 240,
@@ -1065,11 +1065,11 @@ function buildFloatingCloudsMesh(microNoiseTexture, atmoUniforms) {
     }
   }
 
-  // Layer 4: High-Altitude Sunlit Cirrus Ice-Crystal Veils (remaining 44 lobes at y = 4,100..4,750m local!)
+  // Layer 4: High-Altitude Sunlit Cirrus Ice-Crystal Veils (remaining 44 lobes at y = 2,650..3,400m local!)
   while (idx < TOTAL_LOBES) {
     const cx = (rng() - 0.5) * 32000.0;
     const cz = (rng() - 0.5) * 32000.0;
-    const cy = 4120.0 + rng() * 620.0;
+    const cy = 2650.0 + rng() * 750.0;
     const seed = rng();
     pushLobe(cx, cy, cz, 4.0, 1450 + rng() * 950, 260 + rng() * 140, seed, 0.75);
   }

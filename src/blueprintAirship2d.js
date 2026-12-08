@@ -1143,7 +1143,7 @@ export function buildAirshipK11BlueprintSVG(bp, svg, defs) {
   p5.appendChild(el('text', { x: 588, y: 825, 'font-size': 8.2, 'font-weight': 800, fill: '#fde68a' },
     '開発体制 : 機械技術系会社の設立者（主人公）が有志社員9名を引き抜き結成した精鋭技術部隊「tecnica forces」（計10名）'));
   p5.appendChild(el('text', { x: 588, y: 837, 'font-size': 7.0, fill: '#cbd5e1' },
-    '開発期間 2年間をかけて完成させた初の住み込み型高速飛行船「K-11」。以下の4つの革新的技術ブレイクスルーを搭載し、60×60kmの大地と空を完全制覇する。'));
+    '開発期間 2年間をかけて完成させた初の住み込み型高速飛行船「K-11」。以下の4つの革新的技術ブレイクスルーを搭載し、150×200kmの大地と空を完全制覇する。'));
 
   const bts = [
     {

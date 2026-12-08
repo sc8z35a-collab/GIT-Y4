@@ -189,7 +189,7 @@ export function evalSharedMicroRelief(wx, wz, suppressFactor, macroSlope = 0.0, 
 }
 
 // ============================================================================
-// TERRENO 8.0 — 24 DISTINCT NAMED ECOLOGICAL BIOMES (-2,000 m .. +4,100 m ASL)
+// TERRENO 10.0 — 24 DISTINCT NAMED ECOLOGICAL BIOMES (-800 m .. +1,500 m ASL)
 // ============================================================================
 export const BIOME_CATALOG_24 = [
   { id: 'abyssal_brine_trench',      index: 1,  zone: 'abyssal',    nameJp: '深淵塩水海溝底帯' },
@@ -215,7 +215,7 @@ export const BIOME_CATALOG_24 = [
   { id: 'alpine_flower_tundra',      index: 21, zone: 'alpine',     nameJp: '高山お花畑・ツンドラ草原帯' },
   { id: 'alpine_granite_scree',      index: 22, zone: 'alpine',     nameJp: '高山岩稜・ガレ場＆断崖帯' },
   { id: 'nival_snowfield_glacier',   index: 23, zone: 'nival',      nameJp: '氷雪・万年雪カール氷河帯' },
-  { id: 'extreme_summit_serac',      index: 24, zone: 'nival',      nameJp: '4000m級・極高氷壁＆セラック尖峰帯' },
+  { id: 'extreme_summit_serac',      index: 24, zone: 'nival',      nameJp: '1500m級・極高氷壁＆セラック尖峰帯' },
 ];
 
 export function evalBiomeAt(asl, slope, moisture, litho, regions, inRiver = false) {
@@ -226,14 +226,14 @@ export function evalBiomeAt(asl, slope, moisture, litho, regions, inRiver = fals
 
   if (inRiver) return BIOME_CATALOG_24[6]; // alluvial_emerald_riparian
 
-  // 1. Extreme High Alpine & Glaciated Nival Belts (+2,120 m .. +4,000 m ASL)
-  if (asl >= 3420) return BIOME_CATALOG_24[23]; // extreme_summit_serac
-  if (asl >= 2860) return slope > 0.92 ? BIOME_CATALOG_24[21] : BIOME_CATALOG_24[22]; // nival_snowfield_glacier / granite scree
-  if (asl >= 2440) {
+  // 1. High Alpine & Glaciated Nival Belts (+1,140 m .. +1,500 m ASL)
+  if (asl >= 1440) return BIOME_CATALOG_24[23]; // extreme_summit_serac
+  if (asl >= 1360) return slope > 0.92 ? BIOME_CATALOG_24[21] : BIOME_CATALOG_24[22]; // nival_snowfield_glacier / granite scree
+  if (asl >= 1250) {
     if (slope > 0.54 || lVolc > 0.45 || lOchre > 0.45) return BIOME_CATALOG_24[21]; // alpine_granite_scree
     return BIOME_CATALOG_24[20]; // alpine_flower_tundra
   }
-  if (asl >= 2120) {
+  if (asl >= 1140) {
     if (slope > 0.68) return BIOME_CATALOG_24[21]; // alpine_granite_scree
     return BIOME_CATALOG_24[19]; // krummholz_dwarf_pine
   }
@@ -255,26 +255,26 @@ export function evalBiomeAt(asl, slope, moisture, litho, regions, inRiver = fals
     return BIOME_CATALOG_24[5]; // subterranean_mist_canyon
   }
 
-  // 3. Subalpine Belts (+1,460 m .. +2,140 m ASL)
-  if (asl >= 1460) {
+  // 3. Subalpine Belts (+880 m .. +1,140 m ASL)
+  if (asl >= 880) {
     if (lPeat > 0.42 && slope < 0.26) return BIOME_CATALOG_24[18]; // subalpine_moor_tarns
     if (lVolc > 0.58 && slope > 0.45) return BIOME_CATALOG_24[13]; // basalt_lava_heath
-    if (asl >= 1680 || (regions && regions.hills > 0.35)) return BIOME_CATALOG_24[17]; // subalpine_fir_taiga
+    if (asl >= 980 || (regions && regions.hills > 0.35)) return BIOME_CATALOG_24[17]; // subalpine_fir_taiga
     return BIOME_CATALOG_24[16]; // birch_cloud_woodland
   }
 
-  // 4. Lithology-Dominant & Wetland Specialist Biomes (+60 m .. +1,460 m ASL)
-  if (lPeat > 0.48 && slope < 0.25 && asl < 920) return BIOME_CATALOG_24[7]; // misty_peat_mire
+  // 4. Lithology-Dominant & Wetland Specialist Biomes (+60 m .. +880 m ASL)
+  if (lPeat > 0.48 && slope < 0.25 && asl < 720) return BIOME_CATALOG_24[7]; // misty_peat_mire
   if (lOchre > 0.50 && moisture < 0.52) return BIOME_CATALOG_24[10]; // redrock_canyon_scrub
   if (lLime > 0.50) return BIOME_CATALOG_24[12]; // karst_limestone_maquis
   if (lVolc > 0.54) return BIOME_CATALOG_24[13]; // basalt_lava_heath
 
-  // 5. Cool & Warm Montane Regional Forest Biomes (+60 m .. +1,460 m ASL)
-  if (asl >= 1120) {
+  // 5. Cool & Warm Montane Regional Forest Biomes (+60 m .. +880 m ASL)
+  if (asl >= 720) {
     if (regions && regions.plateau > 0.34) return BIOME_CATALOG_24[16]; // birch_cloud_woodland
     return moisture < 0.38 ? BIOME_CATALOG_24[15] : BIOME_CATALOG_24[14]; // akama_redpine_ridge / montane_beech_primeval
   }
-  if (asl >= 680) {
+  if (asl >= 520) {
     if (regions && regions.meadow > 0.42 && slope < 0.36) return BIOME_CATALOG_24[11]; // susuki_highland_steppe
     if (moisture < 0.36 || slope > 0.52) return BIOME_CATALOG_24[15]; // akama_redpine_ridge
     return BIOME_CATALOG_24[14]; // montane_beech_primeval
@@ -687,9 +687,9 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
       const lakeSoilClear = maxLakeSubm > -0.8 ? (1.0 - quinticSmoothstep(-0.8, 0.25, maxLakeSubm)) : 1.0;
 
       const slopeSoil = 1.0 - quinticSmoothstep(0.28, 0.58, slope);
-      // TERRENO 9.0 (-800 m .. +4,000 m): Lush forests up to +2,450 m timberline & inside sheltered -680 m cloud-fern ravines;
-      // strictly barren above +2,540 m alpine rock/glaciers and below -710 m abyssal salt/obsidian trench floor!
-      const altSoilHigh = 1.0 - quinticSmoothstep(2160.0, 2540.0, asl);
+      // TERRENO 10.0 (-800 m .. +1,500 m): Lush forests up to +1,260 m timberline & inside sheltered -680 m cloud-fern ravines;
+      // strictly barren above +1,290 m alpine rock/snowfields and below -710 m abyssal salt/obsidian trench floor!
+      const altSoilHigh = 1.0 - quinticSmoothstep(1120.0, 1290.0, asl);
       const altSoilLow = quinticSmoothstep(-730.0, -560.0, asl);
       const altSoil = altSoilHigh * altSoilLow;
       const rockPenA = lVolc * 0.92;
@@ -701,8 +701,8 @@ function computeFastHorizonAndSoilEcoAtlases(heights, lithoRGBA, flowArea512, W,
       const soilDepth = clamp01(slopeSoil * altSoil * rivSoilClear * lakeSoilClear * (1.0 - rockPenalty * 0.88) * (0.78 + 0.22 * (1.0 - curv)));
 
       const southSunBias = clamp01(nz * 0.5 + 0.5);
-      // Full 4,800 m lapse-rate normalization across [-800 m .. +4,000 m]
-      const tempNorm = clamp01(1.0 - (asl + 800.0) * (1.0 / 4800.0) + (southSunBias - 0.5) * 0.07);
+      // Full 2,300 m lapse-rate normalization across [-800 m .. +1,500 m]
+      const tempNorm = clamp01(1.0 - (asl + 800.0) * (1.0 / 2300.0) + (southSunBias - 0.5) * 0.07);
       const moisture = geoRGBA[so4 + 1];
 
       soilEcoRGBA[ho4] = (soilDepth * 255.0 + 0.5) | 0;
@@ -983,8 +983,8 @@ function bakeTerrenoAtlasesCore(W, H) {
     };
   });
 
-  // PASS 1A: 256×256 Asymmetric Orogenic Chains + High-Contrast Multi-Scale Continental Foothill Relief
-  const CW = 256, CH = 256;
+  // PASS 1A: 384×512 Isotropic Asymmetric Orogenic Chains + High-Contrast Multi-Scale Continental Foothill Relief
+  const CW = 384, CH = 512;
   const orogUp256 = new Float32Array(CW * CH);
   const orogDown256 = new Float32Array(CW * CH);
   const macroBase256 = new Float32Array(CW * CH);
@@ -1006,7 +1006,7 @@ function bakeTerrenoAtlasesCore(W, H) {
       const wzW = wz + warpZ;
 
       // Continental relief-contrast envelope: creates strong authentic contrast between sheltered valley basins
-      // and bold steep folded foothill massifs / escarpments across the ENTIRE 60x60 km world (zero flat plains!)
+      // and bold steep folded foothill massifs / escarpments across the ENTIRE 150x200 km world (zero flat plains!)
       const relRaw = fastFbm2(wxW * 0.000095 + 3.1, wzW * 0.000095 - 5.4);
       const reliefEnergy = quinticSmoothstep(0.18, 0.80, relRaw);
 
@@ -1026,12 +1026,13 @@ function bakeTerrenoAtlasesCore(W, H) {
       const rFold = rCuesta * rCuesta * rCuesta;
       const rMed = r2 * r2;
 
-      // Rich real-world foothill relief (~-65 m sunken basins .. +580 m dramatic folded ridges even outside major chains!)
-      macroBase256[rowC + cx] =
+      // Rich real-world foothill relief (~-45 m sunken basins .. +340 m folded ridges leaving full headroom up to +1,500 m ASL!)
+      macroBase256[rowC + cx] = (
         (fMacro - 0.34) * (135.0 + 185.0 * reliefEnergy) +
         rMac * (150.0 + 240.0 * reliefEnergy) +
         rFold * (88.0 + 150.0 * reliefEnergy) +
-        rMed * (46.0 + 68.0 * reliefEnergy) - 34.0;
+        rMed * (46.0 + 68.0 * reliefEnergy) - 34.0
+      ) * 0.62;
       rMacro256[rowC + cx] = rMac;
       rMed256[rowC + cx] = rMed;
 
@@ -1629,12 +1630,14 @@ export function buildTerrenoGeomorphology() {
   const villBlendR2 = villBlendR * villBlendR;
   const compGroundY = TERRENO_WORLD.compoundGroundY;
   const villGroundY = TERRENO_WORLD.villageGroundY;
+  const minSurfaceLocalY = TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL;
+  const maxSurfaceLocalY = TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL;
   const invNrmSlopeScale = 1.0 / (255.0 * 0.45);
 
   /**
    * ULTRA-FAST ZERO-ALLOCATION C2 CONTINUOUS TERRAIN HEIGHT QUERY (1:1 BIT-MATCHED TO GPU CLIPMAP!)
    * Uses quantized normalRGBA.b slope matching GPU, smooth analytical settlement blend (0 cliff walls!),
-   * and continuous sub-grid Kurosugi River, 8 Natural Fords & Braided River Islands!
+   * continuous sub-grid Kurosugi River, 8 Natural Fords & Braided River Islands, and strict 1,500m ASL ceiling!
    */
   function getTerrainHeightAt(wx, wz) {
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return compGroundY;
@@ -1674,7 +1677,7 @@ export function buildTerrenoGeomorphology() {
       villW = 1.0 - quinticSmoothstep(villFlatR, villBlendR, Math.sqrt(dVill2));
     }
     let southW = 0.0;
-    if (wz > sr.minZ - sr.blend && wx > sr.minX - sr.blend && wx < sr.maxX + sr.blend) {
+    if (wz > sr.minZ - sr.blend && wz < sr.maxZ + sr.blend && wx > sr.minX - sr.blend && wx < sr.maxX + sr.blend) {
       southW = evalSouthRectWeight(wx, wz);
       if (southW >= 0.999) return southRectY;
     }
@@ -1731,6 +1734,8 @@ export function buildTerrenoGeomorphology() {
     if (compW > 0.0) y = y * (1.0 - compW) + compGroundY * compW;
     if (villW > 0.0) y = y * (1.0 - villW) + villGroundY * villW;
     if (southW > 0.0) y = y * (1.0 - southW) + southRectY * southW;
+    if (y > maxSurfaceLocalY) y = maxSurfaceLocalY;
+    else if (y < minSurfaceLocalY) y = minSurfaceLocalY;
     return y;
   }
 
@@ -1808,7 +1813,7 @@ export function buildTerrenoGeomorphology() {
       dComp2 < (compBlendR + hStep + 20.0) * (compBlendR + hStep + 20.0) ||
       dVill2 < (villBlendR + hStep + 20.0) * (villBlendR + hStep + 20.0) ||
       dxRiv < rv.halfWidth + 68.0 ||
-      (wz > sr.minZ - sr.blend - 10.0 && wx > sr.minX - sr.blend - 10.0 && wx < sr.maxX + sr.blend + 10.0)
+      (wz > sr.minZ - sr.blend - 10.0 && wz < sr.maxZ + sr.blend + 10.0 && wx > sr.minX - sr.blend - 10.0 && wx < sr.maxX + sr.blend + 10.0)
     ) {
       return getNormalAt(wx, wz, hStep);
     }
@@ -1889,7 +1894,7 @@ export function buildTerrenoGeomorphology() {
   }
 
   /**
-   * Fast survey-grade geomorphological & 24-biome telemetry for the TERRENO 9.5 2D map HUD (< 0.01 ms).
+   * Fast survey-grade geomorphological & 24-biome telemetry for the TERRENO 10.0 2D map HUD (< 0.01 ms).
    */
   function getGeoTelemetryAt(wx, wz) {
     const safeX = Number.isFinite(wx) ? wx : compX;
@@ -1923,15 +1928,15 @@ export function buildTerrenoGeomorphology() {
     const lPeat = lithoRGBA[o4 + 3];
     let lithoJp = '花崗岩・森林土壌';
     if (waterDepthM > 0) lithoJp = natW > y + 0.05 ? '自然湖盆' : '清流河床';
-    else if (asl >= 3400 && slopeDeg < 52) lithoJp = '極高氷河・青氷セラック';
-    else if (asl >= 2780 && slopeDeg < 48) lithoJp = '万年雪・氷雪圏';
+    else if (asl >= 1430 && slopeDeg < 52) lithoJp = '極高氷河・青氷セラック';
+    else if (asl >= 1330 && slopeDeg < 48) lithoJp = '万年雪・氷雪圏';
     else if (asl <= -540) lithoJp = lVol >= 75 ? '深淵熱水・黒曜玄武岩' : '深淵岩塩・裂谷堆積岩';
     else if (lVol >= 90 && lVol >= lLim && lVol >= lOch) lithoJp = slopeDeg > 28 ? '柱状玄武岩' : '溶岩玄武岩';
     else if (lLim >= 90 && lLim >= lOch) lithoJp = '石灰岩カルスト';
     else if (lOch >= 90) lithoJp = lLim >= 70 ? '硫気・石灰華' : '凝灰岩・赤色砂岩';
     else if (lPeat >= 95 && slopeDeg < 22) lithoJp = '泥炭湿原';
     else if (slopeDeg >= 36) lithoJp = '花崗岩断崖';
-    else if (slopeDeg >= 24 && asl > 900) lithoJp = '高山崖錐ガレ場';
+    else if (slopeDeg >= 24 && asl > 760) lithoJp = '高山崖錐ガレ場';
 
     const rw = evalRegionWeights(safeX, safeZ);
     const biome = evalBiomeAt(
