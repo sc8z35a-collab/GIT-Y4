@@ -236,7 +236,7 @@ export const AIRSHIP_K11 = {
   maxFuelL: 100.0,               // EXACT 100L max tank!
   maxRangeKm: 300.0,             // 100L × 3km/L = 300km!
   maxAltitudeAGL: 1200.0,
-  maxAltitudeASL: 4600.0,
+  maxAltitudeASL: 2700.0,
   cruiseAltitudeAGL: 92.0,
   pilotSeatLocal: { x: 2.40, z: 1.55 },
   initialPose: {
@@ -358,7 +358,7 @@ export const AIRSHIP_K11_PLAN = {
       x: 0.15, z: 3.50, w: 4.50, d: 3.40, area: 15.30, jo: 9.44, fl: 'KFL±0', ch: 'CH3,200',
       floorTex: 'airship_cabin_teak', floorName: '航空チーク無垢＋防振ウールラグ',
       wallName: '両舷フルハイト展望窓・L字本革航空ソファ・ホログラム地形テーブル・書棚', tint: '#ebe3d5', labelPos: [2.40, 5.20],
-      notes: '幅4.5m×天井高3.2mの圧倒的開放感。自動飛行中も船内を自由に歩き回り、上空から60×60kmの大自然を一望できる',
+      notes: '幅4.5m×天井高3.2mの圧倒的開放感。自動飛行中も船内を自由に歩き回り、上空から150×200kmの大自然を一望できる',
     },
     {
       id: 'k11_galley', code: 'K03', building: 'k11', floor: 1,

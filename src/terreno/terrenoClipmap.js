@@ -23,7 +23,7 @@ import {
  */
 
 const CLIPMAP_HALF = 16;
-const CLIPMAP_LEVELS = 12; // 0.75m underfoot -> ~48 km horizon + distant mountain skirt
+const CLIPMAP_LEVELS = 14; // 0.75m underfoot -> ~98 km radius horizon + distant mountain skirt across 150×200km!
 
 function clamp01(v) {
   if (!Number.isFinite(v)) return 0;
@@ -241,6 +241,8 @@ uniform float uVillageGroundY;
 uniform vec4 uSouthRect;
 uniform float uSouthRectY;
 uniform float uSouthRectBlend;
+uniform float uMinSurfaceLocalY;
+uniform float uMaxSurfaceLocalY;
 uniform vec2 uFords[8]; // x = z, y = halfLen
 uniform vec4 uBraidedIslands[12]; // xy = center, z = waterY, w = active
 
@@ -414,15 +416,16 @@ void main() {
   if (compW > 0.0) y = mix(y, uCompoundGroundY, compW);
   if (villW > 0.0) y = mix(y, uVillageGroundY, villW);
   if (southW > 0.0) y = mix(y, uSouthRectY, southW);
+  y = clamp(y, uMinSurfaceLocalY, uMaxSurfaceLocalY);
 
-  // 3. Majestic Distant Mountain Horizon Skirt beyond 60 km × 60 km world rim
+  // 3. Majestic Distant Mountain Horizon Skirt beyond 150 km × 200 km world rim (respects 1,500m ceiling!)
   vec2 over = max(vec2(0.0), max(uWorldMin - xz, xz - uWorldMax));
   float outDist = length(over);
   if (outDist > 0.0) {
-    float farRange = (abs(sin(xz.x * 0.00024 + 0.7) * cos(xz.y * 0.00022 - 0.4)) * 340.0
-                    + abs(sin((xz.x - xz.y) * 0.00017)) * 220.0) * smoothstep(0.0, 4600.0, outDist);
+    float farRange = (abs(sin(xz.x * 0.00024 + 0.7) * cos(xz.y * 0.00022 - 0.4)) * 220.0
+                    + abs(sin((xz.x - xz.y) * 0.00017)) * 140.0) * smoothstep(0.0, 4600.0, outDist);
     float skirtDrop = smoothstep(5500.0, 26000.0, outDist) * 260.0;
-    y = y + farRange - skirtDrop;
+    y = min(uMaxSurfaceLocalY, y + farRange - skirtDrop);
   }
 
   // 4. PLUSH VOLUMETRIC DISTANT MOUNTAIN CANOPY SILHOUETTE LIFT (> 260m):
@@ -638,8 +641,8 @@ void main() {
     albedo = mix(albedo, mix(colObsidianFloor, colBrineSalt, flatBrine), abyssalFloor * 0.90);
   }
 
-  // Alpine Flower Tundra & Heather Bench (+2,300m .. +2,920m ASL before perpetual glaciers)
-  float alpineTundra = smoothstep(2260.0, 2480.0, asl) * (1.0 - smoothstep(2800.0, 3100.0, asl)) * (1.0 - smoothstep(0.42, 0.68, slopeRad));
+  // Alpine Flower Tundra & Heather Bench (+1,180m .. +1,380m ASL before summit snowfields)
+  float alpineTundra = smoothstep(1160.0, 1260.0, asl) * (1.0 - smoothstep(1340.0, 1420.0, asl)) * (1.0 - smoothstep(0.42, 0.68, slopeRad));
   if (alpineTundra > 0.01) {
     vec3 colTundra = mix(vec3(0.14, 0.17, 0.075), vec3(0.24, 0.20, 0.095), macroVar);
     albedo = mix(albedo, colTundra * (0.82 + 0.36 * microVar), alpineTundra * 0.78);
@@ -662,7 +665,7 @@ void main() {
   }
 
   // Automatic Alpine Talus / Scree Boulder Aprons (ガレ場) at concave foot of steep cliffs!
-  float talusMask = (1.0 - smoothstep(0.36, 0.50, curv)) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(820.0, 1480.0, asl);
+  float talusMask = (1.0 - smoothstep(0.36, 0.50, curv)) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(580.0, 960.0, asl);
   if (talusMask > 0.01) {
     float screeSpeck = 0.72 + 0.52 * micFast.b;
     vec3 colTalus = texGravelRgb * vec3(0.50, 0.48, 0.46) * screeSpeck;
@@ -678,11 +681,11 @@ void main() {
     albedo = mix(albedo, colCobble, riverCobble * 0.82);
   }
 
-  // Dramatic 75°–88° Multi-Lithology Stratified Exposed Rock Cliffs (real cliffs >32°, high-alpine >2,260m, or deep abyss <-580m!)
+  // Dramatic 75°–88° Multi-Lithology Stratified Exposed Rock Cliffs (real cliffs >32°, high-alpine >1,180m, or deep abyss <-580m!)
   float bareRockMask = smoothstep(
     0.56,
     0.80,
-    slopeRad + (1.0 - smoothstep(0.08, 0.34, soilDepth)) * 0.45 + smoothstep(2260.0, 2740.0, asl) * 0.30 + (1.0 - smoothstep(-760.0, -580.0, asl)) * 0.36
+    slopeRad + (1.0 - smoothstep(0.08, 0.34, soilDepth)) * 0.45 + smoothstep(1180.0, 1360.0, asl) * 0.30 + (1.0 - smoothstep(-760.0, -580.0, asl)) * 0.36
   );
   float wetSeep = 0.0;
   if (bareRockMask > 0.01) {
@@ -698,7 +701,7 @@ void main() {
       rockRgb = vec3(0.088, 0.092, 0.100) * rockVar;
     }
     // 1) Alpine Fractured Granite (default) with subtle pale alpine lichen on convex faces
-    float lichen = smoothstep(0.54, 0.78, curv) * smoothstep(0.55, 0.86, micFast.a) * (1.0 - smoothstep(2450.0, 2950.0, asl));
+    float lichen = smoothstep(0.54, 0.78, curv) * smoothstep(0.55, 0.86, micFast.a) * (1.0 - smoothstep(1260.0, 1420.0, asl));
     vec3 colCliff = rockRgb * mix(vec3(0.43, 0.45, 0.49), vec3(0.49, 0.54, 0.46), lichen * 0.35);
     // 2) Columnar Volcanic Basalt (organic broken basalt vertical columns!)
     float colFlute = 0.76 + 0.30 * (0.5 + 0.5 * sin((xz.x * 0.22 + xz.y * 0.17) + micFast.g * 5.2 + macroVar * 4.0));
@@ -713,19 +716,19 @@ void main() {
     wetSeep = smoothstep(0.30, 0.76, wetness) * smoothstep(0.42, 0.78, slopeRad) * smoothstep(0.35, 0.75, micFast.b);
     colCliff *= mix(1.0, 0.46, max(wetSeep, smoothstep(0.30, 0.80, litho.a) * smoothstep(0.35, 0.75, slopeRad) * 0.85));
     // 6) Emerald alpine moss gripping north-facing horizontal rock ledges
-    float ledgeMoss = smoothstep(0.54, 0.84, N.y) * (0.65 + 0.35 * clamp(-N.z, 0.0, 1.0)) * (1.0 - smoothstep(1950.0, 2400.0, asl)) * smoothstep(0.36, 0.74, microVar);
+    float ledgeMoss = smoothstep(0.54, 0.84, N.y) * (0.65 + 0.35 * clamp(-N.z, 0.0, 1.0)) * (1.0 - smoothstep(1060.0, 1260.0, asl)) * smoothstep(0.36, 0.74, microVar);
     colCliff = mix(colCliff, vec3(0.020, 0.050, 0.018), ledgeMoss * 0.62);
     albedo = mix(albedo, colCliff, bareRockMask * 0.96);
   }
 
-  // High-Alpine Wind-Sculpted Snowdrifts, 4,000m Blue-Ice Glaciers + Dynamic Weather Snowfall Dusting!
+  // High-Alpine Wind-Sculpted Snowdrifts, 1,500m Summit Snowfields + Dynamic Weather Snowfall Dusting!
   float northAspect = clamp(-N.z * 0.55 + 0.35, 0.0, 1.0);
-  float hollowDrift = clamp((0.52 - curv) * 520.0, -210.0, 260.0);
-  float snowAlt = smoothstep(2620.0, 3160.0, asl + hollowDrift + (macroVar - 0.5) * 260.0 + northAspect * 210.0 + (micFast.g - 0.5) * 95.0);
+  float hollowDrift = clamp((0.52 - curv) * 180.0, -75.0, 95.0);
+  float snowAlt = smoothstep(1290.0, 1435.0, asl + hollowDrift + (macroVar - 0.5) * 90.0 + northAspect * 75.0 + (micFast.g - 0.5) * 35.0);
   float snowSlope = 1.0 - smoothstep(0.62, 1.02, slopeRad);
   float weatherSnow = uWeatherSnowAccum * (1.0 - smoothstep(0.46, 0.86, slopeRad)) * (0.62 + 0.38 * micFast.g);
   float snowMask = clamp(max(snowAlt * snowSlope, weatherSnow * 0.88), 0.0, 0.96);
-  float crevasseIce = smoothstep(3020.0, 3780.0, asl) * smoothstep(0.24, 0.62, slopeRad) * smoothstep(0.42, 0.82, micFast.b);
+  float crevasseIce = smoothstep(1385.0, 1495.0, asl) * smoothstep(0.24, 0.62, slopeRad) * smoothstep(0.42, 0.82, micFast.b);
   vec3 colSnow = mix(vec3(0.80, 0.86, 0.94), vec3(0.42, 0.74, 0.94), clamp(litho.a * 0.42 + crevasseIce * 0.72, 0.0, 0.86));
   albedo = mix(albedo, colSnow, snowMask);
 
@@ -735,7 +738,7 @@ void main() {
     albedo *= mix(1.0, 0.68, rainWet * 0.72);
   }
 
-  // 4. 6-BELT ORGANIC PLUSH VOLUMETRIC MOUNTAIN CANOPY CARPET (-700m .. +2,460m — pure mossy velvet billows!)
+  // 4. 6-BELT ORGANIC PLUSH VOLUMETRIC MOUNTAIN CANOPY CARPET (-700m .. +1,280m — pure mossy velvet billows!)
   float dComp = length(xz - uCompoundCenter);
   float dVill = length(xz - uVillageCenter);
   float isSettledPad = max(1.0 - smoothstep(20.0, 32.0, dComp), 1.0 - smoothstep(38.0, 54.0, dVill));
@@ -764,8 +767,8 @@ void main() {
     vec3 colCloudFern  = vec3(0.011, 0.042, 0.025); // Sunken Cloud-Fern & Laurel Gorge (-700m..-150m)
     vec3 colDeepCedar  = vec3(0.013, 0.037, 0.016); // Valley Sugi/Hinoki
     vec3 colBunaBeech  = vec3(0.030, 0.062, 0.018); // Mid-elevation Buna beech
-    vec3 colSubalpine  = vec3(0.010, 0.030, 0.019); // Subalpine Shirabiso fir (+1,520..+2,100m)
-    vec3 colHaimatsu   = vec3(0.020, 0.042, 0.022); // Timberline dwarf Haimatsu pine (+2,080..+2,460m)
+    vec3 colSubalpine  = vec3(0.010, 0.030, 0.019); // Subalpine Shirabiso fir (+880..+1,120m)
+    vec3 colHaimatsu   = vec3(0.020, 0.042, 0.022); // Timberline dwarf Haimatsu pine (+1,120..+1,260m)
     vec3 colRedPine    = vec3(0.022, 0.046, 0.019); // Sunlit dry Akamatsu pine spur
     vec3 colWarmBroad  = vec3(0.016, 0.044, 0.015); // Lowland warm broadleaf
 
@@ -773,8 +776,8 @@ void main() {
     standCol = mix(standCol, colRedPine, smoothstep(0.68, 0.88, standCohort) * (1.0 - wetness * 0.7));
     standCol = mix(standCol, colWarmBroad, smoothstep(0.68, 0.88, climTemp) * 0.60);
     standCol = mix(standCol, colCloudFern, (1.0 - smoothstep(-450.0, -100.0, asl)) * 0.85);
-    standCol = mix(standCol, colSubalpine, smoothstep(1520.0, 2050.0, asl));
-    standCol = mix(standCol, colHaimatsu, smoothstep(2080.0, 2380.0, asl));
+    standCol = mix(standCol, colSubalpine, smoothstep(880.0, 1120.0, asl));
+    standCol = mix(standCol, colHaimatsu, smoothstep(1120.0, 1260.0, asl));
 
     vec3 crownTip = standCol * vec3(1.62, 1.72, 1.24) + vec3(0.008, 0.015, 0.004);
     vec3 plushCol = mix(standCol * 0.24, crownTip, cavityAO);
@@ -793,7 +796,7 @@ void main() {
   float horizonSin = mix(horz.g, horz.r, uUseEastHorizon);
   float horizonShadow = mix(1.0, smoothstep(horizonSin - 0.045, horizonSin + 0.095, sunDir.y), uHorizonShadowBlend);
 
-  float cloudDeckDelta = max(0.0, 1400.0 - vWorldPos.y);
+  float cloudDeckDelta = max(0.0, 1180.0 - vWorldPos.y);
   float belowCloudDeck = smoothstep(0.0, 260.0, cloudDeckDelta);
   vec2 cShadPos = (xz - uCloudWindOffset + sunDir.xz / max(sunDir.y, 0.25) * cloudDeckDelta) * 0.00018;
   float cShadNoise = lutNoise(cShadPos * 256.0) * 0.65 + lutNoise(cShadPos * 512.0 + vec2(17.3, -9.1)) * 0.35;
@@ -1015,6 +1018,8 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     uSouthRect: { value: new THREE.Vector4(sr.minX, sr.maxX, sr.minZ, sr.maxZ) },
     uSouthRectY: { value: geomorph.southRectY },
     uSouthRectBlend: { value: sr.blend },
+    uMinSurfaceLocalY: { value: TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL },
+    uMaxSurfaceLocalY: { value: TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL },
     uHalfExtent: { value: CLIPMAP_HALF },
     uSubPortals: { value: subPortalsUniform },
     uFords: { value: fordsUniform },

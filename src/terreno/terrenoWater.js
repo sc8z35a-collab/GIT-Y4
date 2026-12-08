@@ -458,15 +458,15 @@ void main() {
 `;
 
 function buildUnifiedHydrologyGeometry(geomorph) {
-  const segsZ = 1280; // 46.8m spacing -> follows tight Kurosugi meanders cleanly without chord clipping
+  const segsZ = 2400; // ~83m spacing across 200 km -> follows tight Kurosugi meanders cleanly without chord clipping
   const segsX = 6;
   const zMin = TERRENO_WORLD.minZ + 20;
   const zMax = TERRENO_WORLD.maxZ - 20;
   const dz = (zMax - zMin) / segsZ;
   const rawH = geomorph.getTerrainHeightAt || geomorph.getHeightAt;
 
-  // Pre-calculate exact vertex & index capacities across Main River + all 12 Tributaries -> ZERO reallocation!
-  const tribSegs = 160; // ~63m segments along 10km tributaries -> conforms cleanly to gorge topography!
+  // Pre-calculate exact vertex & index capacities across Main River + all 20 Tributaries -> ZERO reallocation!
+  const tribSegs = 180; // conforms cleanly to 18–34 km mountain gorge topography!
   const tribSegsX = 3;
   const mainVerts = (segsZ + 1) * (segsX + 1);
   const tribVertsEach = (tribSegs + 1) * (tribSegsX + 1);
@@ -642,7 +642,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
 
 export function createTerrenoWater(geomorph, atmoUniforms) {
   const group = new THREE.Group();
-  group.name = 'TERRENO_Hydrology_60km';
+  group.name = 'TERRENO_Hydrology_150x200km';
 
   const fordsUniform = [];
   for (let i = 0; i < 8; i++) {

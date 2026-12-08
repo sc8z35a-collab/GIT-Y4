@@ -3380,7 +3380,7 @@ export class ArchitecturalBlueprint2D {
     g.appendChild(el('text', { x: tbX + 10, y: baseTop + 69, 'font-size': 7.1, fill: '#5b5852' }, '全25図面 : 母屋11層 ｜ 隣棟4層 ｜ RC倉庫2層 ｜ RV2層 ｜ 軽 ｜ 車倉庫 ｜ 装甲RV ｜ コンテナ ｜ NULL車庫(-40m) ｜ K-11'));
     g.appendChild(el('text', { x: tbX + 10, y: baseTop + 98, 'font-size': 7.0, fill: '#0f4c81', 'font-weight': 700 }, 'GARAGE-200 & NULL SILO-40 : 10×20×4.5m車倉庫 ｜ NULL EREA地下40m格納庫(44枚開閉屋根+40m高昇機+高速ELV)'));
     g.appendChild(el('text', { x: tbX + 10, y: baseTop + 114, 'font-size': 7.0, fill: '#065f46', 'font-weight': 700 }, 'AIRSHIP K-11 (TECNICA FORCES) : 無風250km/h・1L/3km(100L)・室内4.5×15×3.2m・マップ自動航行・RV無人呼出'));
-    g.appendChild(el('text', { x: tbX + 10, y: baseTop + 131, 'font-size': 7.0, fill: '#1d7a8c' }, 'TERRENO 60×60km・21路線 & A*自律走行 : 2D/3D地図より自由目的地へK-11・RV・装甲車自律航法・嵐/氾濫対応'));
+    g.appendChild(el('text', { x: tbX + 10, y: baseTop + 131, 'font-size': 7.0, fill: '#1d7a8c' }, 'TERRENO 150×200km・自然地形 & A*自律走行 : 2D/3D地図より自由目的地へK-11・RV・装甲車自律航法・嵐/氾濫対応'));
     g.appendChild(el('text', { x: tbX + 10, y: baseTop + 161, 'font-size': 7.0, fill: '#1c1e22' }, floor.building === 'garage' ? '縮尺 : 車庫平面 1/100 ｜ 門型横断面 1/60 ｜ 北立面 1/65 ｜ 単位 : mm' : (floor.building === 'armor' ? '縮尺 : 装甲RV平面 1/75 ｜ 8×8縦断面 1/40 ｜ 横断面 1/26 ｜ 単位 : mm' : (floor.building === 'container' ? '縮尺 : コンテナ平面 1/28 ｜ 側面立面 1/32 ｜ 後部断面 1/26 ｜ 単位 : mm' : '縮尺 : S = 1/50〜1/100 (車庫1/100・装甲RV1/75・コンテナ1/28・軽1/20・K-11 1/45) ｜ 単位 : mm ｜ 赤点 = 現在地'))));
     g.appendChild(el('text', { x: tbX + 10, y: baseTop + 178, 'font-size': 6.9, fill: '#6c665d' }, 'NARROW-50 & NULL EREA 全25図面・2本指自由ズーム/パン＆一括SVG/ZIP出力対応'));
 

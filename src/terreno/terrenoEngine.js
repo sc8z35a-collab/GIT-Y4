@@ -26,20 +26,20 @@ import { createTerrenoEcosystems } from './terrenoEcosystems.js';
 import { createRealEngine } from '../physics/realEngine.js';
 
 /**
- * TERRENO 9.0 & REAL ENGINE 1.0 — Unified 60 km × 60 km (3,600 km²) Roadless Earth & Subterranean Engine
+ * TERRENO 10.0 & REAL ENGINE 1.0 — Unified 150 km × 200 km (30,000 km²) Roadless Earth & Subterranean Engine
  *
- *   • 210 Natural Earth & Subterranean Geological Processes (1,700+ multi-occurrence features, 24 named biomes)
- *   • Surface Relief: -800 m .. +4,000 m ASL (4,800 m relief) + Subterranean World: -801 m .. -1,900 m ASL
+ *   • 230 Natural Earth & Subterranean Geological Processes (1,900+ multi-occurrence features, 24 named biomes)
+ *   • Surface Relief: -800 m .. +1,500 m ASL (2,300 m relief) + Subterranean World: -801 m .. -1,900 m ASL
  *   • Truly Floating 5-Layer 3D Volumetric Clouds + Real 13-Mode Dynamic Meteorological Weather System
  *   • 100 Living River (20), Lake (16) & 24-Biome Specialist (64) Ecosystem Entities in 4 GPU Super-Batches
  *   • Ultra-Lightweight Strict 6 m × 6 m × 6 m Dynamic Animation Bubble (excluding Elevators & Autopilot)
- *   • Coupled High-Precision 2D Map Autopilot Trajectory Prediction & 30 m Driver-Separation Emergency Pickup
+ *   • Coupled High-Precision 2D/3D Map Autopilot Trajectory Prediction & 30 m Driver-Separation Emergency Pickup
  */
 export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null) {
   const root = new THREE.Group();
-  root.name = 'TERRENO_WORLD_60x60km';
+  root.name = 'TERRENO_WORLD_150x200km';
 
-  // 1. Bake 60km × 60km tectonic geomorphology (210 geological processes, -800m..+4,000m surface, -801..-1,900m subterranean)
+  // 1. Bake 150km × 200km tectonic geomorphology (230 geological processes, -800m..+1,500m surface, -801..-1,900m subterranean)
   const geomorph = buildTerrenoGeomorphology();
   if (renderer && renderer.extensions && renderer.extensions.has('OES_texture_float_linear')) {
     geomorph.geoTexture.minFilter = THREE.LinearFilter;

@@ -40,6 +40,7 @@ export const NULL_FIRE_CONFIG = Object.freeze({
   fireCooldownMinSec: 1.45,
   fireCooldownMaxSec: 2.25,
   bulletPoolSize: 24,
+  bulletRadius: 0.14, // Real physical solid sphere radius (matches 0.13m glowing projectile core)
   bulletMaxLifeSec: 4.6,
   bulletMaxDistM: 680.0,
   emberCount: 96,
@@ -58,6 +59,7 @@ const _vSeg = new THREE.Vector3();
 const _vToPt = new THREE.Vector3();
 const _vClosest = new THREE.Vector3();
 const _vPrev = new THREE.Vector3();
+const _vMuzzle = new THREE.Vector3();
 const _vProj = new THREE.Vector3();
 const _vCamFwd = new THREE.Vector3();
 const _vCamRight = new THREE.Vector3();
@@ -75,7 +77,6 @@ const _contactReport = {
   hitTag: '',
 };
 const _worldRayHit = { t: 1.0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, tag: '' };
-const _losStart = { x: 0, y: 0, z: 0 };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -89,13 +90,15 @@ function wrapAnglePi(a) {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
-// Futuristic Anodized Crimson Tech-Armor + Glowing Plasma Seam Shader
+// Futuristic Anodized Crimson Tech-Armor + Glowing Plasma Seam Shader (Full logarithmicDepthBuffer support!)
 const CORE_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uCharge;
   varying vec3 vNormalW;
   varying vec3 vPosLocal;
   varying vec3 vWorldPos;
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
 
   void main() {
     // Keep outer surface strictly inside the physical 2m × 4m collision hull (zero visual clipping!)
@@ -103,8 +106,10 @@ const CORE_VERT = /* glsl */ `
     vPosLocal = p;
     vec4 wp = modelMatrix * vec4(p, 1.0);
     vWorldPos = wp.xyz;
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vec3 nView = normalize(normalMatrix * normal);
+    vNormalW = normalize((vec4(nView, 0.0) * viewMatrix).xyz);
     gl_Position = projectionMatrix * viewMatrix * wp;
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -117,8 +122,11 @@ const CORE_FRAG = /* glsl */ `
   varying vec3 vNormalW;
   varying vec3 vPosLocal;
   varying vec3 vWorldPos;
+  #include <common>
+  #include <logdepthbuf_pars_fragment>
 
   void main() {
+    #include <logdepthbuf_fragment>
     vec3 N = normalize(vNormalW);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
@@ -173,14 +181,18 @@ const CORONA_VERT = /* glsl */ `
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
   varying vec3 vLocalPos;
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
 
   void main() {
     vec3 p = position;
     vLocalPos = p;
     vec4 wp = modelMatrix * vec4(p, 1.0);
     vWorldPos = wp.xyz;
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vec3 nView = normalize(normalMatrix * normal);
+    vNormalW = normalize((vec4(nView, 0.0) * viewMatrix).xyz);
     gl_Position = projectionMatrix * viewMatrix * wp;
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -192,8 +204,11 @@ const CORONA_FRAG = /* glsl */ `
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
   varying vec3 vLocalPos;
+  #include <common>
+  #include <logdepthbuf_pars_fragment>
 
   void main() {
+    #include <logdepthbuf_fragment>
     vec3 N = normalize(vNormalW);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.35);
@@ -639,7 +654,8 @@ export class NullFireEntity {
   }
 
   /**
-   * Immediately manifests 「null fire」 at 3,000m directly above the player (or custom altitude for testing).
+   * Immediately manifests 「null fire」 at +3,000m altitude in the high sky ahead of the player
+   * (visible within camera pitch range & clearly separated on 2D/3D maps, never clipping mountains/roofs).
    */
   spawn(playerPos, getTerrainHeight = null, opts = {}) {
     if (!playerPos) return false;
@@ -651,19 +667,29 @@ export class NullFireEntity {
     const py = Number.isFinite(playerPos.y) ? playerPos.y : 1.5;
     const pz = Number.isFinite(playerPos.z) ? playerPos.z : 0;
 
+    // Dramatic high-sky forward angle (~79.1..83.2° elevation at 3,000m, strictly inside camera 83.6° pitch limit!):
+    // clearly visible looking up into the sky, distinct on 2D/3D maps, and arcs cleanly into pursuit!
     const horizDist = Number.isFinite(opts.horizOffsetM)
       ? Math.max(0, opts.horizOffsetM)
-      : (altOffset >= 500 ? randRange(18.0, 92.0) : randRange(14.0, 26.0));
-    const spawnAngle = Number.isFinite(opts.angleRad)
-      ? opts.angleRad
-      : (Number.isFinite(opts.playerYaw)
-        ? (opts.playerYaw + Math.PI + randRange(-0.75, 0.75))
-        : (Math.random() * Math.PI * 2));
+      : (altOffset >= 500 ? randRange(360.0, 580.0) : randRange(16.0, 28.0));
 
-    const sx = clamp(px + Math.sin(spawnAngle) * horizDist, TERRENO_WORLD.playMinX, TERRENO_WORLD.playMaxX);
-    const sz = clamp(pz + Math.cos(spawnAngle) * horizDist, TERRENO_WORLD.playMinZ, TERRENO_WORLD.playMaxZ);
+    let fwdAngle;
+    if (Number.isFinite(opts.angleRad)) {
+      fwdAngle = opts.angleRad;
+    } else if (Number.isFinite(opts.forwardX) && Number.isFinite(opts.forwardZ) && Math.hypot(opts.forwardX, opts.forwardZ) > 0.05) {
+      fwdAngle = Math.atan2(opts.forwardX, opts.forwardZ) + randRange(-0.42, 0.42);
+    } else if (Number.isFinite(opts.playerYaw)) {
+      // Three.js camera forward vector is (-sin(yaw), -cos(yaw)) = (sin(yaw + PI), cos(yaw + PI))
+      fwdAngle = opts.playerYaw + Math.PI + randRange(-0.42, 0.42);
+    } else {
+      fwdAngle = Math.random() * Math.PI * 2;
+    }
+
+    const sx = clamp(px + Math.sin(fwdAngle) * horizDist, TERRENO_WORLD.playMinX + 40, TERRENO_WORLD.playMaxX - 40);
+    const sz = clamp(pz + Math.cos(fwdAngle) * horizDist, TERRENO_WORLD.playMinZ + 40, TERRENO_WORLD.playMaxZ - 40);
     const terrY = typeof getTerrainHeight === 'function' ? getTerrainHeight(sx, sz) : 0;
-    const refBaseY = Math.max(py, Number.isFinite(terrY) ? terrY : py);
+    const safeTerrY = Number.isFinite(terrY) ? terrY : 0;
+    const refBaseY = Math.max(py, safeTerrY);
     const sy = refBaseY + altOffset;
 
     this.pos.set(sx, sy, sz);
@@ -698,8 +724,23 @@ export class NullFireEntity {
 
     this._clearBulletsAndImpacts();
     this.bodyGroup.position.copy(this.pos);
+    this.bodyGroup.rotation.order = 'YXZ';
+    this.bodyGroup.rotation.set(0, this.facingYaw, 0);
+    this.bodyGroup.updateMatrixWorld(true);
+
+    // Immediately size high-altitude beacon flare on frame 0 so spawn is instantaneously visible!
+    const farFrac = clamp((this.distToPlayer - 80.0) / 360.0, 0.0, 8.5);
+    const pulse = 2.4;
+    this.flareSprite.scale.set((2.8 + farFrac * 6.8) * pulse, (5.4 + farFrac * 12.2) * pulse, 1.0);
+    this.flareMat.opacity = clamp(0.65 + Math.min(0.31, farFrac * 0.16), 0.45, 0.96);
+    this.glowLight.intensity = 0;
+    this.glowLight.visible = false;
+
     this._resetEmbersAt(sx, sy, sz);
     this.root.visible = true;
+    if (opts.camera) {
+      this._updateScreenProjection(opts.camera);
+    }
     return true;
   }
 
@@ -719,6 +760,7 @@ export class NullFireEntity {
     this.lastContactTag = '';
     this.distToPlayer = Infinity;
     this.altAbovePlayer = 0;
+    this.glowLight.intensity = 0;
     this.glowLight.visible = false;
     this.chargeRing.visible = false;
     this.root.visible = false;
@@ -742,22 +784,19 @@ export class NullFireEntity {
 
   _hasLineOfSight(playerPos, worldCol, dynCtx, drivingVehicle) {
     if (!worldCol && !dynCtx) return true;
-    _vDir.set(playerPos.x - this.pos.x, playerPos.y - this.pos.y, playerPos.z - this.pos.z);
-    const len = _vDir.length();
-    if (len < 1.5) return true;
-    _vDir.multiplyScalar(1.0 / len);
-    // Start ray right outside the front optical lens (~1.15m from center)
-    _losStart.x = this.pos.x + _vDir.x * 1.15;
-    _losStart.y = this.pos.y + _vDir.y * 1.15;
-    _losStart.z = this.pos.z + _vDir.z * 1.15;
-    const blocked = sweepSegmentAgainstWorld(_losStart, playerPos, worldCol, dynCtx, _worldRayHit, {
+    const len = Math.hypot(playerPos.x - this.pos.x, playerPos.y - this.pos.y, playerPos.z - this.pos.z);
+    if (len < 1.2) return true;
+    // Start ray strictly from entity center (0.0m offset!) so thin 0.15m walls touching the hull are NEVER skipped!
+    // Allow locking onto the player's occupied vehicle exterior so bullets fire & physically spark off the vehicle hull.
+    const blocked = sweepSegmentAgainstWorld(this.pos, playerPos, worldCol, dynCtx, _worldRayHit, {
       ignoreVehicleKey: drivingVehicle || null,
+      radius: 0.08,
       isLosCheck: true,
     });
     return !blocked;
   }
 
-  _fireBullet(playerPos, playerVel, distM, camera, onFire) {
+  _fireBullet(playerPos, playerVel, distM, camera, onFire, worldCol, dynCtx, onBulletImpact) {
     let slot = null;
     for (let i = 0; i < this.bullets.length; i++) {
       if (!this.bullets[i].active) {
@@ -789,24 +828,39 @@ export class NullFireEntity {
     _vDir.z += randRange(-spread, spread);
     _vDir.normalize();
 
+    this.shotsFired += 1;
+    if (typeof onFire === 'function') {
+      const pan = this._computeStereoPan(this.pos, camera);
+      onFire(distM, pan);
+    }
+
+    // Physical anti-clip muzzle check: sweep [this.pos -> muzzlePos] with ZERO vehicle/wall bypass!
+    // Guarantees a bullet NEVER spawns on the far side of a 0.15m wall or inside a vehicle hull!
+    _vMuzzle.copy(this.pos).addScaledVector(_vDir, 1.05);
+    const muzzleBlocked = sweepSegmentAgainstWorld(this.pos, _vMuzzle, worldCol, dynCtx, _worldRayHit, {
+      ignoreVehicleKey: null,
+      radius: NULL_FIRE_CONFIG.bulletRadius,
+      isLosCheck: false,
+    });
+    if (muzzleBlocked) {
+      this._spawnImpact(_worldRayHit.x, _worldRayHit.y, _worldRayHit.z, 2.4);
+      if (typeof onBulletImpact === 'function') {
+        const pan = this._computeStereoPan(_worldRayHit, camera);
+        onBulletImpact(_worldRayHit.tag, pan, distM);
+      }
+      return true;
+    }
+
     slot.active = true;
     slot.age = 0;
     slot.travelDist = 0;
     slot.whizzed = false;
-    // Emit cleanly from right outside the 1.0m front optical lens!
-    slot.pos.copy(this.pos).addScaledVector(_vDir, 1.25);
+    slot.pos.copy(_vMuzzle);
     slot.vel.copy(_vDir).multiplyScalar(bulletSpeed);
     slot.mesh.position.copy(slot.pos);
     _vLookTarget.copy(slot.pos).add(slot.vel);
     slot.mesh.lookAt(_vLookTarget);
     slot.mesh.visible = true;
-
-    this.shotsFired += 1;
-
-    if (typeof onFire === 'function') {
-      const pan = this._computeStereoPan(this.pos, camera);
-      onFire(distM, pan);
-    }
     return true;
   }
 
@@ -925,14 +979,15 @@ export class NullFireEntity {
     }
   }
 
-  update(dt, elapsed, ctx = {}) {
-    if (!Number.isFinite(dt) || dt <= 0) return this.getState();
+  update(rawDt, elapsed, ctx = {}) {
+    if (!Number.isFinite(rawDt) || rawDt <= 0) return this.getState();
+    const dt = Math.min(rawDt, 0.05);
 
     const {
       playerPos = null,
       playerVel = { x: 0, y: 0, z: 0 },
       playerYaw = 0,
-      playerHitRadius = 0.72,
+      playerHitRadius = 0.48,
       drivingVehicle = null,
       isUnderground = false,
       isIndoors = false,
@@ -947,17 +1002,24 @@ export class NullFireEntity {
       onFire = null,
       onWhiz = null,
       onCollision = null,
+      onBulletImpact = null,
       onPlayerHit = null,
       onPlayerDeath = null,
       aeroHunterPolicy = null,
     } = ctx;
 
-    // 1. DORMANT: Countdown to sudden manifestation at 3,000m altitude
+    // 1. DORMANT: Countdown to sudden manifestation at +3,000m altitude
     if (this.state === 'DORMANT') {
       if (this.enabled && !playerDead && !isPaused && playerPos) {
         this.dormantTimer -= dt;
         if (this.dormantTimer <= 0) {
-          this.spawn(playerPos, getTerrainHeight, { playerYaw });
+          let fx = null, fz = null;
+          if (camera) {
+            camera.getWorldDirection(_vCamFwd);
+            fx = _vCamFwd.x;
+            fz = _vCamFwd.z;
+          }
+          this.spawn(playerPos, getTerrainHeight, { playerYaw, forwardX: fx, forwardZ: fz, camera });
           if (typeof onSpawn === 'function') onSpawn(this.getState());
         }
       }
@@ -1258,7 +1320,7 @@ export class NullFireEntity {
         this.chargeTimer -= dt;
         this.chargeProgress = clamp(1.0 - this.chargeTimer / NULL_FIRE_CONFIG.chargeDurationSec, 0, 1);
         if (this.chargeTimer <= 0) {
-          this._fireBullet(playerPos, playerVel, this.distToPlayer, camera, onFire);
+          this._fireBullet(playerPos, playerVel, this.distToPlayer, camera, onFire, worldColliders, dynCtx, onBulletImpact);
           this.charging = false;
           this.chargeTimer = 0;
           this.chargeProgress = 0;
@@ -1275,7 +1337,7 @@ export class NullFireEntity {
       this.chargeProgress = Math.max(0, this.chargeProgress - dt * 4.0);
     }
 
-    // 5. Update Active Bullets & Exact Swept Collision (BOTH World Solid Cover AND Player!)
+    // 5. Update Active Bullets & Exact Swept-Sphere Physical Collision (NEVER penetrates walls, vehicles, aircraft, trees, or terrain!)
     for (let i = 0; i < this.bullets.length; i++) {
       const b = this.bullets[i];
       if (!b.active) continue;
@@ -1292,10 +1354,12 @@ export class NullFireEntity {
 
       b.mesh.position.copy(b.pos);
 
-      // First test swept segment against solid walls/roofs/doors/trees/boulders/terrain
+      // Swept solid-sphere collision (radius = 0.14m + moving-vehicle relative CCD) against ALL walls, roofs, closed doors, ALL cars & flying craft (NO bypass!), trees, boulders & terrain!
       const hitWorld = sweepSegmentAgainstWorld(_vPrev, b.pos, worldColliders, dynCtx, _worldRayHit, {
-        ignoreVehicleKey: drivingVehicle || null,
+        ignoreVehicleKey: null,
+        radius: NULL_FIRE_CONFIG.bulletRadius,
         isLosCheck: false,
+        dt,
       });
 
       // Test exact closest point on swept segment [_vPrev, b.pos] to playerPos
@@ -1313,16 +1377,21 @@ export class NullFireEntity {
         playerPos.z - _vClosest.z,
       );
 
-      // If a solid wall/tree/cover intercepted the bullet BEFORE the player, stop cleanly on cover!
-      if (hitWorld && (! (hitDist <= playerHitRadius) || _worldRayHit.t < tClosest)) {
-        this._spawnImpact(_worldRayHit.x, _worldRayHit.y, _worldRayHit.z, 2.6);
+      // If ANY solid cover, car, flying craft, tree, boulder, or ground intercepted the bullet BEFORE/AT the player, stop dead on impact!
+      if (hitWorld && (!(hitDist <= playerHitRadius) || _worldRayHit.t <= tClosest)) {
+        const isMetal = _worldRayHit.tag === 'vehicle' || _worldRayHit.tag === 'aircraft' || _worldRayHit.tag === 'shutter' || _worldRayHit.tag === 'silo_roof';
+        this._spawnImpact(_worldRayHit.x, _worldRayHit.y, _worldRayHit.z, isMetal ? 3.1 : 2.6);
+        if (typeof onBulletImpact === 'function') {
+          const impDist = Math.hypot(_worldRayHit.x - playerPos.x, _worldRayHit.y - playerPos.y, _worldRayHit.z - playerPos.z);
+          onBulletImpact(_worldRayHit.tag, this._computeStereoPan(_worldRayHit, camera), impDist);
+        }
         b.active = false;
         b.mesh.visible = false;
         continue;
       }
 
       if (hitDist <= playerHitRadius) {
-        // DIRECT HIT ON PLAYER!
+        // DIRECT HIT ON EXPOSED PLAYER!
         b.active = false;
         b.mesh.visible = false;
         this._spawnImpact(_vClosest.x, _vClosest.y, _vClosest.z, 2.6);
@@ -1385,6 +1454,7 @@ export class NullFireEntity {
     this.bodyGroup.rotation.y = this.facingYaw;
     this.bodyGroup.rotation.x += (leanPitch - this.bodyGroup.rotation.x) * Math.min(1, dt * 6);
     this.bodyGroup.rotation.z += (leanRoll - this.bodyGroup.rotation.z) * Math.min(1, dt * 6);
+    this.bodyGroup.updateMatrixWorld();
 
     // Counter-rotating futuristic equatorial gimbal collar
     this.gimbalGroup.rotation.y += dt * (1.2 + speedNorm * 3.8 + this.chargeProgress * 9.0);
@@ -1417,12 +1487,13 @@ export class NullFireEntity {
       this.chargeRing.visible = false;
     }
 
-    if (this.distToPlayer < 75.0) {
-      this.glowLight.visible = true;
-      const prox = 1.0 - this.distToPlayer / 75.0;
+    // Keep glowLight.visible = false ALWAYS so AdaptiveMobileEngine's fixed 4-slot GPU PointLight pool
+    // handles its crimson illumination with ZERO Three.js NUM_POINT_LIGHTS shader recompiles!
+    this.glowLight.visible = false;
+    if (this.distToPlayer < 65.0) {
+      const prox = 1.0 - this.distToPlayer / 65.0;
       this.glowLight.intensity = (2.4 + this.chargeProgress * 4.8 + Math.sin(elapsed * 9.0) * 0.4) * (0.35 + prox * 0.65);
     } else {
-      this.glowLight.visible = false;
       this.glowLight.intensity = 0;
     }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VILLAGE } from '../villageData.js';
 import { NULL_EREA } from '../airshipData.js';
-import { WORLD_STOCK_LOCATIONS } from '../terreno/terrenoConfig.js';
+import { TERRENO_WORLD, WORLD_STOCK_LOCATIONS } from '../terreno/terrenoConfig.js';
 import { HYPER_HOME_STATION } from '../hyperPodData.js';
 
 /**
@@ -470,8 +470,8 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         ];
     for (let bi = 0; bi < baseOff.length; bi++) {
       const b = baseOff[bi];
-      const vx = clamp(h.x + b.dx, -29200, 29200);
-      const vz = clamp(h.z + b.dz, -29200, 29200);
+      const vx = clamp(h.x + b.dx, TERRENO_WORLD.playMinX + 400, TERRENO_WORLD.playMaxX - 400);
+      const vz = clamp(h.z + b.dz, TERRENO_WORLD.playMinZ + 400, TERRENO_WORLD.playMaxZ - 400);
       venues.push({
         id: venues.length, type: b.type, nameJp: `${h.nameJp}・${b.suffix}`, shortJp: b.suffix,
         hubIdx: hi, x: vx, y: sampleH(vx, vz), z: vz, yaw: b.yaw, circle: h.circle, guests: 0,
@@ -1656,8 +1656,8 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
       const velAlpha = Math.min(1.0, stepDt * (c.hasAirship ? 2.2 : 5.5));
       c.vx += (fx * desiredSpd - c.vx) * velAlpha; c.vz += (fz * desiredSpd - c.vz) * velAlpha;
       const pushDecay = Math.exp(-5.8 * stepDt); c.pushVx *= pushDecay; c.pushVz *= pushDecay;
-      c.x = clamp(c.x + (c.vx + c.pushVx) * stepDt, -29600, 29600);
-      c.z = clamp(c.z + (c.vz + c.pushVz) * stepDt, -29600, 29600);
+      c.x = clamp(c.x + (c.vx + c.pushVx) * stepDt, TERRENO_WORLD.playMinX + 200, TERRENO_WORLD.playMaxX - 200);
+      c.z = clamp(c.z + (c.vz + c.pushVz) * stepDt, TERRENO_WORLD.playMinZ + 200, TERRENO_WORLD.playMaxZ - 200);
       const groundHere = sampleH(c.x, c.z);
 
       if (c.hasAirship) {

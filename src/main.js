@@ -91,6 +91,9 @@ const nfPhaseValEl = document.getElementById('nf-phase-val');
 const nfAltValEl = document.getElementById('nforce-alt-val');
 const nfEtaSepEl = document.getElementById('nf-eta-sep');
 const nfEtaValEl = document.getElementById('nf-eta-val');
+const btnNfUp = document.getElementById('btn-nf-up');
+const btnNfDown = document.getElementById('btn-nf-down');
+const btnNfAscent = document.getElementById('btn-nf-ascent');
 const btnNfDest = document.getElementById('btn-nf-dest');
 const btnNfOrbit = document.getElementById('btn-nf-orbit');
 const btnNfLand = document.getElementById('btn-nf-land');
@@ -186,11 +189,16 @@ function releaseClimbHold() {
   if (btnK11Down) btnK11Down.classList.remove('active');
   if (btnVehJetUp) btnVehJetUp.classList.remove('active');
   if (btnVehJetDown) btnVehJetDown.classList.remove('active');
+  if (btnNfUp) btnNfUp.classList.remove('active');
+  if (btnNfDown) btnNfDown.classList.remove('active');
   if (explorer && typeof explorer.setK11ClimbInput === 'function') {
     explorer.setK11ClimbInput(0);
   }
   if (explorer && typeof explorer.setVehicleJetClimbInput === 'function') {
     explorer.setVehicleJetClimbInput(0);
+  }
+  if (explorer && typeof explorer.setNullForceClimbInput === 'function') {
+    explorer.setNullForceClimbInput(0);
   }
 }
 
@@ -546,11 +554,11 @@ function renderMap3DLabels(m3d, pose) {
   if (map3dMetaLine && pose) {
     const hp = pose.hyperPodPose;
     if (hp && hp.isMoving) {
-      map3dMetaLine.textContent = `3D地形マップ • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h 走行中`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h`;
     } else if (pose.room && pose.room.nameJp) {
-      map3dMetaLine.textContent = `3D地形マップ • ${pose.room.nameJp}`;
+      map3dMetaLine.textContent = `3D地形マップ • 150×200km • ${pose.room.nameJp}`;
     } else {
-      map3dMetaLine.textContent = '3D地形マップ • 60×60km';
+      map3dMetaLine.textContent = '3D地形マップ • 150×200km';
     }
   }
 }
@@ -751,11 +759,11 @@ function renderNfDestGrid() {
 
   if (nfDestSubEl) {
     if (nf?.phase === 'AUTO_ASCENT' || nf?.phase === 'BOARDING_SEAL') {
-      nfDestSubEl.textContent = '現在、上空2,000mへ自動上昇中（最大時速100km）｜ここで事前予約すると到達と同時に最大時速700kmで発進します';
+      nfDestSubEl.textContent = '現在、上空2,000mへ自動上昇中（最大時速100km）｜ここで事前予約すると到達と同時に最大時速950kmで発進します';
     } else if (nf?.phase === 'HYPER_CRUISE') {
-      nfDestSubEl.textContent = '超高速移動中（最大時速700km）｜別の絶景へ目的地を変更できます';
+      nfDestSubEl.textContent = '超高速移動中（最大時速950km）｜別の絶景へ目的地を変更できます（WASD/スティックで自由操縦へ切替可）';
     } else {
-      nfDestSubEl.textContent = '上空2,000m待機中｜行きたい絶景を選択すると最大時速700kmで超高速自動案内します（おそらく宇宙人の忘れ物）';
+      nfDestSubEl.textContent = '任意の高度から発進可能｜行きたい絶景を選択すると最大時速950kmで超高速自動案内します（WASD/スティックで自由操縦可）';
     }
   }
 
@@ -763,7 +771,7 @@ function renderNfDestGrid() {
   filtered.forEach((loc) => {
     const distM = Math.hypot(loc.x - curX, loc.z - curZ);
     const distKm = distM / 1000.0;
-    const estSec = distM < 80 ? 3 : Math.max(4, Math.round(distM / (700 / 3.6) + 7));
+    const estSec = distM < 80 ? 3 : Math.max(4, Math.round(distM / (950 / 3.6) + 6));
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `nf-dest-card${queuedId === loc.id ? ' queued' : ''}`;
@@ -792,7 +800,7 @@ function renderNfDestGrid() {
     const dSpan = document.createElement('span');
     dSpan.textContent = distKm >= 1.0 ? `${distKm.toFixed(1)} km` : `${Math.round(distM)} m`;
     const tSpan = document.createElement('span');
-    tSpan.textContent = queuedId === loc.id ? '予約済み' : `${formatEtaJp(estSec)} (MAX 700km/h)`;
+    tSpan.textContent = queuedId === loc.id ? '予約済み' : `${formatEtaJp(estSec)} (MAX 950km/h)`;
     meta.append(dSpan, tSpan);
 
     btn.append(top, name, sub, meta);
@@ -941,7 +949,7 @@ function updateDriveHUD(driving, state = {}) {
   const isK11 = isDriving && state.vehicle === 'k11';
   const isNullForce = isDriving && state.vehicle === 'null_force';
   const isGroundCar = isDriving && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor');
-  if (!isK11 && !isGroundCar && activeClimbPointerId !== null) {
+  if (!isK11 && !isGroundCar && !isNullForce && activeClimbPointerId !== null) {
     releaseClimbHold();
   }
   if (!isNullForce) {
@@ -962,7 +970,7 @@ function updateDriveHUD(driving, state = {}) {
   if (nfFlightControls) nfFlightControls.classList.toggle('hidden', !isNullForce);
   if (vehJetControls) vehJetControls.classList.toggle('hidden', !isGroundCar);
   if (driveSpeedPillEl) {
-    driveSpeedPillEl.classList.toggle('nf-hyper', isNullForce && (state.speedKmh ?? 0) >= 350);
+    driveSpeedPillEl.classList.toggle('nf-hyper', isNullForce && (state.speedKmh ?? 0) >= 420);
   }
   if (btnDriveExitSettings) btnDriveExitSettings.classList.toggle('hidden', !isDriving);
   if (isDriving) {
@@ -981,6 +989,13 @@ function updateDriveHUD(driving, state = {}) {
           nfEtaValEl.textContent = `${distStr}${formatEtaJp(state.etaSec)}`;
         }
       }
+      if (btnNfAscent) {
+        const isAscending = state.phase === 'AUTO_ASCENT' || state.phase === 'BOARDING_SEAL';
+        const showAscent = isAscending || Boolean(state.canAutoAscent);
+        btnNfAscent.classList.toggle('hidden', !showAscent);
+        btnNfAscent.classList.toggle('active', isAscending);
+        btnNfAscent.textContent = isAscending ? '上昇中' : '2000m上昇';
+      }
       if (btnNfOrbit) {
         const showOrbit = state.phase === 'SCENIC_ARRIVAL';
         btnNfOrbit.classList.toggle('hidden', !showOrbit);
@@ -991,7 +1006,7 @@ function updateDriveHUD(driving, state = {}) {
         btnNfGuideOrbit.textContent = state.orbitEnabled ? '周回停止' : '周回展望';
       }
       if (btnNfLand) {
-        const landed = state.phase === 'PARKED';
+        const landed = state.phase === 'PARKED' || ((state.altAgl ?? 0) <= 2.4 && state.phase !== 'DESCENDING_LAND');
         btnNfLand.classList.toggle('hidden', landed);
         btnNfLand.classList.toggle('active', state.phase === 'DESCENDING_LAND');
         btnNfLand.textContent = state.phase === 'DESCENDING_LAND' ? '着陸中' : '着陸';
@@ -1812,7 +1827,17 @@ if (btnNfGuideLand) {
   });
 }
 
-function bindClimbHold(btn, dir, isVehicleJet = false) {
+if (btnNfAscent) {
+  btnNfAscent.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    if (explorer && typeof explorer.commandNullForceAutoAscent === 'function') {
+      explorer.commandNullForceAutoAscent();
+    }
+  });
+}
+
+function bindClimbHold(btn, dir, mode = 'k11') {
   if (!btn) return;
   const start = (e) => {
     if (activeClimbPointerId !== null && activeClimbPointerId !== e.pointerId) return;
@@ -1823,9 +1848,11 @@ function bindClimbHold(btn, dir, isVehicleJet = false) {
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('active');
     if (explorer) {
-      if (isVehicleJet && typeof explorer.setVehicleJetClimbInput === 'function') {
+      if (mode === 'vehJet' && typeof explorer.setVehicleJetClimbInput === 'function') {
         explorer.setVehicleJetClimbInput(dir);
-      } else {
+      } else if (mode === 'nullForce' && typeof explorer.setNullForceClimbInput === 'function') {
+        explorer.setNullForceClimbInput(dir);
+      } else if (typeof explorer.setK11ClimbInput === 'function') {
         explorer.setK11ClimbInput(dir);
       }
     }
@@ -1840,10 +1867,12 @@ function bindClimbHold(btn, dir, isVehicleJet = false) {
   btn.addEventListener('pointercancel', stop);
   btn.addEventListener('lostpointercapture', stop);
 }
-bindClimbHold(btnK11Up, 1, false);
-bindClimbHold(btnK11Down, -1, false);
-bindClimbHold(btnVehJetUp, 1, true);
-bindClimbHold(btnVehJetDown, -1, true);
+bindClimbHold(btnK11Up, 1, 'k11');
+bindClimbHold(btnK11Down, -1, 'k11');
+bindClimbHold(btnVehJetUp, 1, 'vehJet');
+bindClimbHold(btnVehJetDown, -1, 'vehJet');
+bindClimbHold(btnNfUp, 1, 'nullForce');
+bindClimbHold(btnNfDown, -1, 'nullForce');
 
 if (btnK11Silo) {
   btnK11Silo.addEventListener('click', (e) => {
@@ -2240,7 +2269,7 @@ if (explorer) {
   if (params.get('driveArmor') === '1') explorer.toggleArmorDrive(true);
   if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
   if (params.get('boardNullForce') === '1') {
-    explorer.toggleNullForce(true);
+    explorer.toggleNullForce(true, { autoAscent: params.get('nfAutoAscent') === '1' });
     if (params.get('nfCam')) explorer.cycleDriveCameraMode(params.get('nfCam'));
     if (params.get('nfDest')) explorer.selectNullForceDestination(params.get('nfDest'));
   }

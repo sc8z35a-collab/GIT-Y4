@@ -2800,34 +2800,34 @@ export class SpatialForestAudio {
     const o = (opts && typeof opts === 'object') ? opts : {};
     const t = this.ctx.currentTime;
     const on = isActive && !this.muted;
-    const spdNorm = clamp(finiteOr(speedKmh, 0) / 700.0, 0, 1);
+    const spdNorm = clamp(finiteOr(speedKmh, 0) / 950.0, 0, 1);
     const climbNorm = clamp(Math.abs(finiteOr(o.vertSpeedKmh, 0)) / 100.0, 0, 1);
     const proxGain = clamp(finiteOr(o.proximity, 1.0), 0, 1);
-    const isHyper = o.phase === 'HYPER_CRUISE';
-    const baseFreq = 62.0 + climbNorm * 14.0 + spdNorm * 46.0;
-    const beatHz = isHyper ? 1.85 : (climbNorm > 0.1 ? 0.95 : 0.52);
+    const isHyper = o.phase === 'HYPER_CRUISE' || finiteOr(speedKmh, 0) >= 400.0;
+    const baseFreq = 62.0 + climbNorm * 14.0 + spdNorm * 58.0;
+    const beatHz = isHyper ? (1.65 + spdNorm * 0.85) : (climbNorm > 0.1 ? 0.95 : 0.52);
 
     this.nullForceNodes.subA.frequency.setTargetAtTime(this._safeFreq(baseFreq), t, 0.14);
     this.nullForceNodes.subB.frequency.setTargetAtTime(this._safeFreq(baseFreq + beatHz), t, 0.14);
     this.nullForceNodes.subG.gain.setTargetAtTime(
-      on ? (0.018 + climbNorm * 0.016 + spdNorm * 0.028) * proxGain : 0.0,
+      on ? (0.018 + climbNorm * 0.016 + spdNorm * 0.032) * proxGain : 0.0,
       t,
       0.16,
     );
 
-    const hFreq = 248.0 + climbNorm * 88.0 + spdNorm * 290.0;
+    const hFreq = 248.0 + climbNorm * 88.0 + spdNorm * 360.0;
     this.nullForceNodes.harm.frequency.setTargetAtTime(this._safeFreq(hFreq), t, 0.16);
     this.nullForceNodes.fifth.frequency.setTargetAtTime(this._safeFreq(hFreq * 1.498), t, 0.16);
-    this.nullForceNodes.harmFilt.frequency.setTargetAtTime(this._safeFreq(460 + spdNorm * 1150 + climbNorm * 280), t, 0.16);
+    this.nullForceNodes.harmFilt.frequency.setTargetAtTime(this._safeFreq(460 + spdNorm * 1450 + climbNorm * 280), t, 0.16);
     this.nullForceNodes.harmG.gain.setTargetAtTime(
-      on ? (0.004 + climbNorm * 0.008 + spdNorm * 0.014) * proxGain : 0.0,
+      on ? (0.004 + climbNorm * 0.008 + spdNorm * 0.016) * proxGain : 0.0,
       t,
       0.18,
     );
 
-    this.nullForceNodes.airF.frequency.setTargetAtTime(this._safeFreq(640 + spdNorm * 1680), t, 0.16);
+    this.nullForceNodes.airF.frequency.setTargetAtTime(this._safeFreq(640 + spdNorm * 2050), t, 0.16);
     this.nullForceNodes.airG.gain.setTargetAtTime(
-      on ? (spdNorm * spdNorm * 0.042 * proxGain) : 0.0,
+      on ? (spdNorm * spdNorm * 0.048 * proxGain) : 0.0,
       t,
       0.18,
     );
