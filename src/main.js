@@ -26,6 +26,8 @@ const weatherMetaEl = document.getElementById('weather-meta');
 const toggleAutoWeather = document.getElementById('toggle-auto-weather');
 const toggleJetFlight = document.getElementById('toggle-jet-flight');
 const toggleStorm = document.getElementById('toggle-storm');
+const toggleNullFire = document.getElementById('toggle-nullfire');
+const btnNullFireSpawn = document.getElementById('btn-nullfire-spawn');
 const toggleLight = document.getElementById('toggle-light');
 const toggleAudio = document.getElementById('toggle-audio');
 const togglePerfCb = document.getElementById('toggle-perf');
@@ -48,6 +50,19 @@ const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
 
 const statusToastEl = document.getElementById('status-toast');
+const nullFireDamageFx = document.getElementById('nullfire-damage-fx');
+const nullFirePointer = document.getElementById('nullfire-pointer');
+const nfPointerArrow = document.getElementById('nf-pointer-arrow');
+const nfPointerDist = document.getElementById('nf-pointer-dist');
+const nullFireHud = document.getElementById('nullfire-hud');
+const nfDistVal = document.getElementById('nf-dist-val');
+const nfAltVal = document.getElementById('nf-alt-val');
+const nfSpeedVal = document.getElementById('nf-speed-val');
+const nfHp1 = document.getElementById('nf-hp-1');
+const nfHp2 = document.getElementById('nf-hp-2');
+const nullFireDeathOverlay = document.getElementById('nullfire-death-overlay');
+const nfDeathStats = document.getElementById('nf-death-stats');
+const btnNullFireRespawn = document.getElementById('btn-nullfire-respawn');
 const driveHudEl = document.getElementById('drive-hud');
 const driveSpeedValEl = document.getElementById('drive-speed-val');
 const btnDriveAuto = document.getElementById('btn-drive-auto');
@@ -89,6 +104,10 @@ let mapVisible = false;
 let settingsVisible = false;
 let perfVisible = false;
 let isDriving = false;
+let isPlayerDead = false;
+let deathShownAtMs = 0;
+let hitFlashTimer = null;
+let lastNullFireState = null;
 let hasActiveAutopilot = false;
 let selectedAutopilotVehicle = 'camper'; // 'kei' | 'camper' | 'armor' | 'k11'
 let terrenoMap2d = null;
@@ -335,7 +354,7 @@ function ensureMap2D() {
 }
 
 function syncGameplayOverlayVisibility() {
-  const hideGameplay = mapVisible;
+  const hideGameplay = mapVisible || isPlayerDead;
   if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
   if (touchLayerEl) touchLayerEl.classList.toggle('hidden', hideGameplay);
   if (reticleEl) reticleEl.classList.toggle('hidden', hideGameplay);
@@ -344,11 +363,111 @@ function syncGameplayOverlayVisibility() {
     if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
     if (driveHudEl) driveHudEl.classList.add('hidden');
     if (autopilotStopChip) autopilotStopChip.classList.add('hidden');
+    if (nullFireHud) nullFireHud.classList.add('hidden');
+    if (nullFirePointer) nullFirePointer.classList.add('hidden');
   } else {
     if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
     if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
+    if (lastNullFireState) renderNullFireUI(lastNullFireState);
   }
+}
+
+function triggerNullFireHitFlash() {
+  if (!nullFireDamageFx) return;
+  nullFireDamageFx.classList.add('nf-hit-flash');
+  if (hitFlashTimer) clearTimeout(hitFlashTimer);
+  hitFlashTimer = setTimeout(() => {
+    nullFireDamageFx.classList.remove('nf-hit-flash');
+    hitFlashTimer = null;
+  }, 240);
+}
+
+function renderNullFireUI(st) {
+  lastNullFireState = st || null;
+  const active = Boolean(st && st.active);
+  const showHud = active && !mapVisible && !isPlayerDead;
+
+  if (nullFireHud) {
+    nullFireHud.classList.toggle('hidden', !showHud);
+    if (showHud) {
+      nullFireHud.classList.toggle('nf-charging', Boolean(st.charging));
+      const d = Number.isFinite(st.distM) ? Math.round(st.distM) : 0;
+      const alt = Number.isFinite(st.altAbovePlayerM) ? Math.round(st.altAbovePlayerM) : 0;
+      const spd = Number.isFinite(st.speedKmh) ? Math.round(st.speedKmh) : 0;
+      if (nfDistVal) nfDistVal.textContent = String(d);
+      if (nfAltVal) nfAltVal.textContent = alt >= 0 ? `+${alt}` : String(alt);
+      if (nfSpeedVal) nfSpeedVal.textContent = String(spd);
+      const hp = Number.isFinite(st.hpRemaining) ? st.hpRemaining : 2;
+      if (nfHp1) nfHp1.classList.toggle('lost', hp < 1);
+      if (nfHp2) nfHp2.classList.toggle('lost', hp < 2);
+    }
+  }
+
+  if (nullFireDamageFx) {
+    const critical = active && !isPlayerDead && Number.isFinite(st.hpRemaining) && st.hpRemaining === 1;
+    nullFireDamageFx.classList.toggle('nf-critical', critical);
+    nullFireDamageFx.classList.toggle('nf-charge-lock', showHud && Boolean(st.charging));
+  }
+
+  if (nullFirePointer) {
+    const scr = st?.screen;
+    const showPtr = showHud && Boolean(scr && !scr.onScreen);
+    nullFirePointer.classList.toggle('hidden', !showPtr);
+    if (showPtr) {
+      nullFirePointer.classList.toggle('nf-charging', Boolean(st.charging));
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const rx = Math.max(60, Math.min(vw * 0.42, vw * 0.5 - 48));
+      const ry = Math.max(50, Math.min(vh * 0.36, vh * 0.5 - 66));
+      const px = vw * 0.5 + (scr.nx || 0) * rx;
+      const py = vh * 0.5 - (scr.ny || 0) * ry;
+      nullFirePointer.style.left = `${px.toFixed(1)}px`;
+      nullFirePointer.style.top = `${py.toFixed(1)}px`;
+      if (nfPointerArrow) {
+        const rotRad = (scr.angleRad || 0) + Math.PI * 0.5;
+        nfPointerArrow.style.transform = `rotate(${rotRad.toFixed(3)}rad)`;
+      }
+      if (nfPointerDist) {
+        const d = Number.isFinite(st.distM) ? st.distM : 0;
+        nfPointerDist.textContent = d >= 1000 ? `${(d / 1000).toFixed(1)}km` : `${Math.round(d)}m`;
+      }
+    }
+  }
+}
+
+function showNullFireDeath(st) {
+  isPlayerDead = true;
+  deathShownAtMs = performance.now();
+  releaseAllTouchInputs();
+  exitPointerLockSafe();
+  if (settingsVisible) toggleSettings(false);
+  if (mapVisible) toggleMap(false);
+  triggerNullFireHitFlash();
+  if (nfDeathStats && st) {
+    const sec = Math.max(1, Math.round(st.encounterElapsed || 0));
+    const maxKmh = Math.round(st.maxReachedKmh || st.speedKmh || 0);
+    const dodged = st.shotsDodged || 0;
+    const deaths = st.deathCount || 1;
+    nfDeathStats.textContent = `追跡 ${sec}秒 • 最高 ${maxKmh} km/h • 回避 ${dodged}発 • 死亡 ${deaths}回`;
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.remove('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'false');
+  }
+  syncGameplayOverlayVisibility();
+}
+
+function hideNullFireDeath() {
+  isPlayerDead = false;
+  if (nullFireDamageFx) {
+    nullFireDamageFx.classList.remove('nf-hit-flash', 'nf-critical', 'nf-charge-lock');
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.add('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'true');
+  }
+  syncGameplayOverlayVisibility();
 }
 
 function toggleSettings(force = null) {
@@ -572,6 +691,22 @@ try {
     onStormChange: (on) => {
       if (toggleStorm) toggleStorm.checked = Boolean(on);
     },
+    onNullFireEnabledChange: (on) => {
+      if (toggleNullFire) toggleNullFire.checked = Boolean(on);
+    },
+    onNullFireUpdate: (st) => {
+      renderNullFireUI(st);
+    },
+    onNullFireHit: () => {
+      triggerNullFireHitFlash();
+    },
+    onPlayerDeath: (st) => {
+      showNullFireDeath(st);
+    },
+    onPlayerRespawn: (st) => {
+      hideNullFireDeath();
+      renderNullFireUI(st);
+    },
     onWeatherChange: (st) => {
       if (!st) return;
       if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
@@ -701,6 +836,7 @@ function syncAllSettingsUi() {
   if (toggleJetFlight && typeof explorer.isJetFlightPermitted === 'function') {
     toggleJetFlight.checked = Boolean(explorer.isJetFlightPermitted());
   }
+  if (toggleNullFire) toggleNullFire.checked = Boolean(explorer.nullFire?.enabled ?? true);
   if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted;
   if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
 }
@@ -757,6 +893,33 @@ if (toggleStorm) {
   toggleStorm.addEventListener('change', () => {
     playUi('ui_toggle');
     applyStorm(toggleStorm.checked, false);
+  });
+}
+if (toggleNullFire) {
+  toggleNullFire.addEventListener('change', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.setNullFireEnabled) {
+      explorer.setNullFireEnabled(toggleNullFire.checked);
+    }
+  });
+}
+if (btnNullFireSpawn) {
+  btnNullFireSpawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.spawnNullFire) {
+      if (isPlayerDead) explorer.respawnPlayer();
+      explorer.audio?.init?.();
+      explorer.spawnNullFire();
+      toggleSettings(false);
+    }
+  });
+}
+if (btnNullFireRespawn) {
+  btnNullFireRespawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.respawnPlayer) {
+      explorer.respawnPlayer();
+    }
   });
 }
 if (toggleLight) {
@@ -971,6 +1134,14 @@ if (mobCrouch) {
 
 // ---- Overlay Dismiss & Lifecycle Guards (Desktop Escape / Outside Tap / Blur / Pagehide) ----
 window.addEventListener('keydown', (e) => {
+  if (isPlayerDead) {
+    const k = e.key.toLowerCase();
+    if (!e.repeat && (k === 'r' || k === 'enter' || k === ' ') && (performance.now() - deathShownAtMs) > 850) {
+      e.preventDefault();
+      if (explorer && explorer.respawnPlayer) explorer.respawnPlayer();
+    }
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (settingsVisible) {
     e.preventDefault();
@@ -997,6 +1168,10 @@ window.addEventListener('pagehide', (e) => {
     clearTimeout(toastTimer);
     toastTimer = null;
   }
+  if (hitFlashTimer) {
+    clearTimeout(hitFlashTimer);
+    hitFlashTimer = null;
+  }
   releaseAllTouchInputs();
   if (!e.persisted && explorer && typeof explorer.dispose === 'function') {
     explorer.dispose();
@@ -1008,7 +1183,7 @@ const getJoyMaxR = () => Math.max(48, ((joyBase && joyBase.offsetWidth) || 285) 
 
 if (joyZone && joyBase && joyKnob) {
   joyZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || settingsVisible || joyTouchId !== null || !explorer) return;
+    if (mapVisible || settingsVisible || isPlayerDead || joyTouchId !== null || !explorer) return;
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const rect = joyZone.getBoundingClientRect();
     if (!(rect.width > 0) || !(rect.height > 0)) return;
@@ -1060,7 +1235,7 @@ if (joyZone && joyBase && joyKnob) {
 
 if (lookZone) {
   lookZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || lookTouchId !== null || !explorer) return;
+    if (mapVisible || isPlayerDead || lookTouchId !== null || !explorer) return;
     if (settingsVisible) {
       toggleSettings(false);
       return;
@@ -1265,6 +1440,16 @@ if (explorer) {
     const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
     explorer.teleportNearNpc(targetIdx);
   }
+  if (params.get('nullFire') === 'off' || params.get('nullFire') === '0') {
+    explorer.setNullFireEnabled(false);
+  } else if (params.get('nullFire') === '1') {
+    const nfAlt = parseFiniteParam(params.get('nullFireAlt'));
+    const nfHoriz = parseFiniteParam(params.get('nullFireHoriz'));
+    const opts = {};
+    if (nfAlt !== null) opts.altitudeOffsetM = nfAlt;
+    if (nfHoriz !== null) opts.horizOffsetM = nfHoriz;
+    explorer.spawnNullFire(opts);
+  }
 }
 syncAllSettingsUi();
 
@@ -1297,4 +1482,11 @@ window.__FPS_APP__ = {
   teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
   getMap2D: () => ensureMap2D(),
   setMapZoom: (z, wx = null, wz = null) => ensureMap2D()?.setView(z, wx, wz),
+  nullFire: {
+    spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
+    dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
+    setEnabled: (on) => explorer?.setNullFireEnabled?.(on) ?? false,
+    getState: () => explorer?.getNullFireState?.() ?? null,
+    respawn: () => explorer?.respawnPlayer?.() ?? false,
+  },
 };

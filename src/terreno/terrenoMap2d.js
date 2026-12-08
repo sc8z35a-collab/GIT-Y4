@@ -2449,6 +2449,75 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // 2i-bis. Paranormal Entity 「null fire」 Live Crimson Anomaly Blip & Pursuit Vector
+    if (state?.nullFire && state.nullFire.active && Number.isFinite(state.nullFire.x) && Number.isFinite(state.nullFire.z)) {
+      const nf = state.nullFire;
+      const np = worldToPx(nf.x, nf.z);
+      if (np.px >= -120 && np.px <= CW + 120 && np.py >= -120 && np.py <= CH + 120) {
+        const nowSec = performance.now() * 0.001;
+        const pulse = (nowSec * 1.65) % 1.0;
+        ctx.save();
+
+        // Dashed crimson lock-on sightline toward player
+        const pp = worldToPx(pxW, pzW);
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.42)';
+        ctx.lineWidth = 1.25 * dpr;
+        ctx.setLineDash([4 * dpr, 4 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(np.px, np.py);
+        ctx.lineTo(pp.px, pp.py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Expanding crimson radar shockwave ring
+        ctx.strokeStyle = `rgba(255, 52, 52, ${(0.85 * (1.0 - pulse)).toFixed(3)})`;
+        ctx.lineWidth = 1.8 * dpr;
+        ctx.beginPath();
+        ctx.arc(np.px, np.py, (7 + pulse * 24) * dpr, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Elliptical glowing red core symbol
+        const rx = 5.4 * dpr;
+        const ry = 8.4 * dpr;
+        ctx.fillStyle = 'rgba(220, 20, 32, 0.94)';
+        ctx.strokeStyle = '#fecaca';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.beginPath();
+        ctx.ellipse(np.px, np.py, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff1f2';
+        ctx.beginPath();
+        ctx.ellipse(np.px, np.py, rx * 0.36, ry * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Compact crimson telemetry pill above marker
+        const spdTxt = `${Math.round(nf.speedKmh || 0)}km/h`;
+        const altVal = Math.round(nf.altAbovePlayerM || 0);
+        const altTxt = altVal >= 0 ? `+${altVal}m` : `${altVal}m`;
+        const tag = `null fire • ${spdTxt} • ${altTxt}`;
+        ctx.font = `800 ${Math.round(8.4 * dpr)}px ui-monospace, monospace`;
+        const tw = ctx.measureText(tag).width + 12 * dpr;
+        const th = 16 * dpr;
+        const bx = np.px - tw * 0.5;
+        const by = np.py - ry - th - 5 * dpr;
+        ctx.fillStyle = 'rgba(28, 5, 9, 0.90)';
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.90)';
+        ctx.lineWidth = 1.15 * dpr;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, th, 8 * dpr);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText(tag, np.px, by + th * 0.5 + 0.5 * dpr);
+
+        ctx.restore();
+      }
+    }
+
     // 2j. Unmistakable Live Player Directional Heading Cone & Aviation Navigation Chevron (exact pYaw!)
     {
       const pYaw = state?.yaw ?? 0;

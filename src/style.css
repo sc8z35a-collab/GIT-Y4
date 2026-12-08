@@ -1186,3 +1186,305 @@ html, body {
   border-color: rgba(56, 189, 248, 0.65);
 }
 
+/* =========================================================================
+   PARANORMAL ENTITY 「null fire」 HUD, DAMAGE FX & DEATH OVERLAY
+   ========================================================================= */
+.setting-nf-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.setting-action-crimson {
+  border-color: rgba(248, 113, 113, 0.62);
+  background: rgba(153, 27, 27, 0.36);
+  color: #fecaca;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.setting-action-crimson:hover {
+  background: rgba(185, 28, 28, 0.52);
+  border-color: rgba(252, 165, 165, 0.85);
+}
+
+.setting-action-crimson:active {
+  transform: scale(0.97);
+}
+
+/* Fullscreen Red Hit Flash & Critical 1-HP Heartbeat Vignette */
+.nullfire-damage-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 16;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 42%, rgba(220, 18, 28, 0.42) 82%, rgba(120, 4, 10, 0.78) 100%);
+  transition: opacity 0.24s ease-out;
+}
+
+.nullfire-damage-fx.nf-hit-flash {
+  opacity: 1 !important;
+  background: radial-gradient(ellipse at center, rgba(255, 45, 35, 0.28) 0%, rgba(220, 18, 28, 0.68) 65%, rgba(120, 4, 10, 0.92) 100%);
+  transition: opacity 0.05s linear;
+}
+
+.nullfire-damage-fx.nf-critical {
+  opacity: 0.78;
+  animation: nfHeartbeat 1.15s ease-in-out infinite;
+}
+
+.nullfire-damage-fx.nf-charge-lock {
+  box-shadow: inset 0 0 64px rgba(255, 36, 36, 0.46);
+}
+
+@keyframes nfHeartbeat {
+  0%, 100% { opacity: 0.52; }
+  30% { opacity: 0.90; }
+  55% { opacity: 0.60; }
+  75% { opacity: 0.84; }
+}
+
+/* Off-screen Crimson Directional Threat Chevron (Guides player to look up at +3000m!) */
+.nullfire-pointer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 19;
+  pointer-events: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 12px;
+  background: rgba(24, 4, 8, 0.72);
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 18px rgba(220, 38, 38, 0.45);
+}
+
+.nullfire-pointer.nf-charging {
+  border-color: #fff1f2;
+  background: rgba(127, 29, 29, 0.86);
+  box-shadow: 0 0 24px rgba(255, 68, 52, 0.85);
+}
+
+.nf-pointer-arrow {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  color: #ff4438;
+  text-shadow: 0 0 8px rgba(255, 42, 34, 0.9);
+  transform-origin: center center;
+}
+
+.nf-pointer-dist {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fecaca;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+/* Compact Top Crimson Anomaly Status Pill (Hidden While Dormant) */
+.nullfire-hud {
+  position: absolute;
+  left: 50%;
+  top: max(10px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 21;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(24, 5, 9, 0.78);
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 24px rgba(153, 27, 27, 0.42);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #fecaca;
+  white-space: nowrap;
+}
+
+.nullfire-hud.nf-charging {
+  border-color: #ffffff;
+  background: rgba(127, 29, 29, 0.88);
+  box-shadow: 0 0 24px rgba(255, 50, 42, 0.78);
+}
+
+.nf-oval-icon {
+  width: 8px;
+  height: 13px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 35% 35%, #ff8a75 0%, #ef1a24 55%, #5c030a 100%);
+  box-shadow: 0 0 10px rgba(255, 36, 36, 0.95);
+  animation: nfOvalPulse 1.3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes nfOvalPulse {
+  0%, 100% { transform: scale(0.94); opacity: 0.85; }
+  50% { transform: scale(1.16); opacity: 1.0; }
+}
+
+.nf-title {
+  color: #fff1f2;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.nf-sep {
+  opacity: 0.35;
+}
+
+.nf-metric strong {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.nf-hp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nf-hp-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff453a;
+  border: 1px solid #fecaca;
+  box-shadow: 0 0 7px rgba(255, 69, 58, 0.9);
+  transition: background 0.18s, box-shadow 0.18s, opacity 0.18s;
+}
+
+.nf-hp-pip.lost {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
+  box-shadow: none;
+  opacity: 0.55;
+}
+
+@media (max-width: 680px) {
+  .nullfire-hud {
+    gap: 5px;
+    padding: 4px 9px;
+    font-size: 10px;
+  }
+  .nf-title {
+    font-size: 10.5px;
+  }
+}
+
+/* Cinematic Crimson-Obsidian Death & Respawn Overlay */
+.nullfire-death-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(ellipse at center, rgba(46, 5, 10, 0.72) 0%, rgba(7, 2, 4, 0.94) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: nfDeathFade 0.55s ease-out;
+}
+
+@keyframes nfDeathFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.nf-death-card {
+  width: min(92vw, 400px);
+  padding: 28px 24px 24px;
+  border-radius: 18px;
+  background: rgba(14, 4, 7, 0.88);
+  border: 1px solid rgba(248, 113, 113, 0.52);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.78), 0 0 42px rgba(220, 20, 32, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.nf-death-emblem {
+  width: 26px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 36% 32%, #ff9982 0%, #ef1a24 48%, #4c0208 100%);
+  box-shadow: 0 0 28px rgba(239, 26, 36, 0.85), 0 0 60px rgba(220, 20, 32, 0.45);
+  margin-bottom: 4px;
+  animation: nfOvalPulse 1.6s ease-in-out infinite;
+}
+
+.nf-death-title {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #ff3b30;
+  text-shadow: 0 0 24px rgba(255, 59, 48, 0.65);
+  margin-left: 0.22em;
+}
+
+.nf-death-sub {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fee2e2;
+  letter-spacing: 0.04em;
+}
+
+.nf-death-stats {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #fca5a5;
+  opacity: 0.9;
+}
+
+.nf-death-omen {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.nf-respawn-btn {
+  margin-top: 10px;
+  min-width: 170px;
+  padding: 10px 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(252, 165, 165, 0.72);
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.72), rgba(153, 27, 27, 0.88));
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(185, 28, 28, 0.45);
+  transition: transform 0.12s, background 0.16s, box-shadow 0.16s;
+}
+
+.nf-respawn-btn:hover {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.85), rgba(185, 28, 28, 0.95));
+  box-shadow: 0 10px 30px rgba(239, 68, 68, 0.58);
+}
+
+.nf-respawn-btn:active {
+  transform: scale(0.96);
+}
+
+

@@ -132,6 +132,18 @@
           <span class="switch-track"></span>
         </label>
 
+        <div class="setting-nf-box">
+          <label class="setting-row setting-toggle">
+            <div class="setting-title-col">
+              <span>null fire</span>
+              <small>上空3000m突如出現・最大400km/h</small>
+            </div>
+            <input id="toggle-nullfire" type="checkbox" checked />
+            <span class="switch-track"></span>
+          </label>
+          <button id="btn-nullfire-spawn" class="setting-action-btn setting-action-crimson" type="button">上空3000mに即時出現</button>
+        </div>
+
         <label class="setting-row setting-toggle">
           <span>ライト</span>
           <input id="toggle-light" type="checkbox" />
@@ -192,6 +204,38 @@
 
     <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo Status) -->
     <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Paranormal Entity 「null fire」 Active Threat HUD (Hidden While Dormant) -->
+    <div id="nullfire-damage-fx" class="nullfire-damage-fx" aria-hidden="true"></div>
+    <div id="nullfire-pointer" class="nullfire-pointer hidden" aria-hidden="true">
+      <span id="nf-pointer-arrow" class="nf-pointer-arrow">▲</span>
+      <span id="nf-pointer-dist" class="nf-pointer-dist">3000m</span>
+    </div>
+    <aside id="nullfire-hud" class="nullfire-hud hidden" role="status" aria-label="null fire 警戒表示">
+      <span class="nf-oval-icon" aria-hidden="true"></span>
+      <strong class="nf-title">null fire</strong>
+      <span class="nf-sep">|</span>
+      <span class="nf-metric"><strong id="nf-dist-val">3000</strong>m</span>
+      <span class="nf-metric">ALT <strong id="nf-alt-val">+3000</strong>m</span>
+      <span class="nf-metric"><strong id="nf-speed-val">0</strong>km/h</span>
+      <span class="nf-sep">|</span>
+      <span class="nf-hp-group" aria-label="耐久（2発で死亡）">
+        <span id="nf-hp-1" class="nf-hp-pip"></span>
+        <span id="nf-hp-2" class="nf-hp-pip"></span>
+      </span>
+    </aside>
+
+    <!-- Player Death & Respawn Overlay (Triggered on 2nd Bullet Hit from null fire) -->
+    <section id="nullfire-death-overlay" class="nullfire-death-overlay hidden" role="dialog" aria-modal="true" aria-label="死亡画面" aria-hidden="true">
+      <div class="nf-death-card">
+        <div class="nf-death-emblem" aria-hidden="true"></div>
+        <h2 class="nf-death-title">YOU DIED</h2>
+        <p class="nf-death-sub">超常物体「null fire」の銃弾により死亡（被弾 2/2）</p>
+        <p id="nf-death-stats" class="nf-death-stats"></p>
+        <p class="nf-death-omen">復活しても、再び上空 3,000m に突如現れることがある…</p>
+        <button id="btn-nullfire-respawn" class="nf-respawn-btn" type="button">復活する</button>
+      </div>
+    </section>
 
     <!-- Minimal Driving & K-11 Flight Control Bar -->
     <div id="drive-hud" class="drive-hud-bar hidden" aria-label="運転・操縦操作">
