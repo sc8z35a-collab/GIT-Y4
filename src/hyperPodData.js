@@ -143,16 +143,16 @@ export const HYPER_POD_LINE = {
   corridorYaw: Math.atan2(_dx, _dz),
 };
 
-// Futuristic Pure-White Streamlined Ultra-High-Speed Maglev Pod Specification
+// Futuristic Pure-White Streamlined Ultra-High-Speed Maglev Pod Specification (MAX 1,000 km/h!)
 export const HYPER_POD = {
   id: 'HYPER-POD-X500',
-  code: 'X-500',
-  nameJp: '超高速ホワイト・リニアポッド「X-500」',
-  maxSpeedKmh: 500.0,                      // MAX 500 km/h!
-  maxSpeedMs: 500.0 / 3.6,                 // 138.8889 m/s
-  accelMs2: 18.5,                          // ~1.88 G exhilarating futuristic linear-motor acceleration (0->500 km/h in ~7.5s!)
-  decelMs2: 13.5,                          // ~1.38 G smooth regenerative braking (~715 m braking zone!)
-  skipApproachDistM: 1200.0,               // Cruise-skip lands 1.2 km before arrival so player experiences full 500->0 km/h regen braking!
+  code: 'X-1000',
+  nameJp: '超高速ホワイト・リニアポッド「X-1000」',
+  maxSpeedKmh: 1000.0,                     // MAX 1,000 km/h (Mach 0.81 Vacuum Maglev!)
+  maxSpeedMs: 1000.0 / 3.6,                // 277.7778 m/s
+  accelMs2: 32.0,                          // ~3.26 G exhilarating futuristic linear-motor acceleration (0->1000 km/h in ~8.5s!)
+  decelMs2: 24.0,                          // ~2.45 G smooth regenerative braking (~1,607 m braking zone!)
+  skipApproachDistM: 2200.0,               // Cruise-skip lands 2.2 km before arrival so player experiences full 1000->0 km/h regen braking!
   outerLength: 12.40,
   outerWidth: 3.10,
   outerHeight: 2.74,

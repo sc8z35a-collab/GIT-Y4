@@ -41,6 +41,11 @@ import {
 } from './hyperPodData.js';
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
+import {
+  buildStaticWorldColliders,
+  buildNullFireVehicleDescriptors,
+  testPlayerCapsuleVsEllipsoid,
+} from './nullFirePhysics.js';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -286,29 +291,66 @@ export class FirstPersonHouseExplorer {
     this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house, this.scene);
     this.audio = new SpatialForestAudio();
     this.nullFire = new NullFireEntity(this.scene);
+    // Route null fire crimson light through AdaptiveMobileEngine's fixed GPU PointLight pool (zero shader recompiles!)
+    if (this.house && Array.isArray(this.house.exteriorFillLights) && this.nullFire.glowLight) {
+      this.nullFire.glowLight.visible = false;
+      this.house.exteriorFillLights.push({ name: 'null_fire_glow', light: this.nullFire.glowLight });
+    }
+    this.nullFireWorldColliders = buildStaticWorldColliders(this.house);
+    this.nullFireVehicleDescs = buildNullFireVehicleDescriptors(this.house);
+    this._nullFireDynCtx = {
+      doors: null,
+      vehicles: this.nullFireVehicleDescs,
+      boulders: null,
+      localCols: null,
+      getCollidersNear: null,
+      silo: null,
+      getTerrainHeight: null,
+      playerPos: null,
+      inVehicle: false,
+      inDeepUnderground: false,
+    };
 
-    // BIO-WALKER v1.0 "APEX-BIPED G4": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
+    // BIO-WALKER v1.1 "APEX-BIPED G4 PRO": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
     this.npcSystem = createBioWalkerNpcSystem(this.scene, this.terreno, {
-      onFootstep: (_npc, nx, nz, intensity, dist) => {
-        if (!this.audio || this.audio.muted || this.currentFloor <= 0 || dist > 16.0) return;
+      onFootstep: (npc, nx, nz, intensity, dist) => {
+        if (!this.audio || this.audio.muted || dist > 16.0) return;
+        if (npc.floor !== this.currentFloor && !(this.currentFloor === 1 && npc.floor === 1)) return;
         const dx = nx - this.playerPos.x;
         const dz = nz - this.playerPos.z;
         const rx = Math.cos(this.yaw);
         const rz = -Math.sin(this.yaw);
         const pan = Math.max(-0.85, Math.min(0.85, (dx * rx + dz * rz) / Math.max(2.5, dist)));
         const atten = Math.max(0.06, Math.pow(1.0 - dist / 16.5, 1.5)) * (0.42 + 0.35 * intensity);
-        this.audio.playFootstep('gravel', { gainScale: atten, pan });
+        this.audio.playFootstep(npc.floor === -60 ? 'tile' : 'gravel', { gainScale: atten, pan });
+      },
+      onShoulderBump: (_npc, amp, dist) => {
+        if (!this.audio || this.audio.muted || dist > 4.0) return;
+        if (typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
+        else this.audio.playFootstep('grass', { gainScale: Math.min(0.9, 0.45 * amp) });
+      },
+      onVehicleHit: (_npc, spd, dist) => {
+        if (!this.audio || this.audio.muted || dist > 24.0) return;
+        if (typeof this.audio.playVehicleCollision === 'function') {
+          this.audio.playVehicleCollision(Math.min(0.85, 0.25 + spd * 0.04));
+        }
       },
     });
     this._npcWorldCtx = {
       playerX: 0,
+      playerY: 0,
       playerZ: 0,
+      playerInHomeElv: false,
+      playerInNullElv: false,
+      playerInPod: false,
+      hyperPodSystem: this.house.hyperPodSystem || null,
+      nullFire: { active: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, speedMs: 0 },
       obstacles: [
-        { x: 0, z: 0, radius: 0.55, speed: 0 }, // player
-        { x: 0, z: 0, radius: 2.8, speed: 0 },  // camper
-        { x: 0, z: 0, radius: 3.4, speed: 0 },  // armor
-        { x: 0, z: 0, radius: 2.6, speed: 0 },  // container
-        { x: 0, z: 0, radius: 1.9, speed: 0 },  // kei
+        { kind: 'player', x: 0, z: 0, radius: 0.52, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 2.8, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 3.4, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 2.6, speed: 0 },
+        { kind: 'vehicle', x: 0, z: 0, radius: 1.9, speed: 0 },
       ],
     };
 
@@ -502,7 +544,7 @@ export class FirstPersonHouseExplorer {
     const podSpeedKmh = (this.inHyperPod && this.house?.hyperPodSystem?.pod)
       ? (this.house.hyperPodSystem.pod.speedKmh || 0)
       : 0;
-    const podFovBoost = podSpeedKmh > 1 ? Math.min(14.0, (podSpeedKmh / HYPER_POD.maxSpeedKmh) * 14.0) : 0;
+    const podFovBoost = podSpeedKmh > 1 ? Math.min(18.0, (podSpeedKmh / HYPER_POD.maxSpeedKmh) * 18.0) : 0;
     let targetFov = this.drivingVehicle
       ? (this.driveCamMode === 'chase' ? 68 : 74)
       : (64 + podFovBoost);
@@ -662,25 +704,33 @@ export class FirstPersonHouseExplorer {
     pos.y = (this.floorY || 0) + (this.jumpOffset || 0) + (this.eyeHeight || 1.56) * 0.62;
     pos.z = this.playerPos.z;
 
-    let hitRadius = 0.72;
-    if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
+    // Exact physical human body hit radius — strictly contained INSIDE every car & aircraft hull so bullets NEVER bypass vehicle armor!
+    let hitRadius = 0.48;
+    if (this.inHyperPod && this.house?.hyperPodSystem?.pod) {
+      const pod = this.house.hyperPodSystem.pod;
+      const spd = (pod.speedMs || 0) * (pod.direction || 1);
+      vel.x = HYPER_POD_LINE.dirX * spd;
+      vel.y = 0;
+      vel.z = HYPER_POD_LINE.dirZ * spd;
+      hitRadius = 0.42;
+    } else if (this.drivingVehicle === 'k11' && this.house.airshipK11) {
       const k = this.house.airshipK11;
       vel.x = k.velX || 0;
       vel.y = k.velY || 0;
       vel.z = k.velZ || 0;
-      hitRadius = 2.35;
+      hitRadius = 0.42;
     } else if (this.drivingVehicle) {
       const v = this._getVehicleObj(this.drivingVehicle);
       vel.x = v?.velX || 0;
-      vel.y = v?.velY || 0;
+      vel.y = v?.jetVelY || v?.velY || 0;
       vel.z = v?.velZ || 0;
-      hitRadius = this.drivingVehicle === 'armor' ? 1.85 : 1.55;
+      hitRadius = 0.42;
     } else if (this.activeBuilding === 'k11' && this.house.airshipK11) {
       const k = this.house.airshipK11;
       vel.x = (k.velX || 0) + this.playerVel.x;
       vel.y = k.velY || 0;
       vel.z = (k.velZ || 0) + this.playerVel.z;
-      hitRadius = 1.15;
+      hitRadius = 0.45;
     } else {
       vel.x = this.playerVel.x || 0;
       vel.y = this.jumpVelY || 0;
@@ -704,7 +754,21 @@ export class FirstPersonHouseExplorer {
     this.nullFire.setEnabled(true);
     const { pos } = this._getNullFirePlayerKinematics();
     const getTerrainH = this.terreno ? (x, z) => this.terreno.getHeightAt(x, z) : null;
-    const ok = this.nullFire.spawn(pos, getTerrainH, { playerYaw: this.yaw, ...opts });
+    let forwardX = null;
+    let forwardZ = null;
+    if (this.camera) {
+      this.camera.updateMatrixWorld();
+      this.camera.getWorldDirection(_lookDir);
+      forwardX = _lookDir.x;
+      forwardZ = _lookDir.z;
+    }
+    const ok = this.nullFire.spawn(pos, getTerrainH, {
+      playerYaw: this.yaw,
+      forwardX,
+      forwardZ,
+      camera: this.camera,
+      ...opts,
+    });
     if (ok) {
       const st = this.getNullFireState();
       this._onNullFireManifested(st);
@@ -1236,18 +1300,18 @@ export class FirstPersonHouseExplorer {
     if (vehicleKey === 'kei') {
       return {
         count: 2,
-        maxJetSpeed: 60.0, // ~216 km/h
-        accel: 26.0,
-        maxClimb: 18.0,
-        yawRate: 1.55,
-        cruiseAgl: 30.0,
+        maxJetSpeed: 200.0 / 3.6, // EXACT 200 km/h (55.56 m/s) — #1 hover speed & agility!
+        accel: 48.0,
+        maxClimb: 28.0,
+        yawRate: 2.65,
+        cruiseAgl: 28.0,
         label: '軽バン (KEI-340)',
       };
     }
     if (vehicleKey === 'armor') {
       return {
         count: 6,
-        maxJetSpeed: 52.0, // ~187 km/h
+        maxJetSpeed: 46.0, // ~166 km/h
         accel: 19.0,
         maxClimb: 14.5,
         yawRate: 1.05,
@@ -1257,7 +1321,7 @@ export class FirstPersonHouseExplorer {
     }
     return {
       count: 4,
-      maxJetSpeed: 56.0, // ~202 km/h
+      maxJetSpeed: 50.0, // 180 km/h
       accel: 22.0,
       maxClimb: 16.0,
       yawRate: 1.25,
@@ -3412,15 +3476,15 @@ export class FirstPersonHouseExplorer {
     const safeIdx = Math.max(0, Math.min(this.npcSystem.npcs.length - 1, Number(idx) || 0));
     const npc = this.npcSystem.npcs[safeIdx];
     if (!npc) return false;
-    // Place player 3.8m ahead-right of the NPC looking directly back at them!
+    const isSub = npc.floor === -60;
     const fx = -Math.sin(npc.yaw);
     const fz = -Math.cos(npc.yaw);
     const rx = Math.cos(npc.yaw);
     const rz = -Math.sin(npc.yaw);
-    const px = npc.x + fx * 3.4 + rx * 1.6;
-    const pz = npc.z + fz * 3.4 + rz * 1.6;
+    const px = npc.x + fx * (isSub ? 1.1 : 3.4) + rx * (isSub ? 0.5 : 1.6);
+    const pz = npc.z + fz * (isSub ? 1.1 : 3.4) + rz * (isSub ? 0.5 : 1.6);
     const lookYaw = Math.atan2(-(npc.x - px), -(npc.z - pz));
-    this.setPose(px, pz, lookYaw, -0.08, 1);
+    this.setPose(px, pz, lookYaw, -0.08, npc.floor || 1);
     return true;
   }
 
@@ -3440,6 +3504,7 @@ export class FirstPersonHouseExplorer {
   }
 
   _stepVehicleJetFlight(vehicleKey, veh, dt, isPlayerDriving, route, elapsed, throttleIn, steerIn, altIn) {
+    const isKei = vehicleKey === 'kei';
     const isArmor = vehicleKey === 'armor';
     const specs = this._getVehicleJetSpecs(vehicleKey);
     const engineCount = veh.jetCount || specs.count;
@@ -3576,7 +3641,7 @@ export class FirstPersonHouseExplorer {
         const desiredYaw = Math.atan2(-dx, -dz);
         const yawErr = _wrapAnglePi(desiredYaw - veh.pose.yaw);
         const maxTurn = specs.yawRate * dt;
-        dYaw = Math.max(-maxTurn, Math.min(maxTurn, yawErr * 2.6 * dt));
+        dYaw = Math.max(-maxTurn, Math.min(maxTurn, yawErr * (isKei ? 4.2 : 2.6) * dt));
         veh.pose.yaw = _wrapAnglePi(veh.pose.yaw + dYaw);
 
         // 6-point forward mountain/ridge lookahead so the car clears every peak & cliff cleanly!
@@ -3595,8 +3660,8 @@ export class FirstPersonHouseExplorer {
           : (maxTerrainAhead + specs.cruiseAgl);
 
         const altErr = targetY - veh.pose.y;
-        const desiredVy = Math.max(-10.5, Math.min(specs.maxClimb, altErr * 1.15));
-        veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * 4.2);
+        const desiredVy = Math.max(isKei ? -20.0 : -10.5, Math.min(specs.maxClimb, altErr * (isKei ? 1.65 : 1.15)));
+        veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * (isKei ? 6.8 : 4.2));
         veh.pose.y += veh.jetVelY * dt;
 
         // Wait until at least 8m AGL before accelerating to full cruise (clears surrounding trees/buildings!)
@@ -3612,6 +3677,12 @@ export class FirstPersonHouseExplorer {
         const accelLerp = Math.min(1, dt * (specs.accel / Math.max(12.0, specs.maxJetSpeed) * 4.5));
         veh.velX += (targetVx - veh.velX) * accelLerp;
         veh.velZ += (targetVz - veh.velZ) * accelLerp;
+        const autoPlanarSpd = Math.hypot(veh.velX, veh.velZ);
+        if (autoPlanarSpd > specs.maxJetSpeed) {
+          const sc = specs.maxJetSpeed / autoPlanarSpd;
+          veh.velX *= sc;
+          veh.velZ *= sc;
+        }
         veh.pose.cx += veh.velX * dt;
         veh.pose.cz += veh.velZ * dt;
 
@@ -3621,7 +3692,7 @@ export class FirstPersonHouseExplorer {
         targetVtol = Math.max(0.12, 1.0 - cruiseBlend * 0.85 + Math.max(0, veh.jetVelY / specs.maxClimb) * 0.35);
         targetThrust = Math.min(1.0, 0.42 + cruiseBlend * 0.48 + Math.max(0, veh.jetVelY / specs.maxClimb) * 0.25);
         targetPitch = Math.max(-0.22, Math.min(0.22, -cruiseBlend * 0.11 + (veh.jetVelY / specs.maxClimb) * 0.14));
-        targetRoll = Math.max(-0.28, Math.min(0.28, -dYaw / Math.max(0.001, dt) * 0.22));
+        targetRoll = Math.max(-0.34, Math.min(0.34, -dYaw / Math.max(0.001, dt) * (isKei ? 0.24 : 0.22)));
         veh.jetPhase = agl < 10.0 ? 'CLIMB' : 'CRUISE';
         route.mode = veh.jetPhase === 'CLIMB' ? 'JET_CLIMB' : 'JET_CRUISE';
       }
@@ -3659,20 +3730,28 @@ export class FirstPersonHouseExplorer {
       const fz = -Math.cos(veh.pose.yaw);
       const desiredSpd = throttleIn >= 0
         ? throttleIn * specs.maxJetSpeed
-        : throttleIn * 16.0;
+        : throttleIn * (isKei ? 24.0 : 16.0);
       const targetVx = fx * desiredSpd;
       const targetVz = fz * desiredSpd;
-      const resp = Math.abs(throttleIn) > 0.05 ? 2.6 : 1.9;
+      const resp = isKei
+        ? (Math.abs(throttleIn) > 0.05 ? 5.6 : 4.2)
+        : (Math.abs(throttleIn) > 0.05 ? 2.6 : 1.9);
       veh.velX += (targetVx - veh.velX) * Math.min(1, dt * resp);
       veh.velZ += (targetVz - veh.velZ) * Math.min(1, dt * resp);
+      const manPlanarSpd = Math.hypot(veh.velX, veh.velZ);
+      if (manPlanarSpd > specs.maxJetSpeed) {
+        const sc = specs.maxJetSpeed / manPlanarSpd;
+        veh.velX *= sc;
+        veh.velZ *= sc;
+      }
       veh.pose.cx += veh.velX * dt;
       veh.pose.cz += veh.velZ * dt;
 
       // Vertical climb / hover / descend
       const desiredVy = altIn > 0.05
         ? altIn * specs.maxClimb
-        : (altIn < -0.05 ? altIn * 11.5 : 0.0);
-      veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * 4.8);
+        : (altIn < -0.05 ? altIn * (isKei ? 22.0 : 11.5) : 0.0);
+      veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * (isKei ? 8.0 : 4.8));
       veh.pose.y += veh.jetVelY * dt;
 
       const planarSpd = Math.hypot(veh.velX, veh.velZ);
@@ -3681,7 +3760,8 @@ export class FirstPersonHouseExplorer {
       targetVtol = Math.max(0.14, 1.0 - spdFrac * 0.82 + Math.max(0, altIn) * 0.30);
       targetThrust = Math.min(1.0, 0.36 + spdFrac * 0.52 + Math.max(0, altIn) * 0.24);
       targetPitch = Math.max(-0.24, Math.min(0.24, -throttleIn * 0.12 + (veh.jetVelY / specs.maxClimb) * 0.14));
-      targetRoll = Math.max(-0.28, Math.min(0.28, -steerIn * 0.22 * (0.35 + 0.65 * spdFrac)));
+      const maxRoll = isKei ? 0.38 : 0.28;
+      targetRoll = Math.max(-maxRoll, Math.min(maxRoll, -steerIn * (isKei ? 0.34 : 0.22) * (0.35 + 0.65 * spdFrac)));
 
       const curFloor = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
       const curAgl = veh.pose.y - curFloor;
@@ -3861,10 +3941,10 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    const maxClimbSlope = isArmor ? 0.49 : (isKei ? 0.46 : 0.42);
-    const cliffHardSlope = isArmor ? 0.60 : (isKei ? 0.56 : 0.52);
-    const maxSteer = isKei ? 0.54 : (isArmor ? 0.42 : 0.46);
-    const steerRate = isKei ? 8.2 : (isArmor ? 6.0 : 7.4);
+    const maxClimbSlope = isKei ? 0.56 : (isArmor ? 0.49 : 0.42);
+    const cliffHardSlope = isKei ? 0.66 : (isArmor ? 0.60 : 0.52);
+    const maxSteer = isKei ? 0.64 : (isArmor ? 0.42 : 0.46);
+    const steerRate = isKei ? 13.5 : (isArmor ? 6.0 : 7.4);
     const wheelbase = isArmor ? 7.80 : (isKei ? 1.98 : 4.55);
 
     const clampBoardCoord = (bx, bz) => [
@@ -4044,13 +4124,13 @@ export class FirstPersonHouseExplorer {
           const onRoad = rqNow.dist < (rqNow.width || 9.5) * 0.65 + 1.5;
 
           const pickupSlowScale = route.isPickupMode && distToPlayer < 18.0 ? Math.max(0.32, (distToPlayer - 4.0) / 14.0) : 1.0;
-          const compAccelFwd = isKei ? 9.5 : (isArmor ? 8.4 : 8.8);
-          const openAccelFwd = isKei ? 16.0 : (isArmor ? 13.5 : 14.5);
-          const compMaxFwd = isKei ? 14.4 : (isArmor ? 14.4 : 14.0);
-          const openMaxFwd = isKei ? 38.0 : (isArmor ? 35.0 : 37.0);
-          const baseAccelFwd = (unmannedFarTransit ? 28.0 : (compAccelFwd + (openAccelFwd - compAccelFwd) * roadBlend)) * towMassScale;
-          const baseAccelRev = (isKei ? 8.4 : (isArmor ? 7.0 : 7.6)) * towMassScale;
-          const baseMaxFwd = (unmannedFarTransit ? 72.0 : (compMaxFwd + (openMaxFwd - compMaxFwd) * roadBlend)) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
+          const compAccelFwd = isKei ? 22.0 : (isArmor ? 8.4 : 8.8);
+          const openAccelFwd = isKei ? 36.0 : (isArmor ? 13.5 : 14.5);
+          const compMaxFwd = isKei ? 36.0 : (isArmor ? 14.4 : 14.0);
+          const openMaxFwd = isKei ? 95.0 : (isArmor ? 35.0 : 37.0);
+          const baseAccelFwd = (unmannedFarTransit ? (isKei ? 40.0 : 28.0) : (compAccelFwd + (openAccelFwd - compAccelFwd) * roadBlend)) * towMassScale;
+          const baseAccelRev = (isKei ? 18.0 : (isArmor ? 7.0 : 7.6)) * towMassScale;
+          const baseMaxFwd = (unmannedFarTransit ? (isKei ? 95.0 : 72.0) : (compMaxFwd + (openMaxFwd - compMaxFwd) * roadBlend)) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
 
           const apexSpec = {
             hw: (isArmor ? ARMOR_CAMPER.width : (isKei ? KEI.width : CAMPER.width)) * 0.5,
@@ -4152,21 +4232,21 @@ export class FirstPersonHouseExplorer {
       veh.steerWheelGroup.rotation.z = veh.steerAngle * 2.4;
     }
 
-    // 2x Doubled Top Speeds for ALL protagonist ground vehicles:
-    //   KEI-340:    19.0 -> 38.0 m/s (136.8 km/h) | compound 7.2 -> 14.4 m/s
-    //   CAMPER-75:  18.5 -> 37.0 m/s (133.2 km/h) | compound 7.0 -> 14.0 m/s
-    //   ARMOR-155:  17.5 -> 35.0 m/s (126.0 km/h) | compound 7.2 -> 14.4 m/s
-    const compAccel = isKei ? 9.5 : (isArmor ? 8.4 : 8.8);
-    const openAccel = isKei ? 16.0 : (isArmor ? 13.5 : 14.5);
-    const compMax = isKei ? 14.4 : (isArmor ? 14.4 : 14.0);
-    const openMax = isKei ? 38.0 : (isArmor ? 35.0 : 37.0);
-    const accelFwd = (unmannedFarTransit ? 28.0 : (compAccel + (openAccel - compAccel) * roadBlend)) * towMassScale;
-    const accelRev = (isKei ? 8.4 : (isArmor ? 7.0 : 7.6)) * towMassScale;
-    const maxFwd = (unmannedFarTransit ? 72.0 : (compMax + (openMax - compMax) * roadBlend)) * (towingTrailer ? 0.90 : 1.0);
-    const maxRev = isKei ? 10.0 : 9.0;
+    // Protagonist Ground Vehicle Top Speeds & Agility:
+    //   KEI-340 (2.5x Boost + #1 Agility!): 38.0 -> 95.0 m/s (342.0 km/h) | compound 14.4 -> 36.0 m/s | rev 10.0 -> 25.0 m/s
+    //   CAMPER-75:                          37.0 m/s (133.2 km/h) | compound 14.0 m/s
+    //   ARMOR-155:                          35.0 m/s (126.0 km/h) | compound 14.4 m/s
+    const compAccel = isKei ? 22.0 : (isArmor ? 8.4 : 8.8);
+    const openAccel = isKei ? 36.0 : (isArmor ? 13.5 : 14.5);
+    const compMax = isKei ? 36.0 : (isArmor ? 14.4 : 14.0);
+    const openMax = isKei ? 95.0 : (isArmor ? 35.0 : 37.0);
+    const accelFwd = (unmannedFarTransit ? (isKei ? 40.0 : 28.0) : (compAccel + (openAccel - compAccel) * roadBlend)) * towMassScale;
+    const accelRev = (isKei ? 18.0 : (isArmor ? 7.0 : 7.6)) * towMassScale;
+    const maxFwd = (unmannedFarTransit ? (isKei ? 95.0 : 72.0) : (compMax + (openMax - compMax) * roadBlend)) * (towingTrailer ? 0.90 : 1.0);
+    const maxRev = isKei ? 25.0 : 9.0;
 
-    const tractionAccelScale = 0.42 + 0.58 * grip;
-    const coastDrag = 1.4 + 2.5 * grip;
+    const tractionAccelScale = isKei ? (0.58 + 0.42 * grip) : (0.42 + 0.58 * grip);
+    const coastDrag = isKei ? (1.8 + 2.8 * grip) : (1.4 + 2.5 * grip);
 
     if (holdEmergencyBrake) {
       // Hydraulic ABS Emergency Brake Lock: stops dead cleanly even on steep 25-deg mountain slopes!
@@ -4175,7 +4255,11 @@ export class FirstPersonHouseExplorer {
       veh.velX = -Math.sin(veh.pose.yaw) * veh.speed;
       veh.velZ = -Math.cos(veh.pose.yaw) * veh.speed;
     } else {
-      if (throttle > 0.02) {
+      if (isKei && throttle * veh.speed < -0.5) {
+        // High-performance sport ABS braking when counter-throttling at high speed!
+        const brakeDecel = 42.0 * tractionAccelScale * dt;
+        veh.speed = Math.abs(veh.speed) <= brakeDecel ? 0 : (veh.speed - Math.sign(veh.speed) * brakeDecel);
+      } else if (throttle > 0.02) {
         veh.speed += throttle * accelFwd * tractionAccelScale * dt;
       } else if (throttle < -0.02) {
         veh.speed += throttle * accelRev * tractionAccelScale * dt;
@@ -4202,7 +4286,7 @@ export class FirstPersonHouseExplorer {
 
       const targetVx = -Math.sin(veh.pose.yaw) * veh.speed;
       const targetVz = -Math.cos(veh.pose.yaw) * veh.speed;
-      const latResponse = Math.min(1, dt * (0.42 + grip * grip * 12.8));
+      const latResponse = Math.min(1, dt * (isKei ? (0.85 + grip * grip * 18.5) : (0.42 + grip * grip * 12.8)));
       veh.velX += (targetVx - veh.velX) * latResponse;
       veh.velZ += (targetVz - veh.velZ) * latResponse;
     }
@@ -4252,14 +4336,19 @@ export class FirstPersonHouseExplorer {
 
     let rootMatrixUpdated = false;
     if (planarSpeed > 0.005 || Math.abs(veh.speed) > 0.005) {
-      const subSteps = Math.abs(veh.speed) > 28.0 ? 8 : (Math.abs(veh.speed) > 16.0 ? 5 : 3);
+      const stepSpeed = Math.max(planarSpeed, Math.abs(veh.speed));
+      const subSteps = Math.min(24, Math.max(3, Math.ceil((stepSpeed * dt) / 0.25)));
       const subDt = dt / subSteps;
       const wheelRad = isArmor ? ARMOR_CAMPER.wheelRadius : (isKei ? KEI.wheelRadius : CAMPER.wheelRadius);
 
       for (let sIdx = 0; sIdx < subSteps; sIdx++) {
         const distFwd = veh.speed * subDt;
-        const steerGripFactor = 0.58 + 0.42 * grip;
-        const dYaw = (distFwd / wheelbase) * Math.tan(veh.steerAngle) * steerGripFactor;
+        const steerGripFactor = isKei ? (0.72 + 0.28 * grip) : (0.58 + 0.42 * grip);
+        // Speed-sensitive steering taper for KEI-340: razor-tight U-turns at low speed, rock-solid control up to 342 km/h!
+        const effectiveSteer = isKei
+          ? (veh.steerAngle / (1.0 + veh.speed * veh.speed * 0.0020))
+          : veh.steerAngle;
+        const dYaw = (distFwd / wheelbase) * Math.tan(effectiveSteer) * steerGripFactor;
         const nyaw = veh.pose.yaw + dYaw;
         const stepX = veh.velX * subDt;
         const stepZ = veh.velZ * subDt;
@@ -5931,7 +6020,7 @@ export class FirstPersonHouseExplorer {
         this.callbacks.onStatusToast('巡航スキップ → 目的地へ回生ブレーキ減速接近中', 'ok');
       } else {
         const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近 (B60F)' : '自宅地下60m駅 (HOME B60F)';
-        this.callbacks.onStatusToast(`超高速リニアポッド発進！最大500km/h → ${dest}`, 'ok');
+        this.callbacks.onStatusToast(`超高速リニアポッド発進！最大1000km/h → ${dest}`, 'ok');
       }
     }
     return ok;
@@ -5954,7 +6043,7 @@ export class FirstPersonHouseExplorer {
       }
       if (this.callbacks.onStatusToast) {
         const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近' : '自宅地下60m駅';
-        this.callbacks.onStatusToast(`${dest}へ接近！500km/hから回生減速を開始します`, 'ok');
+        this.callbacks.onStatusToast(`${dest}へ接近！1000km/hから回生減速を開始します`, 'ok');
       }
     }
     return ok;
@@ -5966,7 +6055,7 @@ export class FirstPersonHouseExplorer {
     this.audio.init();
     const ok = hps.pod.summonToStation(stationKey);
     if (ok && this.callbacks.onStatusToast) {
-      this.callbacks.onStatusToast('超高速リニアポッドを当駅へ500km/hで回送呼出中...', 'info');
+      this.callbacks.onStatusToast('超高速リニアポッドを当駅へ1000km/hで回送呼出中...', 'info');
     } else if (!ok && this.callbacks.onStatusToast) {
       this.callbacks.onStatusToast('ポッドは当駅ホームに停車中です（乗車できます）', 'ok');
     }
@@ -7559,6 +7648,17 @@ export class FirstPersonHouseExplorer {
             }
           }
         }
+      }
+    }
+    // Solid 2m × 4m hull collision against 「null fire」 (allows stepping OUT if already overlapped so player never soft-locks!)
+    if (this.nullFire && this.nullFire.isActive()) {
+      const nfR = NULL_FIRE_CONFIG.ellipsoidRadii;
+      const footY = (this.floorY || 0) + (this.jumpOffset || 0);
+      const pH = this.crouching ? 1.15 : 1.72;
+      if (testPlayerCapsuleVsEllipsoid(x, footY, z, r, pH, this.nullFire.pos, nfR.x, nfR.y, nfR.z)) {
+        const curDist2 = (this.playerPos.x - this.nullFire.pos.x) ** 2 + (this.playerPos.z - this.nullFire.pos.z) ** 2;
+        const nextDist2 = (x - this.nullFire.pos.x) ** 2 + (z - this.nullFire.pos.z) ** 2;
+        if (nextDist2 <= curDist2 + 1e-4) return true;
       }
     }
     return false;
@@ -9348,17 +9448,36 @@ export class FirstPersonHouseExplorer {
 
       this.terreno.update(this.camera.position, elapsed, flashState, rps);
 
-      // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (zero-GC obstacle context)
-      if (this.npcSystem && !deepSub) {
+      // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (surface + B60F 1,000 km/h pod transit!)
+      if (this.npcSystem && (!deepSub || this.currentFloor === -60)) {
         const nctx = this._npcWorldCtx;
         nctx.playerX = this.playerPos.x;
+        nctx.playerY = this.floorY + this.jumpOffset;
         nctx.playerZ = this.playerPos.z;
+        nctx.playerInHomeElv = Boolean(this.inHyperHomeElv);
+        nctx.playerInNullElv = Boolean(this.inHyperNullElv);
+        nctx.playerInPod = Boolean(this.inHyperPod);
+        nctx.hyperPodSystem = this.house.hyperPodSystem || null;
+
+        // Live NULL FIRE threat vector for NPC panic escape sprint!
+        const nf = this.nullFire;
+        const nfActive = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive());
+        nctx.nullFire.active = nfActive;
+        if (nfActive && nf.pos) {
+          nctx.nullFire.x = nf.pos.x;
+          nctx.nullFire.y = nf.pos.y;
+          nctx.nullFire.z = nf.pos.z;
+          nctx.nullFire.vx = nf.vel ? nf.vel.x : 0;
+          nctx.nullFire.vz = nf.vel ? nf.vel.z : 0;
+          nctx.nullFire.speedMs = nf.speedMs || 0;
+        }
+
         const obs = nctx.obstacles;
-        // [0] Player (only active on ground floor outdoors)
-        obs[0].x = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.x : 1e9;
-        obs[0].z = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.z : 1e9;
+        // [0] Player (active on same level when on foot — enables left/right shoulder-bump!)
+        obs[0].x = !rps.inVehicle ? this.playerPos.x : 1e9;
+        obs[0].z = !rps.inVehicle ? this.playerPos.z : 1e9;
         obs[0].speed = Math.hypot(this.playerVel.x, this.playerVel.z);
-        // [1..4] Camper, Armor, Container, Kei
+        // [1..4] Camper, Armor, Container, Kei (enables vehicle collision & high-speed near-miss evasion!)
         const cp = this.house.camper?.pose;
         obs[1].x = cp ? cp.cx : 1e9; obs[1].z = cp ? cp.cz : 1e9; obs[1].speed = Math.abs(this.house.camper?.speed || 0);
         const ap = this.house.armorCamper?.pose;
@@ -9717,20 +9836,44 @@ export class FirstPersonHouseExplorer {
       if (this.nullFireCamShake < 0.002) this.nullFireCamShake = 0;
     }
 
-    // Paranormal Hunter Entity 「null fire」 Update (3,000m Sudden Manifestation / 400 km/h Pursuit / 2-Hit Kill)
+    // Paranormal Hunter Entity 「null fire」 Update (3,000m Sudden Manifestation / 2m×4m Solid Physics / 400 km/h Pursuit / 2-Hit Kill)
     if (this.nullFire) {
       const { pos: nfPlayerPos, vel: nfPlayerVel, hitRadius } = this._getNullFirePlayerKinematics();
       const getTerrH = this.terreno ? (tx, tz) => this.terreno.getHeightAt(tx, tz) : null;
+      const dynCtx = this._nullFireDynCtx;
+      dynCtx.doors = this.house.interactiveDoors || null;
+      dynCtx.boulders = this.house.boulderColliders || null;
+      dynCtx.silo = this.house.nullErea?.silo || null;
+      if (this.terreno && this.nullFire.isActive()) {
+        const terr = this.terreno;
+        dynCtx.getCollidersNear = (wx, wz) => {
+          if (terr.ensureCollidersAt) terr.ensureCollidersAt(wx, wz);
+          return terr.getCollidersNear ? terr.getCollidersNear(wx, wz) : terr.getLocalColliders();
+        };
+        const nfTerrY = terr.getHeightAt ? terr.getHeightAt(this.nullFire.pos.x, this.nullFire.pos.z) : 0;
+        if ((this.nullFire.pos.y - (Number.isFinite(nfTerrY) ? nfTerrY : 0)) < 85.0) {
+          dynCtx.localCols = dynCtx.getCollidersNear(this.nullFire.pos.x, this.nullFire.pos.z);
+        } else {
+          dynCtx.localCols = null;
+        }
+      } else {
+        dynCtx.localCols = null;
+        dynCtx.getCollidersNear = null;
+      }
+
       const nfState = this.nullFire.update(dt, elapsed, {
         playerPos: nfPlayerPos,
         playerVel: nfPlayerVel,
         playerYaw: this.yaw,
         playerHitRadius: hitRadius,
-        isUnderground: this.currentFloor <= -1 || deepSub,
+        drivingVehicle: this.drivingVehicle,
+        isUnderground: this.currentFloor <= -1 || deepSub || Boolean(this.inHyperPod),
         isIndoors: this.activeBuilding !== 'courtyard' && !this.drivingVehicle,
         isPaused: this.mapOpen,
         playerDead: this.playerDead,
         getTerrainHeight: getTerrH,
+        worldColliders: this.nullFireWorldColliders,
+        dynamicColliders: dynCtx,
         camera: this.camera,
         onSpawn: (st) => this._onNullFireManifested(st),
         onCharge: (d) => {
@@ -9746,6 +9889,18 @@ export class FirstPersonHouseExplorer {
         onWhiz: (pan) => {
           if (this.audio && typeof this.audio.playNullFireWhiz === 'function') {
             this.audio.playNullFireWhiz(pan);
+          }
+        },
+        onCollision: (impNorm, _tag, pan) => {
+          if (this.audio && typeof this.audio.playNullFireCollision === 'function') {
+            this.audio.playNullFireCollision(impNorm, pan);
+          }
+        },
+        onBulletImpact: (tag, pan, impDist) => {
+          if (impDist <= 55.0 && this.audio && typeof this.audio.playNullFireCollision === 'function') {
+            const prox = Math.max(0.18, 1.0 - impDist / 55.0);
+            const metalBoost = (tag === 'vehicle' || tag === 'aircraft' || tag === 'shutter') ? 1.0 : 0.65;
+            this.audio.playNullFireCollision(prox * metalBoost, pan);
           }
         },
         onPlayerHit: (info) => {
@@ -9807,8 +9962,8 @@ export class FirstPersonHouseExplorer {
       const kmh = Math.round(p.speedKmh || 0);
       const remKm = ((p.remainingDistM || 0) / 1000).toFixed(1);
       const label = p.isMoving()
-        ? `HYPER-POD X-500 超高速走行中 (${kmh} km/h・残${remKm}km)`
-        : (p.progress > 0.5 ? 'HYPER-POD X-500 (NULL EREA 100m 地下駅停車中)' : 'HYPER-POD X-500 (自宅 B60F 地下駅停車中)');
+        ? `HYPER-POD X-1000 超高速走行中 (${kmh} km/h・残${remKm}km)`
+        : (p.progress > 0.5 ? 'HYPER-POD X-1000 (NULL EREA 100m 地下駅停車中)' : 'HYPER-POD X-1000 (自宅 B60F 地下駅停車中)');
       return { id: 'hyper_pod_cabin', code: 'POD-500', floor: -60, building: 'hyper_pod', nameJp: label };
     }
     if ((this.inHyperHomeElv && hps?.homeElevator) || (this.inHyperNullElv && hps?.nullElevator)) {

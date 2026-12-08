@@ -3719,6 +3719,45 @@ export class SpatialForestAudio {
       });
     }
   }
+
+  playNullFireCollision(impactNorm = 0.5, pan = 0) {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+    const amp = clamp(finiteOr(impactNorm, 0.5), 0.15, 1.0);
+    const safePan = clamp(finiteOr(pan, 0), -0.95, 0.95);
+
+    // Metallic crimson-hull thud + low resonant clang (zero high-pitched beeps!)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(148 + amp * 42, t);
+    sub.frequency.exponentialRampToValueAtTime(38, t + 0.24);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t);
+    sg.gain.linearRampToValueAtTime(0.22 * amp, t + 0.006);
+    sg.gain.exponentialRampToValueAtTime(0.0004, t + 0.27);
+    sub.connect(sg);
+    this._connectAndTrack(sub, sg, [sub, sg], safePan, 0.42, 'valley');
+    sub.start(t);
+    sub.stop(t + 0.29);
+
+    const nBuf = this.brownBuf || this.pinkBuf;
+    if (nBuf) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = nBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420 + amp * 340, t);
+      bp.frequency.exponentialRampToValueAtTime(140, t + 0.18);
+      bp.Q.value = 1.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(0.16 * amp, t + 0.005);
+      ng.gain.exponentialRampToValueAtTime(0.0004, t + 0.21);
+      n.connect(bp); bp.connect(ng);
+      this._connectAndTrack(n, ng, [n, bp, ng], safePan, 0.36, 'valley');
+      this._startBufferSafe(n, nBuf, t, 0.23);
+    }
+  }
 }
 
 // Install all 59 V4 hyper-realistic SFX + unified 128-SFX playById() dispatcher!
