@@ -42,7 +42,9 @@ uniform vec4 uViewWorld;        // xy = worldMinVisible, zw = worldSpanVisible
 uniform vec4 uWorldBounds;      // xy = worldMin, zw = worldSize
 uniform vec2 uDemSize;          // (W, H)
 uniform float uBaseASL;         // 320.35
-uniform float uZoom;            // 0.88 .. 3000.0
+uniform float uMinSurfaceASL;   // -800.0
+uniform float uMaxSurfaceASL;   // 1500.0
+uniform float uZoom;            // 0.88 .. 9000.0
 uniform float uFloodRise;
 
 in vec2 vUv;
@@ -54,7 +56,7 @@ vec4 sampleDemBicubic(vec2 tc) {
   vec2 f2 = f * f;
   vec2 f3 = f2 * f;
   // Sigg & Hadwiger 4-Tap Hardware Cubic B-Spline: C2-smooth everywhere with EXACT constant linear-ramp
-  // derivatives (ZERO quintic zero-slope shelves, ZERO plaid grid lines, ZERO stairsteps at 3,000x zoom!)
+  // derivatives (ZERO quintic zero-slope shelves, ZERO plaid grid lines, ZERO stairsteps at 9,000x zoom!)
   vec2 w0 = (1.0 / 6.0) * (-f3 + 3.0 * f2 - 3.0 * f + 1.0);
   vec2 w1 = (1.0 / 6.0) * (3.0 * f3 - 6.0 * f2 + 4.0);
   vec2 w2 = (1.0 / 6.0) * (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0);
@@ -100,7 +102,7 @@ void main() {
   vec4 dem = sampleDemBicubic(tc);
   float hMacro = dem.r;
   float wetness = dem.g;
-  // Take 2x2 max of lake surface plane over surrounding cells (eliminates 117m square shoreline stairsteps & preserves smooth flood expansion without -1e6 sentinel bleed!)
+  // Take 2x2 max of lake surface plane over surrounding cells (eliminates square shoreline stairsteps & preserves smooth flood expansion without -1e6 sentinel bleed!)
   ivec2 maxCell = ivec2(uDemSize) - ivec2(1);
   ivec2 c00 = clamp(ivec2(floor(tc)), ivec2(0), maxCell);
   ivec2 c10 = min(c00 + ivec2(1, 0), maxCell);
@@ -144,25 +146,24 @@ void main() {
   float bench = (sWave * sWave * 2.0 - 0.65) * 2.35;
   float microRaw = (m0.r - 0.5) * 1.15 + (m0.g - 0.5) * 0.52 + (m0.b - 0.5) * 0.22
     + (crag + bench) * cliffSmooth;
-  float microH = microRaw * (1.0 - sup) * smoothstep(2.0, 14.0, uZoom);
+  float microH = microRaw * (1.0 - sup) * smoothstep(4.0, 28.0, uZoom);
 
-  float hLocal = hMacro + microH;
-  float asl = uBaseASL + hLocal;
+  float hLocal = clamp(hMacro + microH, uMinSurfaceASL - uBaseASL, uMaxSurfaceASL - uBaseASL);
+  float asl = clamp(uBaseASL + hLocal, uMinSurfaceASL, uMaxSurfaceASL);
 
   // Artifact-free hybrid gradient: exact C2-bicubic macro gradient + organically weighted micro-relief
-  // (eliminates bilinear uMicroTex 17.8m diamond creases at 400x..3,000x ultra-zoom!)
   float dX = max(0.004, abs(dFdx(worldXZ.x)));
   float dZ = max(0.004, abs(dFdy(worldXZ.y)));
-  float fullBicubicAmt = smoothstep(14.0, 64.0, uZoom);
+  float fullBicubicAmt = smoothstep(28.0, 128.0, uZoom);
   float gxMacSmooth = mix(gxMacro, dFdx(hMacro) / dX, fullBicubicAmt);
   float gzMacSmooth = mix(gzMacro, -dFdy(hMacro) / dZ, fullBicubicAmt);
-  float microGradW = smoothstep(3.0, 16.0, uZoom) * mix(0.42, 0.22, smoothstep(80.0, 480.0, uZoom));
+  float microGradW = smoothstep(6.0, 32.0, uZoom) * mix(0.42, 0.22, smoothstep(160.0, 960.0, uZoom));
   float gx = gxMacSmooth + (dFdx(microH) / dX) * microGradW;
   float gz = gzMacSmooth + (-dFdy(microH) / dZ) * microGradW;
   float slope = length(vec2(gx, gz));
 
-  float logZ = clamp(log2(max(1.0, uZoom)), 0.0, 11.6);
-  float exag = mix(2.45, 1.30, logZ * 0.086);
+  float logZ = clamp(log2(max(1.0, uZoom)), 0.0, 13.2);
+  float exag = mix(2.75, 1.30, logZ * 0.075);
   vec3 N = normalize(vec3(-gx * exag, 1.0, -gz * exag));
 
   // Swiss Imhof Dual-Directional Oblique Hillshading + Real Cast Mountain Horizon Shadow & Valley AO!
@@ -172,15 +173,15 @@ void main() {
   float valleyAO = mix(0.74, 1.04, skyViewAO);
   float shade = clamp((sun1 * 0.86 * castShad + sun2 * 0.24 + 0.28) * valleyAO, 0.40, 1.26);
 
-  // Branchless SwissTopo × GSI 4,800m Hypsometric Palette (-800m Abyss -> Sunken Cloud Forest -> Valley -> Alpine -> +4,000m Glacier!)
+  // Branchless SwissTopo × GSI 2,300m Hypsometric Palette (-800m Abyss -> Sunken Cloud Forest -> Valley -> Alpine -> +1,500m Summit!)
   vec3 col = mix(vec3(0.06, 0.16, 0.25), vec3(0.11, 0.29, 0.31), smoothstep(-800.0, -420.0, asl));
   col = mix(col, vec3(0.19, 0.42, 0.30), smoothstep(-420.0, 0.0, asl));
-  col = mix(col, vec3(0.30, 0.50, 0.30), smoothstep(0.0, 560.0, asl));
-  col = mix(col, vec3(0.52, 0.61, 0.39), smoothstep(560.0, 1380.0, asl));
-  col = mix(col, vec3(0.72, 0.68, 0.51), smoothstep(1380.0, 2200.0, asl));
-  col = mix(col, vec3(0.61, 0.61, 0.65), smoothstep(2200.0, 2820.0, asl));
-  col = mix(col, vec3(0.89, 0.94, 0.99), smoothstep(2820.0, 3420.0, asl));
-  col = mix(col, vec3(0.95, 0.98, 1.00), smoothstep(3420.0, 3980.0, asl));
+  col = mix(col, vec3(0.30, 0.50, 0.30), smoothstep(0.0, 420.0, asl));
+  col = mix(col, vec3(0.52, 0.61, 0.39), smoothstep(420.0, 820.0, asl));
+  col = mix(col, vec3(0.72, 0.68, 0.51), smoothstep(820.0, 1140.0, asl));
+  col = mix(col, vec3(0.61, 0.61, 0.65), smoothstep(1140.0, 1320.0, asl));
+  col = mix(col, vec3(0.89, 0.94, 0.99), smoothstep(1320.0, 1435.0, asl));
+  col = mix(col, vec3(0.95, 0.98, 1.00), smoothstep(1435.0, 1500.0, asl));
 
   // 8-Lithology Geological Province Tinting (Volcanic Basalt, Karst Limestone, Red-Ochre Tuff/Sandstone, Peat Bog)
   col = mix(col, vec3(0.28, 0.29, 0.33), litho.r * 0.44);
@@ -189,25 +190,25 @@ void main() {
   col = mix(col, vec3(0.17, 0.35, 0.25), litho.a * 0.44);
 
   // Concave Alpine Talus / Scree Apron Stippling (ガレ場細点描画!)
-  float talusMask = smoothstep(0.50, 0.36, curv) * smoothstep(0.36, 0.58, slope) * (1.0 - smoothstep(0.65, 0.88, slope)) * smoothstep(820.0, 1520.0, asl);
-  float screeDots = smoothstep(0.62, 0.86, m1.a) * smoothstep(4.0, 32.0, uZoom);
+  float talusMask = smoothstep(0.50, 0.36, curv) * smoothstep(0.36, 0.58, slope) * (1.0 - smoothstep(0.65, 0.88, slope)) * smoothstep(580.0, 960.0, asl);
+  float screeDots = smoothstep(0.62, 0.86, m1.a) * smoothstep(8.0, 64.0, uZoom);
   col = mix(col, mix(vec3(0.58, 0.56, 0.53), vec3(0.26, 0.27, 0.29), screeDots * 0.65), talusMask * 0.68);
 
   // Exposed Cliff Rock Faces (dark basalt / pale limestone / ochre sandstone / alpine granite)
-  float rockMask = smoothstep(0.46, 0.86, slope + (1.0 - eco.r) * 0.35) * (1.0 - smoothstep(2850.0, 3450.0, asl) * 0.70);
+  float rockMask = smoothstep(0.46, 0.86, slope + (1.0 - eco.r) * 0.35) * (1.0 - smoothstep(1330.0, 1460.0, asl) * 0.70);
   vec3 rockInk = mix(vec3(0.44, 0.45, 0.49), vec3(0.27, 0.28, 0.32), litho.r);
   rockInk = mix(rockInk, vec3(0.68, 0.66, 0.60), litho.g * 0.65);
   rockInk = mix(rockInk, vec3(0.64, 0.44, 0.30), litho.b * 0.65);
   col = mix(col, rockInk, rockMask * 0.76);
 
-  // 6-Belt Forest Canopy Velvet + Zoom-Progressive Top-Down Botanical Tree Crowns (-720m .. +2,500m!)
-  float forestMask = smoothstep(0.24, 0.52, eco.r) * canopyDensity * (1.0 - smoothstep(0.45, 0.68, slope)) * (1.0 - smoothstep(2260.0, 2540.0, asl)) * smoothstep(-740.0, -560.0, asl);
+  // 6-Belt Forest Canopy Velvet + Zoom-Progressive Top-Down Botanical Tree Crowns (-720m .. +1,290m!)
+  float forestMask = smoothstep(0.24, 0.52, eco.r) * canopyDensity * (1.0 - smoothstep(0.45, 0.68, slope)) * (1.0 - smoothstep(1150.0, 1290.0, asl)) * smoothstep(-740.0, -560.0, asl);
   vec3 standTint = mix(vec3(0.76, 0.92, 0.80), vec3(0.98, 0.96, 0.78), eco.a);
   standTint = mix(standTint, vec3(0.66, 0.88, 0.84), smoothstep(-150.0, -580.0, asl) * 0.65);
-  standTint = mix(standTint, vec3(0.72, 0.84, 0.82), smoothstep(1550.0, 2150.0, asl));
-  // Domain-warped organic top-down tree crown domes with NW sunlit tip & SE shadow pocket at zoom >= 12!
+  standTint = mix(standTint, vec3(0.72, 0.84, 0.82), smoothstep(880.0, 1140.0, asl));
+  // Domain-warped organic top-down tree crown domes with NW sunlit tip & SE shadow pocket at zoom >= 24!
   vec4 crownHi = texture(uMicroTex, (worldXZ * 0.24 + (m0.rg - 0.5) * 4.5 + 0.5) / 256.0);
-  float crownZoom = smoothstep(8.0, 48.0, uZoom);
+  float crownZoom = smoothstep(20.0, 110.0, uZoom);
   float crownPuff = smoothstep(0.26, 0.78, crownHi.r * 0.58 + m1.g * 0.42);
   float crownShade = mix(0.88 + 0.22 * m1.b, 0.70 + 0.46 * crownPuff, crownZoom);
   col = mix(col, col * standTint * crownShade, forestMask * mix(0.46, 0.68, crownZoom));
@@ -220,34 +221,34 @@ void main() {
 
   // Engraved SwissTopo Fall-Line Cliff Rock Hachuring on sheer faces (> 34 deg, branchless!)
   float cliffAmt = smoothstep(0.68, 1.58, slope);
-  float hatchFreq = mix(0.065, 0.46, smoothstep(4.0, 220.0, uZoom));
+  float hatchFreq = mix(0.045, 0.46, smoothstep(8.0, 480.0, uZoom));
   vec2 downDir = vec2(gx, gz) / max(slope, 0.22);
   float alongFall = dot(worldXZ, vec2(-downDir.y, downDir.x));
   float hatchLine = smoothstep(0.50, 0.92, abs(sin(alongFall * hatchFreq + m1.a * 4.2)));
   float crossFract = smoothstep(0.68, 0.95, abs(sin(dot(worldXZ, downDir) * hatchFreq * 0.42 + m0.a * 3.0)));
   col = mix(col, col * 0.48 + vec3(0.04, 0.05, 0.07), cliffAmt * clamp(hatchLine * 0.58 + crossFract * 0.22, 0.0, 0.72));
 
-  // Glacier Crevasse Blue-Ice Hatching on high alpine snowfields (+2,820 m .. +4,100 m)
-  float glacMask = smoothstep(2800.0, 3240.0, asl) * smoothstep(0.24, 0.66, slope);
+  // Glacier Crevasse Blue-Ice Hatching on high alpine snowfields (+1,340 m .. +1,500 m)
+  float glacMask = smoothstep(1340.0, 1450.0, asl) * smoothstep(0.24, 0.66, slope);
   float crev = smoothstep(0.74, 0.95, abs(sin(dot(worldXZ, downDir) * 0.14 + m1.r * 5.0)));
   col = mix(col, vec3(0.38, 0.70, 0.96), glacMask * crev * 0.52);
 
   // 3-Tier Adaptive Analytical fwidth() Contours (Index + Intermediate + Flat-Terrain Supplementary!)
-  float powStep = exp2(floor(clamp(5.65 - logZ * 0.72, -2.0, 5.65)));
+  float powStep = exp2(floor(clamp(6.2 - logZ * 0.68, -2.0, 6.2)));
   float minorStep = max(0.25, powStep);
   float majorStep = minorStep * 5.0;
   float suppStep = minorStep * 0.5;
-  float flatMask = (1.0 - smoothstep(0.06, 0.17, slope)) * smoothstep(2.5, 16.0, uZoom);
+  float flatMask = (1.0 - smoothstep(0.06, 0.17, slope)) * smoothstep(6.0, 36.0, uZoom);
   float cSupp = contourMask(asl, suppStep, 0.55) * flatMask;
   float cMinor = contourMask(asl, minorStep, 0.80);
   float cMajor = contourMask(asl, majorStep, 1.44);
-  vec3 contourInk = mix(vec3(0.18, 0.12, 0.08), vec3(0.16, 0.46, 0.74), step(2820.0, asl));
+  vec3 contourInk = mix(vec3(0.18, 0.12, 0.08), vec3(0.16, 0.46, 0.74), step(1340.0, asl));
   contourInk = mix(contourInk, vec3(0.10, 0.28, 0.38), step(asl, 0.0));
   col = mix(col, contourInk, clamp(cSupp * 0.14 + cMinor * 0.26 + cMajor * 0.60, 0.0, 0.68));
 
   // Dendritic Mountain Brooks & Alpine Ravine Streams (extracted from hydraulic flow wetness + concave valleys!)
   float floodT = clamp(uFloodRise / 7.5, 0.0, 1.0);
-  float brookFlow = smoothstep(0.56 - floodT * 0.14, 0.88 - floodT * 0.12, wetness) * smoothstep(0.54, 0.38, curv) * (1.0 - step(2780.0, asl) * 0.75);
+  float brookFlow = smoothstep(0.56 - floodT * 0.14, 0.88 - floodT * 0.12, wetness) * smoothstep(0.54, 0.38, curv) * (1.0 - step(1340.0, asl) * 0.75);
   vec3 brookCol = mix(vec3(0.24, 0.68, 0.86), vec3(0.52, 0.44, 0.30), floodT * 0.65);
   col = mix(col, brookCol, brookFlow * (0.62 + floodT * 0.24));
 
@@ -275,7 +276,7 @@ void main() {
 }
 `;
 
-// DEDICATED SUBTERRANEAN -2,600m X-RAY STRATA SHADER WITH MULTI-DECK DEPTH PARALLAX (Lazy-compiled!)
+// DEDICATED SUBTERRANEAN -1,900m X-RAY STRATA SHADER WITH MULTI-DECK DEPTH PARALLAX (Lazy-compiled!)
 const MAP_XRAY_FRAG_GLSL3 = /* glsl */ `
 uniform sampler2D uGeoTex;
 uniform sampler2D uSubTex;
@@ -284,6 +285,8 @@ uniform vec4 uViewWorld;
 uniform vec4 uWorldBounds;
 uniform vec2 uDemSize;
 uniform float uBaseASL;
+uniform float uMinSurfaceASL;
+uniform float uMaxSurfaceASL;
 uniform float uZoom;
 uniform float uSubLayer;
 
@@ -318,13 +321,13 @@ void main() {
   float h11 = texelFetch(uGeoTex, i1, 0).r;
   float hMacro = mix(mix(h00, h10, fFrac.x), mix(h01, h11, fFrac.x), fFrac.y);
 #endif
-  float asl = uBaseASL + hMacro;
-  float logZ = clamp(log2(max(1.0, uZoom)), 0.0, 11.6);
-  float minorStep = max(1.0, exp2(floor(clamp(5.65 - logZ * 0.72, 0.0, 5.65))));
+  float asl = clamp(uBaseASL + hMacro, uMinSurfaceASL, uMaxSurfaceASL);
+  float logZ = clamp(log2(max(1.0, uZoom)), 0.0, 13.2);
+  float minorStep = max(1.0, exp2(floor(clamp(6.2 - logZ * 0.68, 0.0, 6.2))));
   float cMinor = contourMask(asl, minorStep, 0.70);
   float cMajor = contourMask(asl, minorStep * 5.0, 1.25);
 
-  vec3 xrayBase = vec3(0.036, 0.062, 0.098) + vec3(0.05, 0.08, 0.11) * clamp((asl + 800.0) / 4800.0, 0.0, 1.0);
+  vec3 xrayBase = vec3(0.036, 0.062, 0.098) + vec3(0.05, 0.08, 0.11) * clamp((asl - uMinSurfaceASL) / max(1.0, uMaxSurfaceASL - uMinSurfaceASL), 0.0, 1.0);
   xrayBase = mix(xrayBase, vec3(0.16, 0.30, 0.44), cMinor * 0.18 + cMajor * 0.46);
 
   vec2 subSize = max(vec2(1.0), vec2(textureSize(uSubTex, 0)));
@@ -368,10 +371,12 @@ export function createTerrenoMap2DGpu(geomorph, sharedRenderer = null) {
     uSoilEcoTex: { value: geomorph.soilEcoTexture },
     uSubTex: { value: geomorph.subTexture },
     uMicroTex: { value: geomorph.microNoiseTexture },
-    uViewWorld: { value: new THREE.Vector4(-30000, -30000, 60000, 60000) },
+    uViewWorld: { value: new THREE.Vector4(TERRENO_WORLD.minX, TERRENO_WORLD.minZ, TERRENO_WORLD.width, TERRENO_WORLD.depth) },
     uWorldBounds: { value: new THREE.Vector4(TERRENO_WORLD.minX, TERRENO_WORLD.minZ, TERRENO_WORLD.width, TERRENO_WORLD.depth) },
     uDemSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
     uBaseASL: { value: TERRENO_WORLD.baseElevationASL },
+    uMinSurfaceASL: { value: TERRENO_WORLD.minSurfaceASL },
+    uMaxSurfaceASL: { value: TERRENO_WORLD.maxSurfaceASL },
     uZoom: { value: 1.0 },
     uSubLayer: { value: 0.0 },
     uFloodRise: { value: 0.0 },

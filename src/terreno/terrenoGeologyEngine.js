@@ -287,9 +287,9 @@ export const GEOLOGY_PROCESS_CATALOG_160 = [
   { index: 160, id: 'sub_mantle_plume_rift',       kind: 'sub_mantle_plume_rift',       category: 'subterranean', isNewV7: true, nameJp: '深部-1,850m マントル熱水深淵裂谷', shortJp: '深淵熱水裂谷',   subDepthRange: [-1560, -1900], hasHotSpring: true },
 
   // --- 161..210: V8 +50 BRAND-NEW ULTRA-REALISTIC ALPINE 4,100m, ABYSSAL -2,000m, CANYON, VOLCANIC, KARST & -2,600m PROCESSES! ---
-  // High-Alpine 3,000m..4,100m Glacial & Nival Spires (161..170)
+  // High-Alpine 1,200m..1,500m Glacial & Nival Spires (161..170)
   { index: 161, id: 'alpine_serac_icefall',        kind: 'alpine_serac_icefall',        category: 'glacial',      isNewV8: true, nameJp: 'セラック氷瀑・青氷クレバス帯',     shortJp: 'セラック氷瀑' },
-  { index: 162, id: 'glacial_berg_amphitheater',   kind: 'glacial_berg_amphitheater',   category: 'glacial',      isNewV8: true, nameJp: '4000m級大圏谷・氷食円形絶壁',      shortJp: '4000m大圏谷' },
+  { index: 162, id: 'glacial_berg_amphitheater',   kind: 'glacial_berg_amphitheater',   category: 'glacial',      isNewV8: true, nameJp: '1500m級大圏谷・氷食円形絶壁',      shortJp: '1500m大圏谷' },
   { index: 163, id: 'nival_cornice_crest',         kind: 'nival_cornice_crest',         category: 'glacial',      isNewV8: true, nameJp: '雪庇懸垂稜線・極高ナイフエッジ',   shortJp: '雪庇極高稜線' },
   { index: 164, id: 'alpine_nunatak_spire',        kind: 'alpine_nunatak_spire',        category: 'cliff',        isNewV8: true, nameJp: 'ヌナタク氷海孤立尖峰',             shortJp: 'ヌナタク尖峰' },
   { index: 165, id: 'glacier_crevasse_field',      kind: 'glacier_crevasse_field',      category: 'glacial',      isNewV8: true, nameJp: '氷河縦横クレバス裂溝原',           shortJp: '氷河クレバス原' },
@@ -410,15 +410,34 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
 
   const posChains = OROGENIC_CHAINS.filter((c) => c.sign > 0);
   const riftChains = OROGENIC_CHAINS.filter((c) => c.sign < 0);
-  const volcChains = OROGENIC_CHAINS.filter((c) => c.kind === 'volcanic_arc' || c.id === 'chain_central_east_highlands');
-  const redRockChains = OROGENIC_CHAINS.filter((c) => c.id === 'chain_sw_hogback_mesa' || c.id === 'chain_west_escarpment' || c.id === 'chain_south_flank_scarp');
+  const extremeChains = OROGENIC_CHAINS.filter((c) =>
+    c.id === 'chain_north_alps' || c.id === 'chain_west_escarpment' || c.id === 'chain_east_volcanic_arc' ||
+    c.id === 'chain_far_north_cordillera' || c.id === 'chain_far_west_cordillera' ||
+    c.id === 'chain_far_east_volcanic' || c.id === 'chain_far_south_alps'
+  );
+  const volcChains = OROGENIC_CHAINS.filter((c) =>
+    c.kind === 'volcanic_arc' || c.id === 'chain_central_east_highlands'
+  );
+  const redRockChains = OROGENIC_CHAINS.filter((c) =>
+    c.id === 'chain_sw_hogback_mesa' || c.id === 'chain_west_escarpment' ||
+    c.id === 'chain_south_flank_scarp' || c.id === 'chain_mid_south_highlands' ||
+    c.id === 'chain_far_west_cordillera'
+  );
+
+  const safeMinX = TERRENO_WORLD.minX + 1800;
+  const safeMaxX = TERRENO_WORLD.maxX - 1800;
+  const safeMinZ = TERRENO_WORLD.minZ + 1800;
+  const safeMaxZ = TERRENO_WORLD.maxZ - 1800;
 
   function isSafeFromSettlements(x, z, radius) {
-    if (x < -28600 || x > 28600 || z < -28600 || z > 28600) return false;
+    if (x < safeMinX || x > safeMaxX || z < safeMinZ || z > safeMaxZ) return false;
     const minD = Math.min(230, radius * 0.48) + 88;
     if (Math.hypot(x - compX, z - compZ) < minD) return false;
     if (Math.hypot(x - villX, z - villZ) < minD + 36) return false;
-    if (x > sr.minX - radius - 140 && x < sr.maxX + radius + 140 && z > sr.minZ - radius - 140) return false;
+    if (
+      x > sr.minX - radius - 140 && x < sr.maxX + radius + 140 &&
+      z > sr.minZ - radius - 140 && z < sr.maxZ + radius + 140
+    ) return false;
     return true;
   }
 
@@ -462,9 +481,11 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
       placed++;
     }
     let guard = 0;
+    const fbSpanX = TERRENO_WORLD.width - 8000;
+    const fbSpanZ = TERRENO_WORLD.depth - 8000;
     while (placed < Math.min(4, count) && guard++ < 48) {
-      const wx = (rng() - 0.5) * 52000;
-      const wz = (rng() - 0.5) * 52000;
+      const wx = (rng() - 0.5) * fbSpanX;
+      const wz = (rng() - 0.5) * fbSpanZ;
       const r = minR + rng() * (maxR - minR);
       if (!isSafeFromSettlements(wx, wz, r)) continue;
       const ex = extraFn ? extraFn({ x: wx, z: wz }, r, placed) : {};
@@ -481,20 +502,22 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
     return { x: node[0] + Math.cos(ang) * d, z: node[1] + Math.sin(ang) * d };
   }
 
-  const pickWild = () => ({ x: (rng() - 0.5) * 54000, z: (rng() - 0.5) * 54000 });
+  const wildSpanX = TERRENO_WORLD.width - 6000;
+  const wildSpanZ = TERRENO_WORLD.depth - 6000;
+  const pickWild = () => ({ x: (rng() - 0.5) * wildSpanX, z: (rng() - 0.5) * wildSpanZ });
   const pickExtreme4000 = () => {
-    const p = sampleNearChain([OROGENIC_CHAINS[0], OROGENIC_CHAINS[1], OROGENIC_CHAINS[4]], 0.42);
-    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 2450) return null;
+    const p = sampleNearChain(extremeChains, 0.44);
+    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 1140) return null;
     return p;
   };
   const pickGlacialPeak = () => {
-    const p = sampleNearChain([OROGENIC_CHAINS[0], OROGENIC_CHAINS[1], OROGENIC_CHAINS[4]], 0.52);
-    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 1850) return null;
+    const p = sampleNearChain(extremeChains, 0.54);
+    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 960) return null;
     return p;
   };
   const pickHighAlpine = () => {
     const p = sampleNearChain(posChains, 0.62);
-    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 1120) return null;
+    if (sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL < 720) return null;
     return p;
   };
   const pickVolcanic = () => {
@@ -514,17 +537,17 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
   const pickRedRock = () => {
     const p = sampleNearChain(redRockChains, 0.72);
     const asl = sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL;
-    if (asl < 180 || asl > 2350) return null;
+    if (asl < 180 || asl > 1380) return null;
     return p;
   };
   const pickKarst = () => {
     const p = rng() < 0.45 ? sampleNearChain([riftChains[1] || riftChains[0], posChains[1], posChains[7]], 0.85) : pickWild();
     const asl = sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL;
-    if (asl < -1200 || asl > 1900) return null;
+    if (asl < -800 || asl > 1250) return null;
     return p;
   };
   const pickRiverFlank = (minOff = 140, maxOff = 780) => {
-    const z = -25500 + rng() * 51000;
+    const z = (TERRENO_WORLD.minZ + 8000) + rng() * (TERRENO_WORLD.depth - 16000);
     const rv = evalMainRiver(z);
     const side = rng() < 0.5 ? -1 : 1;
     const x = rv.x + side * (rv.halfWidth + minOff + rng() * (maxOff - minOff));
@@ -546,20 +569,20 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
   const pickSlopeMid = () => {
     const p = rng() < 0.55 ? sampleNearChain(posChains, 0.85) : pickWild();
     const asl = sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL;
-    if (asl < 320 || asl > 2250 || sampleSlope(p.x, p.z) < 0.06) return null;
+    if (asl < 300 || asl > 1360 || sampleSlope(p.x, p.z) < 0.06) return null;
     return p;
   };
   const pickLowWetland = () => {
-    const x = (rng() - 0.35) * 44000;
-    const z = (rng() - 0.5) * 48000;
+    const x = (rng() - 0.38) * (TERRENO_WORLD.width - 14000);
+    const z = (rng() - 0.5) * (TERRENO_WORLD.depth - 16000);
     const asl = sampleGrid(x, z) + TERRENO_WORLD.baseElevationASL;
-    if (asl < -220 || asl > 960 || sampleSlope(x, z) > 0.22) return null;
+    if (asl < -220 || asl > 760 || sampleSlope(x, z) > 0.22) return null;
     return { x, z };
   };
   const pickSubalpineWetland = () => {
     const p = sampleNearChain(posChains, 0.68);
     const asl = sampleGrid(p.x, p.z) + TERRENO_WORLD.baseElevationASL;
-    if (asl < 1150 || asl > 2280 || sampleSlope(p.x, p.z) > 0.28) return null;
+    if (asl < 760 || asl > 1340 || sampleSlope(p.x, p.z) > 0.28) return null;
     return p;
   };
 
@@ -599,7 +622,7 @@ function generateMultiOccurrenceFeatures210(sampleGrid, sampleSlope) {
   spawnSuite('alpine_saddle', 9, 400, 680, 1.00, 1.32, pickHighAlpine);
   spawnSuite('scoria_cone', 9, 300, 540, 1.02, 1.35, pickVolcanic);
   spawnSuite('braided_island', 11, 120, 210, 1.00, 1.22, () => {
-    const z = -23000 + rng() * 46000;
+    const z = (TERRENO_WORLD.minZ + 12000) + rng() * (TERRENO_WORLD.depth - 24000);
     const rv = evalMainRiver(z);
     return { x: rv.x + (rng() - 0.5) * rv.halfWidth * 0.45, z };
   });
@@ -1012,7 +1035,7 @@ export function runContinuousGeologyEngine({
       const asl = TERRENO_WORLD.baseElevationASL + h0;
       const dxRiv = wx > rivX ? wx - rivX : rivX - wx;
 
-      if (dxRiv > rivHW + 24.0 && (t > 0.34 || v > 0.36 || asl > 920.0 || asl < 40.0)) {
+      if (dxRiv > rivHW + 24.0 && (t > 0.34 || v > 0.36 || asl > 680.0 || asl < 40.0)) {
         const rivProt = dxRiv > rivHW + 140.0 ? 1.0 : smoothstep(rivHW + 24.0, rivHW + 140.0, dxRiv);
         const strataPhase = (h0 + fastNoiseLUT(wx * 0.0008, wz * 0.0008) * 32.0) * 0.048;
         const stepWave = Math.sin(strataPhase * 6.2831853);
@@ -1024,7 +1047,7 @@ export function runContinuousGeologyEngine({
       if (v > 0.30) { const vv = ((v - 0.25) * 210) | 0; lithoRGBA[o4] = vv > 255 ? 255 : vv; }
       if (k > 0.30) { const kv = ((k - 0.25) * 200) | 0; lithoRGBA[o4 + 1] = kv > 255 ? 255 : kv; }
       if (e > 0.34) { const ev = ((e - 0.30) * 190) | 0; lithoRGBA[o4 + 2] = ev > 255 ? 255 : ev; }
-      if (wet > 0.36 && asl < 960.0) { const wv = ((wet - 0.32) * 185) | 0; lithoRGBA[o4 + 3] = wv > 255 ? 255 : wv; }
+      if (wet > 0.36 && asl < 780.0) { const wv = ((wet - 0.32) * 185) | 0; lithoRGBA[o4 + 3] = wv > 255 ? 255 : wv; }
     }
   }
 
@@ -1979,8 +2002,8 @@ export function runContinuousGeologyEngine({
       const isSubProc = Boolean(meta && meta.category === 'subterranean');
       const targetGrid = isSubProc ? dominantSubKindId : dominantKindId;
       const fMatch = features.find((ff) => ff.kindIndex === k);
-      const fx = fMatch ? fMatch.x : ((k * 3137) % 44000) - 22000;
-      const fz = fMatch ? fMatch.z : ((k * 5297) % 44000) - 22000;
+      const fx = fMatch ? fMatch.x : ((k * 7331) % Math.max(1000, worldW - 12000)) - (worldW - 12000) * 0.5;
+      const fz = fMatch ? fMatch.z : ((k * 9973) % Math.max(1000, worldD - 12000)) - (worldD - 12000) * 0.5;
       const ix = Math.max(4, Math.min(W - 5, Math.round(((fx - minX) / worldW) * (W - 1))));
       const iz = Math.max(4, Math.min(H - 5, Math.round(((fz - minZ) / worldD) * (H - 1))));
       for (let dz = -3; dz <= 3; dz++) {

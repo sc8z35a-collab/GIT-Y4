@@ -382,7 +382,7 @@ export class FirstPersonHouseExplorer {
 
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.16, 95000);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.16, 140000);
     this.scene.add(this.camera);
   }
 

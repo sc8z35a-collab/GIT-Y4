@@ -278,7 +278,7 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
 
     const addCircle = (x, z, r, kind, rawR = r) => {
       if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r) || r <= 0) return;
-      const kHash = (Math.round(x * 4) + 200000) * 400001 + (Math.round(z * 4) + 200000);
+      const kHash = (Math.round(x * 4) + 500000) * 1000001 + (Math.round(z * 4) + 500000);
       const prevIdx = seen.get(kHash);
       if (prevIdx !== undefined) {
         const prev = unifiedObs.circles[prevIdx];

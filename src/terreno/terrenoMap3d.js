@@ -28,12 +28,12 @@ import {
  *   - Analytical heightfield raymarching for tap-anywhere free-destination autonomous routing (NO player teleport!)
  */
 
-const MAP_SCALE = 0.0025;        // 400 m world = 1.0 map unit -> 150 × 150 diorama slab (60 km × 60 km)
-const MAP_Y_SCALE = 0.006;       // 2.4× sculpted alpine vertical exaggeration for -2,000 m .. +4,100 m relief
+const MAP_SCALE = 0.0009;        // ~1,111 m world = 1.0 map unit -> 135 × 180 diorama slab (150 km × 200 km, exact 3:4!)
+const MAP_Y_SCALE = 0.011;       // Sculpted alpine vertical exaggeration for -800 m .. +1,500 m relief
 const MAP_CENTER_Z = (TERRENO_WORLD.minZ + TERRENO_WORLD.maxZ) * 0.5; // 0
-const HALF_W = (TERRENO_WORLD.width * 0.5) * MAP_SCALE;   // 75.0
-const HALF_D = (TERRENO_WORLD.depth * 0.5) * MAP_SCALE;   // 75.0
-const PLINTH_BASE_Y = -16.5;
+const HALF_W = (TERRENO_WORLD.width * 0.5) * MAP_SCALE;   // 67.5
+const HALF_D = (TERRENO_WORLD.depth * 0.5) * MAP_SCALE;   // 90.0
+const PLINTH_BASE_Y = -18.0;
 
 export function worldToMap3D(wx, wz, wy = 0) {
   return {
@@ -135,19 +135,19 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
   }
 
   vec3 countrysideBiomeAlbedo(float wx, float wz, float asl, float slope, float wetness) {
-    float uX = wx + sin(wz * 0.00014 + 0.6) * 3600.0 + cos((wx + wz) * 0.00009) * 1900.0;
-    float uZ = wz + cos(wx * 0.00013 - 0.8) * 3600.0 + sin((wx - wz) * 0.00008) * 1900.0;
+    float uX = wx + sin(wz * 0.000065 + 0.6) * 7800.0 + cos((wx + wz) * 0.000045) * 4200.0;
+    float uZ = wz + cos(wx * 0.000062 - 0.8) * 8600.0 + sin((wx - wz) * 0.000042) * 4400.0;
 
     float dxRiv = abs(wx - evalRiverCenterX(wz));
     float dCenter = length(vec2(wx - 400.0, wz - 600.0));
 
-    float wValley = exp(-(dxRiv * dxRiv) / (6800.0 * 6800.0)) * 0.95
-      + exp(-(dCenter * dCenter) / (6200.0 * 6200.0)) * 0.85 + 0.14;
-    float wHills = sstepQ(2800.0, -14500.0, uX) * sstepQ(13500.0, -7500.0, uZ);
-    float wPlateau = sstepQ(-1800.0, -17500.0, uZ) * sstepQ(-15000.0, 9500.0, uX);
-    float wWetland = sstepQ(2600.0, 15500.0, uX) * sstepQ(-18500.0, -3500.0, uZ) * sstepQ(20500.0, 6500.0, uZ);
-    float wMeadow = sstepQ(10500.0, -8500.0, uX) * sstepQ(2000.0, 15500.0, uZ) * sstepQ(27500.0, 15000.0, uZ);
-    float wSouth = sstepQ(11500.0, 23000.0, uZ);
+    float wValley = exp(-(dxRiv * dxRiv) / (11500.0 * 11500.0)) * 0.95
+      + exp(-(dCenter * dCenter) / (10500.0 * 10500.0)) * 0.85 + 0.14;
+    float wHills = sstepQ(5200.0, -34000.0, uX) * sstepQ(32000.0, -24000.0, uZ);
+    float wPlateau = sstepQ(-4500.0, -48000.0, uZ) * sstepQ(-42000.0, 26000.0, uX);
+    float wWetland = sstepQ(5500.0, 36000.0, uX) * sstepQ(-52000.0, -10000.0, uZ) * sstepQ(54000.0, 14000.0, uZ);
+    float wMeadow = sstepQ(22000.0, -24000.0, uX) * sstepQ(6000.0, 44000.0, uZ) * sstepQ(76000.0, 42000.0, uZ);
+    float wSouth = sstepQ(26000.0, 64000.0, uZ);
     float invSum = 1.0 / (wValley + wHills + wPlateau + wWetland + wMeadow + wSouth + 1e-5);
 
     vec3 cValley  = vec3(0.14, 0.34, 0.21);
@@ -160,14 +160,14 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     vec3 col = (cValley * wValley + cHills * wHills + cPlateau * wPlateau
       + cWetland * wWetland + cMeadow * wMeadow + cSouth * wSouth) * invSum;
 
-    // Full 6,100 m hypsometric zoning (-2,000 m Abyss -> Valley -> Subalpine -> Alpine Granite -> +4,100 m Glacier!)
-    col = mix(vec3(0.06, 0.16, 0.24), col, smoothstep(-1400.0, -120.0, asl));
-    col = mix(col, vec3(0.50, 0.56, 0.36), smoothstep(750.0, 1650.0, asl) * 0.55);
-    col = mix(col, vec3(0.56, 0.54, 0.52), smoothstep(1850.0, 2650.0, asl) * 0.78);
-    col = mix(col, vec3(0.90, 0.95, 1.00), smoothstep(2780.0, 3380.0, asl) * 0.92);
+    // Full 2,300 m hypsometric zoning (-800 m Abyss -> Valley -> Subalpine -> Alpine Granite -> +1,500 m Snow Summit!)
+    col = mix(vec3(0.06, 0.16, 0.24), col, smoothstep(-780.0, -100.0, asl));
+    col = mix(col, vec3(0.50, 0.56, 0.36), smoothstep(560.0, 1020.0, asl) * 0.55);
+    col = mix(col, vec3(0.56, 0.54, 0.52), smoothstep(1080.0, 1320.0, asl) * 0.78);
+    col = mix(col, vec3(0.90, 0.95, 1.00), smoothstep(1340.0, 1470.0, asl) * 0.92);
 
     // Exposed rock face tinting on steep mountain walls
-    col = mix(col, vec3(0.42, 0.41, 0.39), smoothstep(0.36, 0.90, slope) * 0.58 * (1.0 - smoothstep(2900.0, 3450.0, asl) * 0.65));
+    col = mix(col, vec3(0.42, 0.41, 0.39), smoothstep(0.32, 0.85, slope) * 0.58 * (1.0 - smoothstep(1360.0, 1480.0, asl) * 0.65));
 
     // Rich wetland / stream bank moisture tint
     col = mix(col, col * vec3(0.76, 0.94, 0.88), clamp(wetness * 0.40, 0.0, 0.40));
@@ -179,9 +179,9 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     vec4 gC = sampleGeo(vAtlasUv);
     float hC = gC.r;
     float wetness = gC.g;
-    float asl = uBaseASL + hC;
+    float asl = clamp(uBaseASL + hC, -800.0, 1500.0);
 
-    // Smooth contour-clipped lake water plane from 2x2 max of surrounding cells (no 117m stairsteps!)
+    // Smooth contour-clipped lake water plane from 2x2 max of surrounding cells
     float natWaterY = gC.b;
     float inLake = step(-1e4, natWaterY) * step(0.001, natWaterY - hC);
 
@@ -197,7 +197,7 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     float gx = (hR - hL) / (2.0 * cellX);
     float gz = (hU - hD) / (2.0 * cellZ);
     float slope = length(vec2(gx, gz));
-    vec3 N = normalize(vec3(-gx * 2.4, 1.0, -gz * 2.4));
+    vec3 N = normalize(vec3(-gx * 3.0, 1.0, -gz * 3.0));
 
     vec2 horUv = (clamp(vAtlasUv, 0.0, 1.0) * (uHorizonSize - 1.0) + 0.5) / uHorizonSize;
     vec4 hor = texture2D(uHorizonTex, horUv);
@@ -208,10 +208,10 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
     float wz = vWorldXZ_Y.z;
     vec3 albedo = countrysideBiomeAlbedo(wx, wz, asl, slope, wetness);
 
-    // 60 km Main River, basin lakes & mountain streams
+    // 200 km Main River, basin lakes & mountain streams
     float distRiv = abs(wx - evalRiverCenterX(wz));
     float rivHW = evalRiverHalfW(wz);
-    float isMainRiver = 1.0 - smoothstep(rivHW * 0.72, rivHW * 1.95, distRiv);
+    float isMainRiver = 1.0 - smoothstep(rivHW * 0.9, rivHW * 3.2, distRiv);
     float isStream = smoothstep(0.76, 0.92, wetness) * 0.58;
     float waterFactor = max(max(isMainRiver, isStream), inLake);
 
@@ -241,25 +241,25 @@ const TERRAIN_MAP_FRAG = /* glsl */ `
       lit = mix(lit, riverCol, waterFactor * 0.90);
     }
 
-    // Crisp anti-aliased Topographic Contours (50m minor + 250m major for 6,100 m relief)
+    // Crisp anti-aliased Topographic Contours (40m minor + 200m major for 2,300 m relief)
     float dfAsl = max(fwidth(asl), 0.50);
-    float c50 = abs(fract(asl / 50.0 + 0.5) - 0.5) * 50.0 / dfAsl;
-    float line50 = 1.0 - smoothstep(0.32, 0.95, c50);
-    float c250 = abs(fract(asl / 250.0 + 0.5) - 0.5) * 250.0 / dfAsl;
-    float line250 = 1.0 - smoothstep(0.38, 1.05, c250);
+    float c40 = abs(fract(asl / 40.0 + 0.5) - 0.5) * 40.0 / dfAsl;
+    float line40 = 1.0 - smoothstep(0.32, 0.95, c40);
+    float c200 = abs(fract(asl / 200.0 + 0.5) - 0.5) * 200.0 / dfAsl;
+    float line200 = 1.0 - smoothstep(0.38, 1.05, c200);
 
     float contourFade = (1.0 - waterFactor * 0.85);
-    lit = mix(lit, lit * 0.76 + vec3(0.06, 0.05, 0.04), line50 * 0.22 * contourFade);
-    lit = mix(lit, vec3(0.92, 0.88, 0.74), line250 * 0.32 * contourFade);
+    lit = mix(lit, lit * 0.76 + vec3(0.06, 0.05, 0.04), line40 * 0.22 * contourFade);
+    lit = mix(lit, vec3(0.92, 0.88, 0.74), line200 * 0.32 * contourFade);
 
-    // Hairline 5 km Metric Grid draped over 60 km × 60 km topography
-    vec2 kmCoord = vec2(wx, wz) * 0.0002;
+    // Hairline 10 km Metric Grid draped over 150 km × 200 km topography (15 × 20 grid!)
+    vec2 kmCoord = vec2(wx, wz) * 0.0001;
     vec2 kmDist = abs(fract(kmCoord + 0.5) - 0.5) / max(fwidth(kmCoord), vec2(0.0004));
     float kmLine = 1.0 - smoothstep(0.55, 1.45, min(kmDist.x, kmDist.y));
     lit = mix(lit, vec3(0.75, 0.88, 1.0), kmLine * 0.14);
 
     float distCam = length(uCamPos - vMapPos);
-    float fogT = 1.0 - exp(-max(0.0, distCam - 140.0) * 0.0018);
+    float fogT = 1.0 - exp(-max(0.0, distCam - 180.0) * 0.0014);
     lit = mix(lit, vec3(0.045, 0.075, 0.115), clamp(fogT, 0.0, 0.45));
 
     float edgeDist = min(min(vAtlasUv.x, 1.0 - vAtlasUv.x), min(vAtlasUv.y, 1.0 - vAtlasUv.y));
@@ -387,7 +387,7 @@ export function createTerrenoMap3D(geomorph) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060b12);
 
-  const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.5, 1600);
+  const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.5, 2000);
 
   const hemi = new THREE.HemisphereLight(0xb8d8ff, 0x16202c, 1.15);
   scene.add(hemi);
@@ -396,10 +396,10 @@ export function createTerrenoMap3D(geomorph) {
   scene.add(keyLight);
 
   // =========================================================================
-  // 1. HIGH-PRECISION 288 × 288 3D RELIEF TERRAIN MESH (60 km × 60 km)
+  // 1. HIGH-PRECISION 240 × 320 ISOTROPIC 3D RELIEF TERRAIN MESH (150 km × 200 km)
   // =========================================================================
-  const SEG_X = 288;
-  const SEG_Z = 288;
+  const SEG_X = 240;
+  const SEG_Z = 320;
   const terrainGeo = new THREE.PlaneGeometry(HALF_W * 2, HALF_D * 2, SEG_X, SEG_Z);
   terrainGeo.rotateX(-Math.PI * 0.5);
 
@@ -454,7 +454,7 @@ export function createTerrenoMap3D(geomorph) {
   // =========================================================================
   // 2. GEOLOGICAL CUTAWAY PLINTH SKIRT + FLOATING BASE FRAME
   // =========================================================================
-  const plinthMesh = buildGeologicalPlinth(geomorph, 144, 144, plinthBaseY);
+  const plinthMesh = buildGeologicalPlinth(geomorph, 144, 192, plinthBaseY);
   scene.add(plinthMesh);
 
   const tmpFrameBox = new THREE.BoxGeometry(HALF_W * 2 + 0.16, 0.08, HALF_D * 2 + 0.16);
@@ -860,15 +860,15 @@ export function createTerrenoMap3D(geomorph) {
   let tapRippleAge = 99;
 
   // =========================================================================
-  // 7. SMOOTH DAMPED 3D CAMERA STATE (60 km × 60 km SQUARE DIORAMA)
+  // 7. SMOOTH DAMPED 3D CAMERA STATE (150 km × 200 km 3:4 DIORAMA)
   // =========================================================================
   const DEFAULT_VIEW = {
     tx: 0,
     ty: 1.5,
     tz: 0,
-    azimuth: 0.58,
+    azimuth: 0.56,
     pitch: 0.62,
-    dist: 174,
+    dist: 208,
   };
 
   const camTarget = new THREE.Vector3(DEFAULT_VIEW.tx, DEFAULT_VIEW.ty, DEFAULT_VIEW.tz);
@@ -896,7 +896,7 @@ export function createTerrenoMap3D(geomorph) {
     const groundY = geomorph.sampleGeoBilinear(camTarget.x / MAP_SCALE, camTarget.z / MAP_SCALE + MAP_CENTER_Z).hMacro * MAP_Y_SCALE;
     camTarget.y = Math.max(plinthBaseY + 1.0, Math.min(hitMaxY + 2.0, groundY + 1.0));
     targetPitch = Math.max(0.24, Math.min(1.46, targetPitch));
-    targetDist = Math.max(14, Math.min(340, targetDist));
+    targetDist = Math.max(10, Math.min(420, targetDist));
   }
 
   function resetOverview(instant = false) {
@@ -918,7 +918,7 @@ export function createTerrenoMap3D(geomorph) {
     camTarget.copy(lastPlayerMapPos);
     clampCameraTargets();
     targetPitch = 0.68;
-    targetDist = 34;
+    targetDist = 28;
     if (instant) {
       camCurTarget.copy(camTarget);
       curPitch = targetPitch;
