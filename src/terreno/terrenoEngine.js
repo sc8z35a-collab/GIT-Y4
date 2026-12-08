@@ -17,6 +17,7 @@ import { createTerrenoForest } from './terrenoForest.js';
 import { createTerrenoNaturalLocations } from './terrenoNaturalLocations.js';
 import { createTerrenoSubterranean } from './terrenoSubterranean.js';
 import { createTerrenoMap2D } from './terrenoMap2d.js';
+import { createTerrenoMap3D } from './terrenoMap3d.js';
 import { createTerrenoStorm } from './terrenoStorm.js';
 import { createTerrenoAutopilot } from './terrenoAutopilot.js';
 import { createTerrenoWeatherClouds } from './terrenoWeatherClouds.js';
@@ -102,6 +103,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   }
 
   let map2dInstance = null;
+  let map3dInstance = null;
   let prevElapsed = 0;
 
   function setTimeOfDay(presetId) {
@@ -229,6 +231,13 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     return map2dInstance;
   }
 
+  function getOrCreateMap3D() {
+    if (!map3dInstance) {
+      map3dInstance = createTerrenoMap3D(geomorph);
+    }
+    return map3dInstance;
+  }
+
   function dispose() {
     clipmap.dispose?.();
     water.dispose?.();
@@ -242,6 +251,8 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     geomorph.dispose?.();
     map2dInstance?.dispose?.();
     map2dInstance = null;
+    map3dInstance?.dispose?.();
+    map3dInstance = null;
     scene.remove(root);
     root.clear();
   }
@@ -332,6 +343,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     update,
     dispose,
     getOrCreateMap2D,
+    getOrCreateMap3D,
     getStats,
   };
 }

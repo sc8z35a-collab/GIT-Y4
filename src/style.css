@@ -967,14 +967,91 @@ html, body {
   transform: scale(0.94);
 }
 
-/* Minimal Hairline Top-Right Close Button */
+/* Minimal Hairline Top-Right Close + 2D/3D Switcher */
 .map-float-tr {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
-  z-index: 12;
+  z-index: 14;
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.map-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px;
+  border-radius: 999px;
+  background: rgba(7, 11, 17, 0.58);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.24);
+}
+
+.map-mode-btn {
+  height: 28px;
+  min-width: 38px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.72);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease;
+}
+
+.map-mode-btn:active {
+  transform: scale(0.94);
+}
+
+.map-mode-btn.active {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 0.5px rgba(125, 211, 252, 0.65);
+}
+
+/* 3D Map Mode: Transparent modal so full-resolution WebGL2 #canvas-3d terrain diorama shines underneath! */
+.map-modal.mode-3d {
+  background: transparent;
+}
+
+.terreno-3d-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+
+.terreno-3d-panel:active {
+  cursor: grabbing;
+}
+
+.terreno-3d-labels {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.map3d-hint-line {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 500;
+  color: rgba(186, 230, 253, 0.74);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .map-icon-btn {
@@ -1127,6 +1204,91 @@ html, body {
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* Futuristic HYPER-POD X-500 Maglev Transit HUD Bar */
+.pod-hud-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 18;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.pod-hud-bar > * {
+  pointer-events: auto;
+}
+
+.pod-tele-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: rgba(6, 16, 30, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+}
+
+.pod-badge {
+  font-weight: 800;
+  color: #38bdf8;
+  letter-spacing: 0.06em;
+}
+
+.pod-phase {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.pod-tele-pill strong {
+  color: #6ee7b7;
+  font-size: 12px;
+}
+
+.pod-tele-pill .tele-sep {
+  opacity: 0.35;
+}
+
+.pod-action-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 165, 233, 0.34);
+  color: #ffffff;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+}
+
+.pod-action-btn.is-skip {
+  border-color: rgba(251, 191, 36, 0.78);
+  background: rgba(217, 119, 6, 0.42);
+  color: #fef3c7;
+}
+
+.pod-speed-pill {
+  height: 36px;
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(6, 16, 30, 0.78);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+}
+
+.pod-speed-pill strong {
+  color: #38bdf8;
+  font-size: 18px;
+  min-width: 34px;
 }
 
 .setting-select {

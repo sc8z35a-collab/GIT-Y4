@@ -14,6 +14,7 @@ import { GARAGE, ARMOR_CAMPER, TOW_CONTAINER } from '../warehouseAndArmorData.js
 import { CAMPER } from '../camperData.js';
 import { KEI } from '../keiData.js';
 import { NULL_EREA } from '../airshipData.js';
+import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from '../hyperPodData.js';
 import { createTerrenoMap2DGpu } from './terrenoMap2dGpu.js';
 
 /**
@@ -1659,6 +1660,95 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       drawFootprint(nx0 - 48, nz0 - 38, nx0 + 48, nz0 + 38, 'rgba(30, 41, 59, 0.72)', 'rgba(56, 189, 248, 0.85)');
       drawFootprint(nx0 - 10, nz0 - 21, nx0 + 10, nz0 + 21, 'rgba(14, 165, 233, 0.30)', '#38bdf8', 'SILO-40');
       drawFootprint(nx0 - 28, nz0 - 3.2, nx0 - 22, nz0 + 3.2, 'rgba(226, 232, 240, 0.85)', '#38bdf8');
+      // HYPER-POD 60m Underground Express Elevator Pavilions (Home & NULL EREA 100m West!) + Illuminated Walkway
+      const hpv = HYPER_HOME_STATION.pavilion;
+      drawFootprint(hpv.minX, hpv.minZ, hpv.maxX, hpv.maxZ, 'rgba(248, 250, 252, 0.94)', '#38bdf8', 'B60F ELV');
+      const npv = HYPER_NULL_STATION.pavilion;
+      drawFootprint(npv.maxX, HYPER_NULL_STATION.cz - 1.7, nx0 - 48, HYPER_NULL_STATION.cz + 1.7, 'rgba(224, 242, 254, 0.65)', 'rgba(56, 189, 248, 0.75)');
+      drawFootprint(npv.minX, npv.minZ, npv.maxX, npv.maxZ, 'rgba(248, 250, 252, 0.94)', '#22d3ee', 'B60F 100m');
+      ctx.restore();
+    }
+
+    // 2d-hyper. Underground 60m Ultra-High-Speed Maglev Pod Line (HOME B60F <-> NULL EREA 100m, MAX 500 km/h)
+    {
+      const pStart = worldToPx(HYPER_POD_LINE.startX, HYPER_POD_LINE.startZ);
+      const pEnd = worldToPx(HYPER_POD_LINE.endX, HYPER_POD_LINE.endZ);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(14, 165, 233, 0.32)';
+      ctx.lineWidth = 5.4 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(pStart.px, pStart.py);
+      ctx.lineTo(pEnd.px, pEnd.py);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.9 * dpr;
+      ctx.setLineDash([7 * dpr, 5 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(pStart.px, pStart.py);
+      ctx.lineTo(pEnd.px, pEnd.py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Station terminal nodes (HOME B60F & NULL 100m B60F)
+      [
+        { p: pStart, tag: 'B60F 自宅駅' },
+        { p: pEnd, tag: 'B60F NULL 100m' },
+      ].forEach(({ p, tag }) => {
+        if (p.px < -40 || p.px > CW + 40 || p.py < -40 || p.py > CH + 40) return;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = 2.0 * dpr;
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, 4.2 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (zoom >= 6 && zoom < 48) {
+          ctx.font = `700 ${Math.round(7.8 * dpr)}px sans-serif`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 2.4 * dpr;
+          ctx.strokeStyle = 'rgba(7, 12, 20, 0.88)';
+          ctx.fillStyle = '#bae6fd';
+          ctx.strokeText(tag, p.px - 7 * dpr, p.py);
+          ctx.fillText(tag, p.px - 7 * dpr, p.py);
+        }
+      });
+
+      // Live Hyper-Pod X-500 Capsule Position Marker (with live speed pill when in transit!)
+      const hp = state?.hyperPodPose;
+      if (hp && Number.isFinite(hp.x) && Number.isFinite(hp.z)) {
+        const pp = worldToPx(hp.x, hp.z);
+        if (pp.px >= -60 && pp.px <= CW + 60 && pp.py >= -60 && pp.py <= CH + 60) {
+          if (hp.isMoving) {
+            const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.01);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+            ctx.lineWidth = 2.0 * dpr;
+            ctx.beginPath();
+            ctx.arc(pp.px, pp.py, (9 + pulse * 9) * dpr, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#0284c7';
+          ctx.lineWidth = 2.0 * dpr;
+          ctx.beginPath();
+          ctx.roundRect(pp.px - 3.6 * dpr, pp.py - 7.5 * dpr, 7.2 * dpr, 15.0 * dpr, 3.6 * dpr);
+          ctx.fill();
+          ctx.stroke();
+          if (hp.isMoving || zoom >= 12) {
+            const podTxt = hp.isMoving ? `POD ${Math.round(hp.speedKmh || 0)} km/h` : 'HYPER-POD';
+            ctx.font = `800 ${Math.round(8.2 * dpr)}px monospace`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 2.6 * dpr;
+            ctx.strokeStyle = 'rgba(5, 11, 20, 0.92)';
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeText(podTxt, pp.px + 8 * dpr, pp.py);
+            ctx.fillText(podTxt, pp.px + 8 * dpr, pp.py);
+          }
+        }
+      }
       ctx.restore();
     }
 
