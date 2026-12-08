@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TERRENO_WORLD } from './terrenoConfig.js';
-import { GEOLOGY_PROCESS_CATALOG_100 } from './terrenoGeologyEngine.js';
+import { GEOLOGY_PROCESS_CATALOG_230 } from './terrenoGeologyEngine.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
   TERRENO_ATMO_FUNCTIONS_GLSL,
@@ -311,6 +311,8 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
     dammed:  { deepCol: new THREE.Color(0.03, 0.20, 0.26), shallowCol: new THREE.Color(0.16, 0.48, 0.48), absorb: new THREE.Vector3(0.84, 0.28, 0.26), maxOpacity: 0.94 },
     kettle:  { deepCol: new THREE.Color(0.04, 0.16, 0.18), shallowCol: new THREE.Color(0.15, 0.36, 0.34), absorb: new THREE.Vector3(0.90, 0.38, 0.34), maxOpacity: 0.92 },
     bog:     { deepCol: new THREE.Color(0.06, 0.12, 0.10), shallowCol: new THREE.Color(0.18, 0.26, 0.20), absorb: new THREE.Vector3(1.15, 0.65, 0.58), maxOpacity: 0.90 },
+    oasis:   { deepCol: new THREE.Color(0.03, 0.34, 0.36), shallowCol: new THREE.Color(0.18, 0.70, 0.62), absorb: new THREE.Vector3(0.88, 0.22, 0.24), maxOpacity: 0.95 },
+    alkali:  { deepCol: new THREE.Color(0.05, 0.30, 0.44), shallowCol: new THREE.Color(0.32, 0.68, 0.72), absorb: new THREE.Vector3(0.74, 0.22, 0.18), maxOpacity: 0.96 },
   };
   const waterMats = {};
   function getWaterMat(kind) {
@@ -449,16 +451,19 @@ export function createTerrenoNaturalLocations(geomorph, atmoUniforms) {
 
   return {
     group: root,
-    locations: GEOLOGY_PROCESS_CATALOG_100,
+    locations: GEOLOGY_PROCESS_CATALOG_230,
     waterBasins,
     vaporSites,
     update,
     dispose,
     getStats: () => ({
-      totalLandforms: GEOLOGY_PROCESS_CATALOG_100.length,
-      newLandformsV5: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV5).length,
-      newLandformsV6: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV6).length,
-      newLandformsV7: GEOLOGY_PROCESS_CATALOG_100.filter((l) => l.isNewV7).length,
+      totalLandforms: GEOLOGY_PROCESS_CATALOG_230.length,
+      newLandformsV5: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV5).length,
+      newLandformsV6: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV6).length,
+      newLandformsV7: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV7).length,
+      newLandformsV8: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV8).length,
+      newLandformsV9: GEOLOGY_PROCESS_CATALOG_230.filter((l) => l.isNewV9).length,
+      curatedWorldLocations: (geoState.curatedWorldLocations || []).length,
       activeProcessCount: geoState.activeProcessCount || 0,
       multiOccurrenceFeatures: (geoState.features || []).length,
       naturalWaterBasins: waterBasins.length,

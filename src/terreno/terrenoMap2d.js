@@ -124,6 +124,8 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
   let lastState = null;
   let activeAutoVeh = 'camper';
   let vehButtons = [];
+  let jetPermBtn = null;
+  let jetPermitted = false;
   let stopRouteBtn = null;
   let followBtn = null;
   let strataBtn = null;
@@ -230,6 +232,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     wrapEl = null;
     containerEl = null;
     vehButtons = [];
+    jetPermBtn = null;
     stopRouteBtn = null;
     followBtn = null;
     strataBtn = null;
@@ -569,8 +572,22 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     };
   }
 
+  function updateJetPermUi() {
+    if (jetPermBtn) {
+      jetPermBtn.classList.toggle('is-active', jetPermitted);
+      jetPermBtn.setAttribute('aria-pressed', jetPermitted ? 'true' : 'false');
+      jetPermBtn.textContent = jetPermitted ? '✈ ジェットON' : '✈ ジェット';
+    }
+  }
+
+  function setJetPermitted(enabled) {
+    jetPermitted = Boolean(enabled);
+    updateJetPermUi();
+    if (lastState) render(lastState);
+  }
+
   function setSelectedVehicle(v) {
-    activeAutoVeh = v === 'k11' ? 'k11' : (v === 'armor' ? 'armor' : 'camper');
+    activeAutoVeh = v === 'k11' ? 'k11' : (v === 'armor' ? 'armor' : (v === 'kei' ? 'kei' : 'camper'));
     vehButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vehKey === activeAutoVeh);
     });
@@ -863,7 +880,8 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     seg.setAttribute('aria-label', '自律車両選択');
     vehButtons = [];
     [
-      { key: 'camper', label: 'RV', dot: '#fb923c' },
+      { key: 'kei',    label: '軽',   dot: '#facc15' },
+      { key: 'camper', label: 'RV',   dot: '#fb923c' },
       { key: 'armor',  label: '装甲', dot: '#34d399' },
       { key: 'k11',    label: 'K-11', dot: '#c084fc' },
     ].forEach((v) => {
@@ -880,6 +898,20 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       vehButtons.push(vb);
     });
     tlDock.appendChild(seg);
+
+    jetPermBtn = document.createElement('button');
+    jetPermBtn.type = 'button';
+    jetPermBtn.className = `map2d-jet-pill${jetPermitted ? ' is-active' : ''}`;
+    jetPermBtn.setAttribute('aria-label', 'ジェットエンジン飛行許可切替');
+    jetPermBtn.setAttribute('aria-pressed', jetPermitted ? 'true' : 'false');
+    jetPermBtn.textContent = jetPermitted ? '✈ ジェットON' : '✈ ジェット';
+    jetPermBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !jetPermitted;
+      setJetPermitted(next);
+      if (callbacks.onToggleJetFlight) callbacks.onToggleJetFlight(next);
+    });
+    tlDock.appendChild(jetPermBtn);
 
     stopRouteBtn = document.createElement('button');
     stopRouteBtn.type = 'button';
@@ -898,7 +930,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       if (hasFor(activeAutoVeh)) {
         callbacks.onCancelAutopilot(activeAutoVeh);
       } else {
-        const activeKeys = ['camper', 'armor', 'k11'].filter(hasFor);
+        const activeKeys = ['kei', 'camper', 'armor', 'k11'].filter(hasFor);
         if (activeKeys.length > 0) {
           activeKeys.forEach((k) => callbacks.onCancelAutopilot(k));
         } else {
@@ -1171,7 +1203,12 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           if (d < bestD) { bestD = d; best = a; }
         }
         if (best && callbacks.onSelectDynamicTarget) {
-          tapRipple = { wx: best.x, wz: best.z, t0: performance.now(), color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8') };
+          tapRipple = {
+            wx: best.x,
+            wz: best.z,
+            t0: performance.now(),
+            color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : (activeAutoVeh === 'kei' ? '#facc15' : '#38bdf8')),
+          };
           startAnimLoop();
           callbacks.onSelectDynamicTarget(best.kind, activeAutoVeh);
           return;
@@ -1180,7 +1217,12 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
       const w = pxToWorld(px, py);
       if (w && callbacks.onSelectWorldPoint) {
-        tapRipple = { wx: w.x, wz: w.z, t0: performance.now(), color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : '#38bdf8') };
+        tapRipple = {
+          wx: w.x,
+          wz: w.z,
+          t0: performance.now(),
+          color: activeAutoVeh === 'k11' ? '#c084fc' : (activeAutoVeh === 'armor' ? '#34d399' : (activeAutoVeh === 'kei' ? '#facc15' : '#38bdf8')),
+        };
         startAnimLoop();
         callbacks.onSelectWorldPoint(w.x, w.z, activeAutoVeh);
       }
@@ -1381,15 +1423,21 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     const dpr = cachedDpr;
     const pxPerMeter = (baseRect.w * zoom) / TERRENO_WORLD.width;
 
+    if (typeof state?.jetFlightPermitted === 'boolean' && state.jetFlightPermitted !== jetPermitted) {
+      jetPermitted = state.jetFlightPermitted;
+      updateJetPermUi();
+    }
+
     // Show stop pill ONLY when an autopilot route or active coupled prediction is active
     const routesByVeh = state?.autopilotRoutes || null;
     const predsByVeh = state?.autopilotPredictions || null;
     const hasPredFor = (p) => Boolean(p && ((p.nearPts && p.nearPts.length >= 2) || (p.farPts && p.farPts.length >= 2)));
     const hasAnyRoute = Boolean(
-      (routesByVeh && ((routesByVeh.camper && routesByVeh.camper.length >= 2) ||
+      (routesByVeh && ((routesByVeh.kei && routesByVeh.kei.length >= 2) ||
+        (routesByVeh.camper && routesByVeh.camper.length >= 2) ||
         (routesByVeh.armor && routesByVeh.armor.length >= 2) ||
         (routesByVeh.k11 && routesByVeh.k11.length >= 2))) ||
-      (predsByVeh && (hasPredFor(predsByVeh.camper) || hasPredFor(predsByVeh.armor) || hasPredFor(predsByVeh.k11))) ||
+      (predsByVeh && (hasPredFor(predsByVeh.kei) || hasPredFor(predsByVeh.camper) || hasPredFor(predsByVeh.armor) || hasPredFor(predsByVeh.k11))) ||
       (state?.autopilotRoute && state.autopilotRoute.length >= 2)
     );
     if (stopRouteBtn) stopRouteBtn.classList.toggle('hidden', !hasAnyRoute);
@@ -1591,32 +1639,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
-    // 2c. Natural Subterranean Cavern Portals (Tiankeng Shafts / Lava Tubes / Rift Entrances down to -1,500m!)
-    if (SUBTERRANEAN_PORTALS && SUBTERRANEAN_PORTALS.length > 0 && (subLayer > 0 || zoom >= 2.2)) {
-      ctx.save();
-      for (let i = 0; i < SUBTERRANEAN_PORTALS.length; i++) {
-        const sp = SUBTERRANEAN_PORTALS[i];
-        const p = worldToPx(sp.x, sp.z);
-        if (p.px < -50 || p.px > CW + 50 || p.py < -50 || p.py > CH + 50) continue;
-        const rad = Math.max(4.0 * dpr, Math.min(18 * dpr, (sp.radius || 28) * pxPerMeter * 0.5));
-        ctx.fillStyle = 'rgba(8, 18, 28, 0.78)';
-        ctx.strokeStyle = subLayer > 0 ? '#67e8f9' : '#38bdf8';
-        ctx.lineWidth = 1.5 * dpr;
-        ctx.beginPath(); ctx.arc(p.px, p.py, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        if (subLayer > 0 || zoom >= 6.0) {
-          ctx.font = `600 ${Math.round(7.8 * dpr)}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.lineWidth = 2.6 * dpr;
-          ctx.strokeStyle = 'rgba(6, 11, 18, 0.88)';
-          ctx.fillStyle = '#bae6fd';
-          const depthLabel = sp.targetDepthM ?? sp.maxDepthM ?? -1500;
-          ctx.strokeText(`${sp.nameJp} (${depthLabel}m)`, p.px, p.py - rad - 3 * dpr);
-          ctx.fillText(`${sp.nameJp} (${depthLabel}m)`, p.px, p.py - rad - 3 * dpr);
-        }
-      }
-      ctx.restore();
-    }
+    // 2c. Subterranean Cavern Entrances (洞窟入口) are rendered with top visual priority in Section 2e-quater below so they are unmistakably clear at EVERY zoom level!
 
     // 2d. True-Scale Architectural Footprints at High Zoom (NARROW-50, 杉ノ郷, NULL EREA)
     if (zoom >= 10 && subLayer === 0) {
@@ -1752,6 +1775,16 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       placedLabels.push({ x, y });
       return true;
     };
+    // Reserve space for all visible Cave Entrances (洞窟入口) FIRST so peaks/landforms NEVER obscure them!
+    if (SUBTERRANEAN_PORTALS && SUBTERRANEAN_PORTALS.length > 0) {
+      for (let i = 0; i < SUBTERRANEAN_PORTALS.length; i++) {
+        const sp = SUBTERRANEAN_PORTALS[i];
+        const p = worldToPx(sp.x, sp.z);
+        if (p.px >= -60 && p.px <= CW + 60 && p.py >= -60 && p.py <= CH + 60) {
+          placedLabels.push({ x: p.px, y: p.py });
+        }
+      }
+    }
 
     if (subLayer === 0 && gpuTakeoverReady) {
       ctx.save();
@@ -1796,7 +1829,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         ctx.fillText(`${pk.elevASL}m`, p.px, p.py + 16.2 * dpr);
       }
 
-      // 2e-bis. 210-Process / 1,620+ Natural Formation Callouts + Cartographic Survey Symbols (Waterfall / Hot Spring / Saddle / Wetland!)
+      // 2e-bis. 230-Process / 1,920+ Natural Formation Callouts + 50 Curated World Stocked Locations + Cartographic Survey Symbols!
       const emergentFeats = geomorph.emergentFeatures || [];
       if (emergentFeats.length > 0 && zoom >= 1.6 && zoom < 320) {
         ctx.font = `600 ${Math.round(7.8 * dpr)}px sans-serif`;
@@ -1804,58 +1837,84 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         ctx.lineWidth = 2.6 * dpr;
         ctx.strokeStyle = 'rgba(6, 11, 18, 0.88)';
         const labelPad = (zoom >= 5.0 ? 74 : 88) * dpr;
-        for (let i = 0; i < emergentFeats.length; i++) {
-          const f = emergentFeats[i];
-          if (f.isSubterranean) continue;
-          const minZ = f.hasLake ? 1.6 : (f.hasWaterfall || f.hasHotSpring ? 2.2 : (f.radius >= 560 ? 2.8 : 4.2));
-          if (zoom < minZ) continue;
-          const p = worldToPx(f.x, f.z);
-          if (p.px < -90 || p.px > CW + 90 || p.py < -90 || p.py > CH + 90) continue;
-          if (!canPlaceLabel(p.px, p.py, labelPad)) continue;
+        // Pass 0: Curated stocked world locations get label priority; Pass 1: organic multi-occurrence formations
+        for (let pass = 0; pass < 2; pass++) {
+          const wantCurated = pass === 0;
+          for (let i = 0; i < emergentFeats.length; i++) {
+            const f = emergentFeats[i];
+            if (f.isSubterranean) continue;
+            if (Boolean(f.isCuratedStock) !== wantCurated) continue;
+            const minZ = wantCurated ? 1.6 : (f.hasLake ? 1.6 : (f.hasWaterfall || f.hasHotSpring ? 2.2 : (f.radius >= 560 ? 2.8 : 4.2)));
+            if (zoom < minZ) continue;
+            const p = worldToPx(f.x, f.z);
+            if (p.px < -90 || p.px > CW + 90 || p.py < -90 || p.py > CH + 90) continue;
+            if (!canPlaceLabel(p.px, p.py, labelPad)) continue;
 
-          // Subtle hairline cartographic symbol right above label
-          const sy = p.py - 8.5 * dpr;
-          if (f.hasWaterfall) {
-            // Waterfall cascade triple-wave bar symbol
-            ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.3 * dpr;
-            ctx.beginPath();
-            ctx.moveTo(p.px - 4.5 * dpr, sy - 2 * dpr); ctx.lineTo(p.px + 4.5 * dpr, sy - 2 * dpr);
-            ctx.moveTo(p.px - 3.5 * dpr, sy + 1 * dpr); ctx.lineTo(p.px + 3.5 * dpr, sy + 1 * dpr);
-            ctx.stroke();
-          } else if (f.hasHotSpring) {
-            // Geothermal hot spring concentric ring
-            ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.2 * dpr;
-            ctx.beginPath(); ctx.arc(p.px, sy, 3.0 * dpr, 0, Math.PI * 2); ctx.stroke();
-            ctx.fillStyle = '#fde68a';
-            ctx.beginPath(); ctx.arc(p.px, sy, 1.1 * dpr, 0, Math.PI * 2); ctx.fill();
-          } else if (f.kind === 'alpine_saddle' || f.kind === 'glacial_col_transfluence' || f.kind === 'fault_line_wind_gap') {
-            // Mountain Pass Saddle )( symbol
-            ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.2 * dpr;
-            ctx.beginPath();
-            ctx.arc(p.px - 4.0 * dpr, sy, 2.8 * dpr, -0.9, 0.9);
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(p.px + 4.0 * dpr, sy, 2.8 * dpr, Math.PI - 0.9, Math.PI + 0.9);
-            ctx.stroke();
-          } else if (f.hasBogPools) {
-            // Marsh / Peat Bog reed tuft
-            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.1 * dpr;
-            ctx.beginPath();
-            ctx.moveTo(p.px - 4 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px + 4 * dpr, sy + 1.5 * dpr);
-            ctx.moveTo(p.px - 2 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px - 3 * dpr, sy - 2.2 * dpr);
-            ctx.moveTo(p.px, sy + 1.5 * dpr); ctx.lineTo(p.px, sy - 2.8 * dpr);
-            ctx.moveTo(p.px + 2 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px + 3 * dpr, sy - 2.2 * dpr);
-            ctx.stroke();
+            // Subtle hairline cartographic symbol right above label
+            const sy = p.py - 8.5 * dpr;
+            if (f.hasWaterfall) {
+              // Waterfall cascade triple-wave bar symbol
+              ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.3 * dpr;
+              ctx.beginPath();
+              ctx.moveTo(p.px - 4.5 * dpr, sy - 2 * dpr); ctx.lineTo(p.px + 4.5 * dpr, sy - 2 * dpr);
+              ctx.moveTo(p.px - 3.5 * dpr, sy + 1 * dpr); ctx.lineTo(p.px + 3.5 * dpr, sy + 1 * dpr);
+              ctx.stroke();
+            } else if (f.hasHotSpring) {
+              // Geothermal hot spring concentric ring
+              ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.2 * dpr;
+              ctx.beginPath(); ctx.arc(p.px, sy, 3.0 * dpr, 0, Math.PI * 2); ctx.stroke();
+              ctx.fillStyle = '#fde68a';
+              ctx.beginPath(); ctx.arc(p.px, sy, 1.1 * dpr, 0, Math.PI * 2); ctx.fill();
+            } else if (f.kind === 'impact_crater_ring' || f.kind === 'ring_dike_complex' || f.kind === 'diatreme_kimberlite_pipe') {
+              // Concentric crater / ring-complex bullseye symbol
+              ctx.strokeStyle = '#c4b5fd'; ctx.lineWidth = 1.15 * dpr;
+              ctx.beginPath(); ctx.arc(p.px, sy, 3.4 * dpr, 0, Math.PI * 2); ctx.stroke();
+              ctx.beginPath(); ctx.arc(p.px, sy, 1.4 * dpr, 0, Math.PI * 2); ctx.stroke();
+            } else if (f.kind === 'star_dune_erg_field' || f.kind === 'barchan_crescent_dunes') {
+              // Aeolian crescent dune wave symbol
+              ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.2 * dpr;
+              ctx.beginPath();
+              ctx.arc(p.px, sy + 1.2 * dpr, 3.4 * dpr, Math.PI * 1.15, Math.PI * 1.85);
+              ctx.stroke();
+            } else if (f.kind === 'alpine_saddle' || f.kind === 'glacial_col_transfluence' || f.kind === 'fault_line_wind_gap') {
+              // Mountain Pass Saddle )( symbol
+              ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.2 * dpr;
+              ctx.beginPath();
+              ctx.arc(p.px - 4.0 * dpr, sy, 2.8 * dpr, -0.9, 0.9);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(p.px + 4.0 * dpr, sy, 2.8 * dpr, Math.PI - 0.9, Math.PI + 0.9);
+              ctx.stroke();
+            } else if (f.hasBogPools) {
+              // Marsh / Peat Bog reed tuft
+              ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.1 * dpr;
+              ctx.beginPath();
+              ctx.moveTo(p.px - 4 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px + 4 * dpr, sy + 1.5 * dpr);
+              ctx.moveTo(p.px - 2 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px - 3 * dpr, sy - 2.2 * dpr);
+              ctx.moveTo(p.px, sy + 1.5 * dpr); ctx.lineTo(p.px, sy - 2.8 * dpr);
+              ctx.moveTo(p.px + 2 * dpr, sy + 1.5 * dpr); ctx.lineTo(p.px + 3 * dpr, sy - 2.2 * dpr);
+              ctx.stroke();
+            } else if (wantCurated) {
+              // Crisp cartographic diamond marker for curated stocked world locations
+              const dm = 2.8 * dpr;
+              ctx.strokeStyle = '#fde68a'; ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'; ctx.lineWidth = 1.2 * dpr;
+              ctx.beginPath();
+              ctx.moveTo(p.px, sy - dm);
+              ctx.lineTo(p.px + dm, sy);
+              ctx.lineTo(p.px, sy + dm);
+              ctx.lineTo(p.px - dm, sy);
+              ctx.closePath(); ctx.fill(); ctx.stroke();
+            }
+
+            ctx.lineWidth = 2.6 * dpr;
+            ctx.strokeStyle = 'rgba(6, 11, 18, 0.88)';
+            const accent = f.hasLake ? '#7dd3fc'
+              : (f.hasWaterfall ? '#38bdf8' : (f.hasHotSpring ? '#fde68a' : (f.hasBogPools ? '#6ee7b7' : (wantCurated ? '#fef08a' : '#e2e8f0'))));
+            const lbl = f.shortJp || f.locationNameJp || f.nameJp;
+            ctx.fillStyle = accent;
+            ctx.strokeText(lbl, p.px, p.py);
+            ctx.fillText(lbl, p.px, p.py);
           }
-
-          ctx.lineWidth = 2.6 * dpr;
-          ctx.strokeStyle = 'rgba(6, 11, 18, 0.88)';
-          const accent = f.hasLake ? '#7dd3fc'
-            : (f.hasWaterfall ? '#38bdf8' : (f.hasHotSpring ? '#fde68a' : (f.hasBogPools ? '#6ee7b7' : '#e2e8f0')));
-          const lbl = f.shortJp || f.nameJp;
-          ctx.fillStyle = accent;
-          ctx.strokeText(lbl, p.px, p.py);
-          ctx.fillText(lbl, p.px, p.py);
         }
       }
 
@@ -1917,12 +1976,12 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
         }
       }
 
-      // Curated clean base landmark badges (exclude both 'home' and legacy 'compound')
+      // Curated clean base landmark badges (exclude hubs & isStockLocation which already render with priority icons in 2e-bis!)
       const keyPlaces = [
         { name: 'NARROW-50', x: 2.5, z: 4.0, accent: '#38bdf8', always: true, hideHighZoom: true },
         { name: '杉ノ郷', x: VILLAGE.centerX, z: VILLAGE.centerZ, accent: '#34d399', always: true, minZoom: 3.5, hideHighZoom: true },
         { name: 'NULL EREA', x: 0, z: 29910, accent: '#22d3ee', always: true, hideHighZoom: false },
-        ...TERRENO_LANDMARKS.filter((lm) => !['home', 'compound', 'village', 'gorge_river', 'null_erea'].includes(lm.id)).map((lm) => ({
+        ...TERRENO_LANDMARKS.filter((lm) => !lm.isStockLocation && !['home', 'compound', 'village', 'gorge_river', 'null_erea'].includes(lm.id)).map((lm) => ({
           name: lm.nameJp.split('・')[0], x: lm.x, z: lm.z, accent: '#fde68a', always: false, hideHighZoom: false,
         })),
       ];
@@ -1945,6 +2004,107 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // 2e-quater. Unmistakable High-Contrast Cave Entrance Markers (洞窟入口 — ALWAYS visible at EVERY zoom & strata!)
+    if (SUBTERRANEAN_PORTALS && SUBTERRANEAN_PORTALS.length > 0) {
+      ctx.save();
+      for (let i = 0; i < SUBTERRANEAN_PORTALS.length; i++) {
+        const sp = SUBTERRANEAN_PORTALS[i];
+        const p = worldToPx(sp.x, sp.z);
+        if (p.px < -90 || p.px > CW + 90 || p.py < -90 || p.py > CH + 90) continue;
+
+        const baseR = Math.max(8.2 * dpr, Math.min(20 * dpr, (sp.radius || 36) * pxPerMeter * 0.45));
+        const iconR = Math.max(7.6 * dpr, Math.min(13.5 * dpr, baseR));
+
+        // 1) Outer luminous beacon halo + dashed gold compass ring so it pops against snow, forest, rock & water!
+        ctx.fillStyle = subLayer > 0 ? 'rgba(34, 211, 238, 0.24)' : 'rgba(251, 191, 36, 0.24)';
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, iconR + 5.5 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = subLayer > 0 ? '#67e8f9' : '#fbbf24';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.setLineDash([3.5 * dpr, 2.5 * dpr]);
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, iconR + 3.2 * dpr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 2) Crisp Rock-Rim Cave Entrance Dome + Deep Obsidian Cavern Arch Opening!
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 1.8 * dpr;
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, iconR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Dark cave tunnel arch inside badge
+        const aw = iconR * 0.54;
+        const ah = iconR * 0.62;
+        const archBottomY = p.py + iconR * 0.56;
+        ctx.fillStyle = '#030712';
+        ctx.beginPath();
+        ctx.moveTo(p.px - aw, archBottomY);
+        ctx.lineTo(p.px - aw, p.py - ah * 0.10);
+        ctx.arc(p.px, p.py - ah * 0.10, aw, Math.PI, 0, false);
+        ctx.lineTo(p.px + aw, archBottomY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing subterranean cyan core inside the cavern mouth + bright arch rim
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.35 * dpr;
+        ctx.stroke();
+        ctx.fillStyle = '#67e8f9';
+        ctx.beginPath();
+        ctx.arc(p.px, p.py + iconR * 0.14, Math.max(1.8 * dpr, iconR * 0.20), 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3) Always-Visible High-Contrast "洞窟入口" Pill Badge directly above arch!
+        const rawShort = String(sp.nameJp || '洞窟').split('・')[0].replace(/（.*?）/g, '');
+        const depthM = Math.round(sp.targetDepthM ?? sp.maxDepthM ?? -1500);
+        const depthTxt = `${depthM}m`;
+        const tagTxt = '洞窟入口';
+        const nameTxt = (subLayer > 0 || zoom >= 2.0) ? `${rawShort} (${depthTxt})` : rawShort;
+
+        ctx.font = `800 ${Math.round(7.6 * dpr)}px sans-serif`;
+        const tagW = ctx.measureText(tagTxt).width + 8 * dpr;
+        ctx.font = `700 ${Math.round(8.0 * dpr)}px sans-serif`;
+        const nameW = ctx.measureText(nameTxt).width + 9 * dpr;
+        const pillW = tagW + nameW + 3 * dpr;
+        const pillH = 15.8 * dpr;
+        const pillX = Math.max(6 * dpr, Math.min(CW - pillW - 6 * dpr, p.px - pillW * 0.5));
+        const pillY = p.py - iconR - 7.5 * dpr - pillH;
+
+        // Outer pill background
+        ctx.fillStyle = 'rgba(6, 11, 20, 0.90)';
+        ctx.strokeStyle = subLayer > 0 ? '#67e8f9' : '#fbbf24';
+        ctx.lineWidth = 1.25 * dpr;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 7.5 * dpr);
+        ctx.fill();
+        ctx.stroke();
+
+        // Highlighted amber/cyan left chip ("洞窟入口")
+        ctx.fillStyle = subLayer > 0 ? '#0891b2' : '#d97706';
+        ctx.beginPath();
+        ctx.roundRect(pillX + 1.2 * dpr, pillY + 1.2 * dpr, tagW, pillH - 2.4 * dpr, 6.2 * dpr);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${Math.round(7.6 * dpr)}px sans-serif`;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(tagTxt, pillX + 1.2 * dpr + tagW * 0.5, pillY + pillH * 0.5 + 0.4 * dpr);
+
+        ctx.textAlign = 'left';
+        ctx.font = `700 ${Math.round(8.0 * dpr)}px sans-serif`;
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillText(nameTxt, pillX + tagW + 5 * dpr, pillY + pillH * 0.5 + 0.4 * dpr);
+      }
+      ctx.restore();
+    }
+
     // 2f. Active Autonomous Routes — TERRENO 9.0 Ultra-Fast Coupled Real-Time Trajectory Prediction!
     const drawCoupledPrediction = (pred, fallbackPts, strokeCol, glowCol, vehLabel) => {
       const hasPred = Boolean(pred && ((pred.nearPts && pred.nearPts.length >= 2) || (pred.farPts && pred.farPts.length >= 2)));
@@ -1952,8 +2112,9 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
 
       const isEmergency = Boolean(pred && pred.isEmergencyStop);
       const isPickup = Boolean(pred && pred.isPickupMode);
-      const mainCol = isEmergency ? '#ef4444' : (isPickup ? '#10b981' : strokeCol);
-      const mainGlow = isEmergency ? 'rgba(239, 68, 68, 0.34)' : (isPickup ? 'rgba(16, 185, 129, 0.34)' : glowCol);
+      const isJetFlight = Boolean(pred && pred.isJetFlight);
+      const mainCol = isEmergency ? '#ef4444' : (isPickup ? '#10b981' : (isJetFlight ? '#fb923c' : strokeCol));
+      const mainGlow = isEmergency ? 'rgba(239, 68, 68, 0.34)' : (isPickup ? 'rgba(16, 185, 129, 0.34)' : (isJetFlight ? 'rgba(251, 146, 60, 0.38)' : glowCol));
 
       ctx.save();
       ctx.lineCap = 'round';
@@ -1973,12 +2134,12 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
             else ctx.lineTo(p.px, p.py);
           }
           ctx.strokeStyle = mainGlow;
-          ctx.lineWidth = 6.2 * dpr;
+          ctx.lineWidth = (isJetFlight ? 7.4 : 6.2) * dpr;
           ctx.stroke();
           ctx.strokeStyle = mainCol;
-          ctx.lineWidth = 2.4 * dpr;
-          ctx.setLineDash([7 * dpr, 6 * dpr]);
-          ctx.lineDashOffset = -(performance.now() * 0.032) * dpr;
+          ctx.lineWidth = (isJetFlight ? 2.8 : 2.4) * dpr;
+          ctx.setLineDash(isJetFlight ? [10 * dpr, 5 * dpr] : [7 * dpr, 6 * dpr]);
+          ctx.lineDashOffset = -(performance.now() * (isJetFlight ? 0.055 : 0.032)) * dpr;
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -2016,7 +2177,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           ctx.lineWidth = 1.45 * dpr;
           ctx.stroke();
 
-          // Live Directional Chevrons along predicted wheel trajectory!
+          // Live Directional Chevrons along predicted wheel/jet trajectory!
           const chevStride = Math.max(2, Math.floor(nearPts.length / 4));
           for (let i = chevStride; i < nearPts.length - 1; i += chevStride) {
             const pA = worldToPx(nearPts[i - 1][0], nearPts[i - 1][1]);
@@ -2083,7 +2244,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
               const etaS = Math.max(1, Math.round(rawEta));
               return etaS >= 60 ? `${Math.floor(etaS / 60)}m${String(etaS % 60).padStart(2, '0')}s` : `${etaS}s`;
             })();
-        const statusPrefix = isEmergency ? '緊急停止 ' : (isPickup ? '送迎中 ' : '');
+        const statusPrefix = isEmergency ? '緊急停止 ' : (isPickup ? '送迎中 ' : (isJetFlight ? '✈ ジェット飛行 ' : ''));
         const distTag = `${statusPrefix}${vehLabel} ${formatMetricScale(remM)} • ${etaTxt}`;
         ctx.font = `700 ${Math.round(8.6 * dpr)}px sans-serif`;
         const tw = ctx.measureText(distTag).width + 14 * dpr;
@@ -2132,6 +2293,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     };
 
     if (routesByVeh || predsByVeh) {
+      drawCoupledPrediction(predsByVeh?.kei, routesByVeh?.kei, '#facc15', 'rgba(250, 204, 21, 0.28)', '軽');
       drawCoupledPrediction(predsByVeh?.camper, routesByVeh?.camper, '#38bdf8', 'rgba(56, 189, 248, 0.28)', 'RV');
       drawCoupledPrediction(predsByVeh?.armor, routesByVeh?.armor, '#34d399', 'rgba(52, 211, 153, 0.28)', '装甲');
       drawCoupledPrediction(predsByVeh?.k11, routesByVeh?.k11, '#c084fc', 'rgba(192, 132, 252, 0.28)', 'K-11');
@@ -2199,6 +2361,16 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           }
           continue;
         }
+        const isAirborneJet = Boolean(state?.vehJetActive && state.vehJetActive[a.kind]);
+        if (isAirborneJet) {
+          ctx.save();
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 2.0 * dpr;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, 10.5 * dpr, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
         if (zoom >= 65) {
           const vw = Math.max(4 * dpr, a.w * pxPerMeter);
           const vl = Math.max(7 * dpr, a.l * pxPerMeter);
@@ -2216,12 +2388,62 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
           ctx.beginPath(); ctx.arc(p.px, p.py, (isSelected ? 5.4 : 4.2) * dpr, 0, Math.PI * 2);
           ctx.fill(); ctx.stroke();
         }
-        if (zoom >= 14) {
+        if (zoom >= 14 || isAirborneJet) {
           ctx.font = `700 ${Math.round(8.0 * dpr)}px sans-serif`;
           ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-          ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = 'rgba(7, 12, 20, 0.88)'; ctx.fillStyle = '#ffffff';
-          ctx.strokeText(a.code, p.px, p.py + 7 * dpr);
-          ctx.fillText(a.code, p.px, p.py + 7 * dpr);
+          ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = 'rgba(7, 12, 20, 0.88)'; ctx.fillStyle = isAirborneJet ? '#fed7aa' : '#ffffff';
+          const lbl = isAirborneJet ? `✈${a.code}` : a.code;
+          ctx.strokeText(lbl, p.px, p.py + 7 * dpr);
+          ctx.fillText(lbl, p.px, p.py + 7 * dpr);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2i-b. Live BIO-WALKER G4 Walking NPCs (3 simultaneous articulated humanoids!)
+    if (Array.isArray(state?.npcs) && state.npcs.length > 0 && subLayer === 0) {
+      ctx.save();
+      for (let i = 0; i < state.npcs.length; i++) {
+        const n = state.npcs[i];
+        if (!n || !Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
+        const p = worldToPx(n.x, n.z);
+        if (p.px < -36 * dpr || p.px > CW + 36 * dpr || p.py < -36 * dpr || p.py > CH + 36 * dpr) continue;
+        const r = (zoom >= 24 ? 5.0 : 4.2) * dpr;
+        // Crisp directional heading pointer tick
+        const hx = -Math.sin(n.yaw || 0);
+        const hz = -Math.cos(n.yaw || 0);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.0 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(p.px, p.py);
+        ctx.lineTo(p.px + hx * (r + 5.0 * dpr), p.py + hz * (r + 5.0 * dpr));
+        ctx.stroke();
+
+        // Colored NPC badge with crisp outer ring
+        ctx.fillStyle = n.color || '#38bdf8';
+        ctx.strokeStyle = '#071018';
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.1 * dpr;
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, r + 0.8 * dpr, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (zoom >= 6) {
+          ctx.font = `700 ${Math.round(8.2 * dpr)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 2.6 * dpr;
+          ctx.strokeStyle = 'rgba(7, 12, 20, 0.92)';
+          ctx.fillStyle = '#e0f2fe';
+          const lbl = `🚶${n.shortJp || n.nameJp || 'NPC'}`;
+          ctx.strokeText(lbl, p.px, p.py + r + 3.0 * dpr);
+          ctx.fillText(lbl, p.px, p.py + r + 3.0 * dpr);
         }
       }
       ctx.restore();
@@ -2324,5 +2546,7 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
     getSubLayer: () => subLayer,
     setSelectedVehicle,
     getSelectedVehicle: () => activeAutoVeh,
+    setJetPermitted,
+    isJetPermitted: () => jetPermitted,
   };
 }

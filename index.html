@@ -11,9 +11,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-Bi51-qQt.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/three-vendor-DUkD_qey.js">
-  <link rel="stylesheet" crossorigin href="./assets/dev-BfwgM0Qz.css">
+  <script type="module" crossorigin src="./assets/dev-CmBoDqAa.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-vendor-atlejeOa.js">
+  <link rel="stylesheet" crossorigin href="./assets/dev-CQU1Y2BS.css">
 </head>
 <body>
   <div id="stage" class="stage">
@@ -120,6 +120,15 @@
         </label>
 
         <label class="setting-row setting-toggle">
+          <div class="setting-title-col">
+            <span>ジェット飛行許可</span>
+            <small>車(2基) / 大型RV(4基) / 超大型(6基)</small>
+          </div>
+          <input id="toggle-jet-flight" type="checkbox" />
+          <span class="switch-track"></span>
+        </label>
+
+        <label class="setting-row setting-toggle">
           <span>嵐</span>
           <input id="toggle-storm" type="checkbox" />
           <span class="switch-track"></span>
@@ -159,6 +168,22 @@
           </div>
         </div>
 
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>BIO-WALKER G4 NPC (3体)</span>
+              <small id="npc-ai-meta">内蔵 BIO-WALKER 基盤</small>
+            </div>
+            <span id="npc-ai-badge" class="ai-badge">BIOMECH</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">Colab G4</a>
+            <button id="btn-npc-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
+            <button id="btn-npc-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-npc-ai-weights" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
         <div class="settings-actions">
           <button id="btn-fullscreen" class="setting-action-btn" type="button">全画面</button>
           <button id="btn-drive-exit-settings" class="setting-action-btn setting-action-danger hidden" type="button">降車</button>
@@ -186,6 +211,18 @@
         <button id="btn-k11-refuel" class="drive-action-btn drive-action-emerald hidden" type="button">給油</button>
         <button id="btn-k11-call-rv" class="drive-action-btn" type="button">RV呼出</button>
         <button id="btn-k11-call-armor" class="drive-action-btn" type="button">装甲呼出</button>
+      </div>
+      <div id="veh-jet-controls" class="k11-flight-controls hidden">
+        <button id="btn-drive-jet-perm" class="drive-action-btn drive-action-jet" type="button">ジェット許可</button>
+        <div id="veh-jet-flight-pad" class="k11-flight-controls hidden">
+          <div class="drive-tele-pill" aria-label="ジェット高度">
+            <span class="tele-item">JET <strong id="veh-jet-count-val">2</strong>基</span>
+            <span class="tele-sep">|</span>
+            <span class="tele-item">ALT <strong id="veh-jet-alt-val">0</strong>m</span>
+          </div>
+          <button id="btn-veh-jet-up" class="drive-action-btn drive-action-jet" type="button">上昇</button>
+          <button id="btn-veh-jet-down" class="drive-action-btn drive-action-jet" type="button">降下</button>
+        </div>
       </div>
       <button id="btn-drive-auto" class="drive-action-btn" type="button">自動運転</button>
       <button id="btn-drive-cam" class="drive-action-btn" type="button">視点</button>

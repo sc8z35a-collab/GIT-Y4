@@ -24,6 +24,7 @@ import {
   evalCharacterSlopePhysics,
   evalExactTrunkAtHeight,
 } from './physics/realEngine.js';
+import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -100,12 +101,14 @@ export class FirstPersonHouseExplorer {
     this.drivingVehicle = null; // null | 'camper' | 'kei' | 'armor' | 'k11'
     this.driveCamMode = 'cockpit'; // 'cockpit' | 'hood' | 'chase'
     this.k11ClimbInput = 0; // -1 descend, 0 hold, +1 climb (touch HUD buttons)
+    this.vehJetClimbInput = 0; // -1 descend, 0 hold, +1 climb (ground-vehicle jet flight touch HUD)
     this.bumpCooldown = 0;
     this.vehicleBlockedTimer = 0;
 
-    // Autonomous Navigation State (CAMPER-75, ARMOR-155, & Flagship Airship K-11!)
-    this.autopilotRoutes = { camper: null, armor: null, k11: null };
+    // Autonomous Navigation State (KEI-340, CAMPER-75, ARMOR-155, & Flagship Airship K-11!)
+    this.autopilotRoutes = { kei: null, camper: null, armor: null, k11: null };
     this.selectedAutopilotVehicle = 'camper';
+    this.jetFlightPermitted = false;
     this.stormEnabled = false;
 
     this.cameraSensitivity = 1.0;
@@ -156,6 +159,31 @@ export class FirstPersonHouseExplorer {
     this.postfx = new SinglePassPostFX(this.renderer);
     this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house);
     this.audio = new SpatialForestAudio();
+
+    // BIO-WALKER v1.0 "APEX-BIPED G4": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
+    this.npcSystem = createBioWalkerNpcSystem(this.scene, this.terreno, {
+      onFootstep: (_npc, nx, nz, intensity, dist) => {
+        if (!this.audio || this.audio.muted || this.currentFloor <= 0 || dist > 16.0) return;
+        const dx = nx - this.playerPos.x;
+        const dz = nz - this.playerPos.z;
+        const rx = Math.cos(this.yaw);
+        const rz = -Math.sin(this.yaw);
+        const pan = Math.max(-0.85, Math.min(0.85, (dx * rx + dz * rz) / Math.max(2.5, dist)));
+        const atten = Math.max(0.06, Math.pow(1.0 - dist / 16.5, 1.5)) * (0.42 + 0.35 * intensity);
+        this.audio.playFootstep('gravel', { gainScale: atten, pan });
+      },
+    });
+    this._npcWorldCtx = {
+      playerX: 0,
+      playerZ: 0,
+      obstacles: [
+        { x: 0, z: 0, radius: 0.55, speed: 0 }, // player
+        { x: 0, z: 0, radius: 2.8, speed: 0 },  // camper
+        { x: 0, z: 0, radius: 3.4, speed: 0 },  // armor
+        { x: 0, z: 0, radius: 2.6, speed: 0 },  // container
+        { x: 0, z: 0, radius: 1.9, speed: 0 },  // kei
+      ],
+    };
 
     if (this.terreno && this.terreno.storm) {
       this.terreno.storm.setThunderCallback((distM) => this.audio.playThunder(distM));
@@ -694,13 +722,15 @@ export class FirstPersonHouseExplorer {
 
   getLiveAutopilotPredictions() {
     if (!this.terreno || !this.terreno.autopilot || !this.terreno.autopilot.predictLiveTrajectory) {
-      return { camper: null, armor: null, k11: null };
+      return { kei: null, camper: null, armor: null, k11: null };
     }
     const pred = this.terreno.autopilot.predictLiveTrajectory;
+    const rKei = this.autopilotRoutes.kei;
     const rc = this.autopilotRoutes.camper;
     const ra = this.autopilotRoutes.armor;
     const rk = this.autopilotRoutes.k11;
     return {
+      kei: rKei && this.house.kei ? pred('kei', this.house.kei.pose, this.house.kei.speed, this.house.kei.steerAngle, rKei) : null,
       camper: rc && this.house.camper ? pred('camper', this.house.camper.pose, this.house.camper.speed, this.house.camper.steerAngle, rc) : null,
       armor: ra && this.house.armorCamper ? pred('armor', this.house.armorCamper.pose, this.house.armorCamper.speed, this.house.armorCamper.steerAngle, ra) : null,
       k11: rk && this.house.airshipK11 ? pred('k11', this.house.airshipK11.pose, (this.house.airshipK11.groundSpeedKmh || 0) / 3.6, 0, rk) : null,
@@ -863,6 +893,140 @@ export class FirstPersonHouseExplorer {
     this.k11ClimbInput = Math.max(-1, Math.min(1, Number(v) || 0));
   }
 
+  setVehicleJetClimbInput(v) {
+    this.vehJetClimbInput = Math.max(-1, Math.min(1, Number(v) || 0));
+  }
+
+  _getVehicleJetSpecs(vehicleKey) {
+    if (vehicleKey === 'kei') {
+      return {
+        count: 2,
+        maxJetSpeed: 60.0, // ~216 km/h
+        accel: 26.0,
+        maxClimb: 18.0,
+        yawRate: 1.55,
+        cruiseAgl: 30.0,
+        label: '軽バン (KEI-340)',
+      };
+    }
+    if (vehicleKey === 'armor') {
+      return {
+        count: 6,
+        maxJetSpeed: 52.0, // ~187 km/h
+        accel: 19.0,
+        maxClimb: 14.5,
+        yawRate: 1.05,
+        cruiseAgl: 46.0,
+        label: '装甲RV (ARMOR-155)',
+      };
+    }
+    return {
+      count: 4,
+      maxJetSpeed: 56.0, // ~202 km/h
+      accel: 22.0,
+      maxClimb: 16.0,
+      yawRate: 1.25,
+      cruiseAgl: 38.0,
+      label: 'RV (CAMPER-75)',
+    };
+  }
+
+  _isUnderGarageRoof(cx, cz) {
+    return cx >= 11.2 && cx <= 22.8 && cz >= -7.5 && cz <= 15.5;
+  }
+
+  _engageVehicleJetFlight(vehicleKey, trigger = 'PERMITTED', route = null, silent = false) {
+    const veh = this._getVehicleObj(vehicleKey);
+    if (!veh || vehicleKey === 'k11') return false;
+    const specs = this._getVehicleJetSpecs(vehicleKey);
+    const engineCount = veh.jetCount || specs.count;
+    const wasAirborne = Boolean(veh.jetFlightActive);
+
+    if (vehicleKey === 'armor' || this._isUnderGarageRoof(veh.pose.cx, veh.pose.cz)) {
+      this._ensureGarageGatesOpenForArmor();
+    }
+
+    veh.jetFlightActive = true;
+    veh.jetMode = trigger; // 'AUTO_CLIFF' | 'PERMITTED' | 'MANUAL'
+    veh.jetForceLand = false;
+    veh.cliffFailTimer = 0;
+    if (!Number.isFinite(veh.jetVelY)) veh.jetVelY = 0;
+    if (!Number.isFinite(veh.jetThrust)) veh.jetThrust = 0;
+    if (!Number.isFinite(veh.jetVtolBlend)) veh.jetVtolBlend = 1.0;
+
+    if (route) {
+      route.isJetFlight = true;
+      route.jetTrigger = trigger;
+      route.se2Plan = null;
+      route.stuckTimer = 0;
+      route.stuckStage = 0;
+      const gx = Number.isFinite(route.goalX) ? route.goalX : veh.pose.cx;
+      const gz = Number.isFinite(route.goalZ) ? route.goalZ : veh.pose.cz;
+      const jetPts = this.terreno?.autopilot?.computeJetFlightRoute
+        ? this.terreno.autopilot.computeJetFlightRoute(veh.pose.cx, veh.pose.cz, gx, gz)
+        : [[veh.pose.cx, veh.pose.cz], [gx, gz]];
+      route.points = jetPts;
+      route.cursor = 0;
+    }
+
+    if (!wasAirborne) {
+      veh.jetPhase = this._isUnderGarageRoof(veh.pose.cx, veh.pose.cz) ? 'TAXI_OUT' : (route ? 'CLIMB' : 'MANUAL');
+      if (!silent && this.audio && this.audio.playJetIgnition) {
+        this.audio.playJetIgnition(engineCount);
+      }
+    }
+    return true;
+  }
+
+  isJetFlightPermitted() {
+    return Boolean(this.jetFlightPermitted);
+  }
+
+  setJetFlightPermitted(enabled, silent = false) {
+    const next = Boolean(enabled);
+    const changed = next !== this.jetFlightPermitted;
+    this.jetFlightPermitted = next;
+
+    if (next) {
+      let upgradedAny = false;
+      for (const k of ['kei', 'camper', 'armor']) {
+        const rt = this.autopilotRoutes[k];
+        if (rt && !rt.isJetFlight && !rt.isPickupMode) {
+          this._engageVehicleJetFlight(k, 'PERMITTED', rt, upgradedAny);
+          upgradedAny = true;
+        }
+      }
+      if (changed && !silent) {
+        this._notifyStatus(
+          upgradedAny
+            ? '✈ ジェット飛行許可ON：自動走行中の車両がジェット飛行へ移行しました！'
+            : '✈ ジェット飛行許可ON：目的地設定または上昇操作でジェット飛行できます',
+          'ok',
+        );
+      }
+    } else {
+      for (const k of ['kei', 'camper', 'armor']) {
+        const veh = this._getVehicleObj(k);
+        if (veh && veh.jetFlightActive && veh.jetMode !== 'AUTO_CLIFF') {
+          veh.jetForceLand = true;
+          const rt = this.autopilotRoutes[k];
+          if (rt && rt.isJetFlight && rt.jetTrigger === 'PERMITTED') {
+            rt.jetLandingNow = true;
+          }
+        }
+      }
+      if (changed && !silent) {
+        this._notifyStatus('ジェット飛行許可OFF（崖を登れない時のみ自動ジェット作動）', 'info');
+      }
+    }
+
+    if (this.callbacks.onJetPermissionChange) {
+      this.callbacks.onJetPermissionChange(this.jetFlightPermitted);
+    }
+    this._notifyDriveHUD();
+    return this.jetFlightPermitted;
+  }
+
   setK11Pose(cx, y, cz, yaw = 0, dockedInSilo = false) {
     const k11 = this.house.airshipK11;
     if (!k11 || !Number.isFinite(cx) || !Number.isFinite(y) || !Number.isFinite(cz)) return;
@@ -916,15 +1080,16 @@ export class FirstPersonHouseExplorer {
   }
 
   /**
-   * Breakthrough #4 — Summon selected camper ('camper' = CAMPER-75 or 'armor' = ARMOR-155)
+   * Breakthrough #4 — Summon selected vehicle ('kei', 'camper', or 'armor')
    * unmanned to K-11's current horizontal position (X, Z excluding altitude)!
-   * Strictly rejects rivers, floods, steep cliffs, buildings, open silo pit, and A* unreachable spots!
+   * Supports direct jet flight when permitted OR automatic jet fallback over cliffs/rivers!
    */
   summonCamperToK11(vehicleKey = 'camper') {
     const k11 = this.house.airshipK11;
     if (!k11 || !this.terreno || !this.terreno.autopilot) return { valid: false, reasonJp: 'ナビ初期化中' };
-    const key = vehicleKey === 'armor' ? 'armor' : 'camper';
+    const key = vehicleKey === 'armor' ? 'armor' : (vehicleKey === 'kei' ? 'kei' : 'camper');
     const veh = this._getVehicleObj(key);
+    const specs = this._getVehicleJetSpecs(key);
     const goalX = k11.pose.cx;
     const goalZ = k11.pose.cz;
     const siloOpen = Boolean(this.house.nullErea && !this.house.nullErea.silo.isRoofSealed());
@@ -935,24 +1100,37 @@ export class FirstPersonHouseExplorer {
       veh.pose.cz,
       goalX,
       goalZ,
-      { siloOpen },
+      { siloOpen, jetPermitted: this.jetFlightPermitted },
     );
 
+    let useJet = Boolean(check.isJetFlight);
+    let jetTrigger = useJet ? 'PERMITTED' : null;
+    let routePts = check.points;
+    let distM = check.distM ?? Math.hypot(goalX - veh.pose.cx, goalZ - veh.pose.cz);
+
     if (!check.valid) {
-      this.audio.playAutopilotCue('error');
-      this._notifyStatus(check.reasonJp, 'error');
-      return check;
+      if (check.canJetFallback && Array.isArray(check.jetPoints) && check.jetPoints.length >= 2) {
+        useJet = true;
+        jetTrigger = 'AUTO_CLIFF';
+        routePts = check.jetPoints;
+      } else {
+        this.audio.playAutopilotCue('error');
+        this._notifyStatus(check.reasonJp, 'error');
+        return check;
+      }
     }
 
     if (key === 'armor') this._ensureGarageGatesOpenForArmor();
-    const label = key === 'armor' ? '装甲RV (ARMOR-155)' : 'RV (CAMPER-75)';
+    const label = specs.label;
     const route = {
       targetId: 'k11_summon',
       goalX,
       goalZ,
-      points: check.points,
+      points: routePts,
       cursor: 0,
       isSummon: true,
+      isJetFlight: useJet,
+      jetTrigger,
       stuckTimer: 0,
       stuckStage: 0,
       recoverTimer: 0,
@@ -962,11 +1140,21 @@ export class FirstPersonHouseExplorer {
       checkClock: 0,
     };
     this.autopilotRoutes[key] = route;
-    this.audio.playAutopilotCue('summon');
-    const distKm = (check.distM / 1000).toFixed(2);
-    this._notifyStatus(`${label} 呼出発進 → K-11直下 (${distKm} km・自律スタック修正ON)`, 'ok');
+    const distKm = (distM / 1000).toFixed(2);
+    if (useJet) {
+      this._engageVehicleJetFlight(key, jetTrigger || 'PERMITTED', route);
+      this._notifyStatus(
+        jetTrigger === 'AUTO_CLIFF'
+          ? `🚀 地上難所のため ${label} ジェット(${veh.jetCount || specs.count}基)飛行でK-11直下へ急行 (${distKm} km)`
+          : `✈ ${label} ジェット(${veh.jetCount || specs.count}基)飛行発進 → K-11直下 (${distKm} km)`,
+        'ok',
+      );
+    } else {
+      this.audio.playAutopilotCue('summon');
+      this._notifyStatus(`${label} 呼出発進 → K-11直下 (${distKm} km・自律スタック修正ON)`, 'ok');
+    }
     this._notifyDriveHUD();
-    return { valid: true, route, distM: check.distM };
+    return { valid: true, route, distM, isJetFlight: useJet };
   }
 
   /**
@@ -1010,13 +1198,25 @@ export class FirstPersonHouseExplorer {
   }
 
   cancelAutopilot(vehicleKey = null) {
-    const hadAny = vehicleKey ? Boolean(this.autopilotRoutes[vehicleKey]) : Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
+    const hadAny = vehicleKey
+      ? Boolean(this.autopilotRoutes[vehicleKey])
+      : Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
+    const maybeLand = (k) => {
+      if (k === 'k11') return;
+      const v = this._getVehicleObj(k);
+      if (v && v.jetFlightActive && this.drivingVehicle !== k) {
+        v.jetForceLand = true;
+      }
+    };
     if (vehicleKey) {
       if (this.autopilotRoutes[vehicleKey]) this.autopilotRoutes[vehicleKey] = null;
+      maybeLand(vehicleKey);
       this.terreno?.autopilot?.neuralPolicy?.resetHidden?.(vehicleKey);
     } else {
-      this.autopilotRoutes.camper = null;
-      this.autopilotRoutes.armor = null;
+      ['kei', 'camper', 'armor'].forEach((k) => {
+        this.autopilotRoutes[k] = null;
+        maybeLand(k);
+      });
       this.autopilotRoutes.k11 = null;
       this.terreno?.autopilot?.neuralPolicy?.resetHidden?.();
     }
@@ -1026,14 +1226,16 @@ export class FirstPersonHouseExplorer {
 
   isAutopilotActive(vehicleKey = null) {
     if (vehicleKey) return Boolean(this.autopilotRoutes[vehicleKey]);
-    if (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'k11') {
+    if (this.drivingVehicle === 'kei' || this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'k11') {
       return Boolean(this.autopilotRoutes[this.drivingVehicle]);
     }
-    return Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
+    return Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
   }
 
   setSelectedAutopilotVehicle(vehicleKey) {
-    this.selectedAutopilotVehicle = vehicleKey === 'k11' ? 'k11' : (vehicleKey === 'armor' ? 'armor' : 'camper');
+    this.selectedAutopilotVehicle = vehicleKey === 'k11'
+      ? 'k11'
+      : (vehicleKey === 'armor' ? 'armor' : (vehicleKey === 'kei' ? 'kei' : 'camper'));
     return this.selectedAutopilotVehicle;
   }
 
@@ -1053,7 +1255,10 @@ export class FirstPersonHouseExplorer {
 
   _ensureGarageGatesOpenForArmor() {
     const ap = this.house.armorCamper?.pose;
-    if (!ap || ap.cx < 11.0 || ap.cx > 23.0 || ap.cz < -10.0 || ap.cz > 16.0) return;
+    const kp = this.house.kei?.pose;
+    const cp = this.house.camper?.pose;
+    const nearGarage = (p) => Boolean(p && p.cx >= 10.0 && p.cx <= 23.5 && p.cz >= -10.0 && p.cz <= 16.5);
+    if (!nearGarage(ap) && !nearGarage(kp) && !nearGarage(cp)) return;
     for (const d of this.house.interactiveDoors) {
       if (d.id === 'DG-N' || d.id === 'DG-S') {
         d.isOpen = true;
@@ -1073,17 +1278,47 @@ export class FirstPersonHouseExplorer {
     if (vehicleKey === 'k11') {
       return this.startK11AutopilotTo(goalX, goalZ, targetId);
     }
-    const key = vehicleKey === 'armor' ? 'armor' : 'camper';
+    const key = vehicleKey === 'armor' ? 'armor' : (vehicleKey === 'kei' ? 'kei' : 'camper');
     if (key === 'armor') this._ensureGarageGatesOpenForArmor();
     const veh = this._getVehicleObj(key);
+    const specs = this._getVehicleJetSpecs(key);
     const clampedX = Math.max(TERRENO_WORLD.playMinX + 8, Math.min(TERRENO_WORLD.playMaxX - 8, goalX));
     const clampedZ = Math.max(TERRENO_WORLD.playMinZ + 8, Math.min(TERRENO_WORLD.playMaxZ - 8, goalZ));
-    const points = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
-    if (!Array.isArray(points) || points.length < 2) {
-      this.audio.playAutopilotCue('error');
-      this._notifyStatus('安全経路を生成できませんでした', 'error');
-      return null;
+    const directDist = Math.hypot(clampedX - veh.pose.cx, clampedZ - veh.pose.cz);
+
+    let useJet = Boolean(this.jetFlightPermitted);
+    let jetTrigger = useJet ? 'PERMITTED' : null;
+    let points = null;
+
+    if (useJet) {
+      points = this.terreno.autopilot.computeJetFlightRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
+    } else {
+      const siloOpen = Boolean(this.house.nullErea && !this.house.nullErea.silo.isRoofSealed());
+      const vCheck = this.terreno.autopilot.validateCamperDestination(
+        key,
+        veh.pose.cx,
+        veh.pose.cz,
+        clampedX,
+        clampedZ,
+        { siloOpen, jetPermitted: false },
+      );
+      if (vCheck.valid && Array.isArray(vCheck.points) && vCheck.points.length >= 2) {
+        points = vCheck.points;
+      } else if (vCheck.canJetFallback) {
+        useJet = true;
+        jetTrigger = 'AUTO_CLIFF';
+        points = vCheck.jetPoints || this.terreno.autopilot.computeJetFlightRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
+      } else {
+        points = this.terreno.autopilot.computeSafeRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
+      }
     }
+
+    if (!Array.isArray(points) || points.length < 2) {
+      useJet = true;
+      jetTrigger = jetTrigger || 'AUTO_CLIFF';
+      points = this.terreno.autopilot.computeJetFlightRoute(veh.pose.cx, veh.pose.cz, clampedX, clampedZ);
+    }
+
     this.terreno.autopilot.neuralPolicy?.resetHidden?.(key);
     const route = {
       targetId,
@@ -1091,6 +1326,8 @@ export class FirstPersonHouseExplorer {
       goalZ: clampedZ,
       points,
       cursor: 0,
+      isJetFlight: useJet,
+      jetTrigger,
       stuckTimer: 0,
       stuckStage: 0,
       recoverTimer: 0,
@@ -1101,7 +1338,19 @@ export class FirstPersonHouseExplorer {
     };
     this.autopilotRoutes[key] = route;
     this.selectedAutopilotVehicle = key;
-    this.audio.playAutopilotCue('engage');
+    if (useJet) {
+      this._engageVehicleJetFlight(key, jetTrigger || 'PERMITTED', route);
+      const distKm = (directDist / 1000).toFixed(2);
+      const jetCount = veh.jetCount || specs.count;
+      this._notifyStatus(
+        jetTrigger === 'AUTO_CLIFF'
+          ? `🚀 崖・地上進入不可地点 → ${specs.label} ジェット(${jetCount}基)飛行発進 (${distKm} km)`
+          : `✈ ${specs.label} ジェット飛行開始 (${jetCount}基・${distKm} km)`,
+        'ok',
+      );
+    } else {
+      this.audio.playAutopilotCue('engage');
+    }
     this._notifyDriveHUD();
     return route;
   }
@@ -1116,10 +1365,10 @@ export class FirstPersonHouseExplorer {
       if (kind === 'armor') return this.startK11AutopilotTo(this.house.armorCamper.pose.cx, this.house.armorCamper.pose.cz, 'dyn_armor');
       return null;
     }
-    const key = vehicleKey === 'armor' ? 'armor' : 'camper';
+    const key = vehicleKey === 'armor' ? 'armor' : (vehicleKey === 'kei' ? 'kei' : 'camper');
     if (kind === 'home') {
-      const gx = key === 'camper' ? 7.75 : 15.6;
-      const gz = key === 'camper' ? -12.0 : -15.0;
+      const gx = key === 'camper' ? 7.75 : (key === 'kei' ? 3.5 : 15.6);
+      const gz = key === 'camper' ? -12.0 : (key === 'kei' ? -10.5 : -15.0);
       return this.startCamperAutopilotTo(key, gx, gz, 'dyn_home');
     }
     if (kind === 'null_erea') {
@@ -1130,6 +1379,7 @@ export class FirstPersonHouseExplorer {
       return res.valid ? res.route : null;
     }
     if (kind === 'kei') {
+      if (key === 'kei') return this.startCamperAutopilotTo(key, 3.5, -10.5, 'dyn_home');
       const kp = this.house.kei.pose;
       return this.startCamperAutopilotTo(key, kp.cx, kp.cz, 'dyn_kei');
     }
@@ -1151,12 +1401,13 @@ export class FirstPersonHouseExplorer {
   }
 
   toggleVehicleAutopilot(vehicleKey = null) {
+    const isAutoCapable = (k) => k === 'kei' || k === 'camper' || k === 'armor' || k === 'k11';
     const key = vehicleKey
-      || (this.drivingVehicle === 'camper' || this.drivingVehicle === 'armor' || this.drivingVehicle === 'k11' ? this.drivingVehicle : null)
-      || (this.activeBuilding === 'camper' || this.activeBuilding === 'armor' || this.activeBuilding === 'k11' ? this.activeBuilding : null)
+      || (isAutoCapable(this.drivingVehicle) ? this.drivingVehicle : null)
+      || (isAutoCapable(this.activeBuilding) ? this.activeBuilding : null)
       || this.selectedAutopilotVehicle
       || 'camper';
-    if (key !== 'camper' && key !== 'armor' && key !== 'k11') return false;
+    if (!isAutoCapable(key)) return false;
     if (this.autopilotRoutes[key]) {
       this.cancelAutopilot(key);
       return false;
@@ -1172,6 +1423,13 @@ export class FirstPersonHouseExplorer {
     }
     if (key === 'armor') this._ensureGarageGatesOpenForArmor();
     const veh = this._getVehicleObj(key);
+    if (this.jetFlightPermitted) {
+      const fx = -Math.sin(veh.pose.yaw);
+      const fz = -Math.cos(veh.pose.yaw);
+      const gx = Math.max(TERRENO_WORLD.playMinX + 40, Math.min(TERRENO_WORLD.playMaxX - 40, veh.pose.cx + fx * 4200));
+      const gz = Math.max(TERRENO_WORLD.playMinZ + 40, Math.min(TERRENO_WORLD.playMaxZ - 40, veh.pose.cz + fz * 4200));
+      return Boolean(this.startCamperAutopilotTo(key, gx, gz, 'cruise'));
+    }
     const points = this.terreno.autopilot.buildCruiseAheadRoute(veh.pose.cx, veh.pose.cz, veh.pose.yaw, 2800);
     if (!Array.isArray(points) || points.length < 2) {
       this.audio.playAutopilotCue('error');
@@ -1186,6 +1444,8 @@ export class FirstPersonHouseExplorer {
       goalZ: last[1],
       points,
       cursor: 0,
+      isJetFlight: false,
+      jetTrigger: null,
       stuckTimer: 0,
       stuckStage: 0,
       recoverTimer: 0,
@@ -1215,15 +1475,19 @@ export class FirstPersonHouseExplorer {
       ? 'k11'
       : ((this.activeBuilding === 'camper' && this.autopilotRoutes.camper)
         ? 'camper'
-        : ((this.activeBuilding === 'armor' && this.autopilotRoutes.armor) ? 'armor' : null));
+        : ((this.activeBuilding === 'armor' && this.autopilotRoutes.armor)
+          ? 'armor'
+          : ((this.activeBuilding === 'kei' && this.autopilotRoutes.kei) ? 'kei' : null)));
     if (!activeKey) {
       this.callbacks.onDriveChange(false, {
         vehicle: activeRiderAuto,
-        autopilotActive: Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11),
+        autopilotActive: Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11),
+        autopilotKei: Boolean(this.autopilotRoutes.kei),
         autopilotCamper: Boolean(this.autopilotRoutes.camper),
         autopilotArmor: Boolean(this.autopilotRoutes.armor),
         autopilotK11: Boolean(this.autopilotRoutes.k11),
         ridingAutopilot: activeRiderAuto,
+        jetPermitted: Boolean(this.jetFlightPermitted),
         camMode: this.driveCamMode,
       });
       return;
@@ -1246,18 +1510,25 @@ export class FirstPersonHouseExplorer {
         headlightsOn: veh.headlightsOn,
         autopilotActive: Boolean(this.autopilotRoutes.k11),
         canAutopilot: true,
+        jetPermitted: Boolean(this.jetFlightPermitted),
         camMode: this.driveCamMode,
       });
       return;
     }
+    const specs = this._getVehicleJetSpecs(activeKey);
     this.callbacks.onDriveChange(true, {
       vehicle: activeKey,
-      badge: activeKey === 'kei' ? 'KEI-340 660cc' : (activeKey === 'armor' ? 'ARMOR-155 8×8' : 'CAMPER-75 6×6'),
+      badge: activeKey === 'kei' ? 'KEI-340 2×JET' : (activeKey === 'armor' ? 'ARMOR-155 6×JET' : 'CAMPER-75 4×JET'),
       speedKmh: Math.round(Math.hypot(veh.velX || 0, veh.velZ || 0) * 3.6),
       headlightsOn: veh.headlightsOn,
       colliding: this.vehicleBlockedTimer > 0,
       autopilotActive: Boolean(this.autopilotRoutes[activeKey]),
-      canAutopilot: activeKey === 'camper' || activeKey === 'armor',
+      canAutopilot: true,
+      jetPermitted: Boolean(this.jetFlightPermitted),
+      jetActive: Boolean(veh.jetFlightActive),
+      jetCount: veh.jetCount || specs.count,
+      jetMode: veh.jetMode || 'OFF',
+      jetAltAgl: Math.round(veh.jetAltitudeAGL || 0),
       camMode: this.driveCamMode,
     });
   }
@@ -1446,7 +1717,18 @@ export class FirstPersonHouseExplorer {
         };
       }
     } else {
-      // KEI-340: Prefer stepping cleanly outside beside the driver's door (opening DK-D),
+      // KEI-340: If airborne on jet engines, stay safely inside the cabin cargo bay!
+      if (this.house.kei?.jetFlightActive && (this.house.kei.jetAltitudeAGL || 0) > 1.0) {
+        const inCargo = vehicleLocalToWorld3D(this.house.kei.pose, KEI.width, KEI.length, 0.64, KEI.floorWorldY, 1.66);
+        chosen = {
+          x: inCargo.x,
+          z: inCargo.z,
+          building: 'kei',
+          eye: 1.04,
+          floorY: inCargo.y,
+        };
+      } else {
+      // Otherwise prefer stepping cleanly outside beside the driver's door (opening DK-D),
       // falling back to left side (DK-L) or clear interior cargo bay so player NEVER gets stuck!
       const dkD = this.house.interactiveDoors.find((d) => d.id === 'DK-D');
       const dkL = this.house.interactiveDoors.find((d) => d.id === 'DK-L');
@@ -1486,6 +1768,7 @@ export class FirstPersonHouseExplorer {
           };
         }
       }
+      }
     }
 
     this.currentFloor = prevFloor;
@@ -1501,6 +1784,8 @@ export class FirstPersonHouseExplorer {
     if (next && this.drivingVehicle === vehicleKey) return;
     if (!next && !this.drivingVehicle) return;
 
+    this.vehJetClimbInput = 0;
+
     // Cleanly exit any currently driven different vehicle before entering the target vehicle!
     if (next && this.drivingVehicle && this.drivingVehicle !== vehicleKey) {
       if (this.drivingVehicle === 'k11') {
@@ -1514,8 +1799,10 @@ export class FirstPersonHouseExplorer {
           prevVeh.velX = 0;
           prevVeh.velZ = 0;
           prevVeh.slipSpeed = 0;
+          if (prevVeh.jetFlightActive) prevVeh.jetForceLand = true;
           const prevProf = prevKey === 'kei' ? 'kei' : (prevKey === 'armor' ? 'armor' : 'diesel');
           this.audio.updateEngine(false, 0, prevProf);
+          if (this.audio.updateVehicleJet) this.audio.updateVehicleJet(false, 0);
         }
         this.drivingVehicle = null;
       }
@@ -1599,7 +1886,9 @@ export class FirstPersonHouseExplorer {
       this.targetEyeHeight = exitInfo.eye;
       this.crouching = false;
       if (!keepAutopilotRunning) {
+        if (veh.jetFlightActive) veh.jetForceLand = true;
         this.audio.updateEngine(false, 0, engProfile);
+        if (this.audio.updateVehicleJet) this.audio.updateVehicleJet(false, 0);
         this.audio.playEngineStop(engProfile);
         if (this.audio.playHandbrakeRatchet) this.audio.playHandbrakeRatchet(true);
       }
@@ -1743,8 +2032,10 @@ export class FirstPersonHouseExplorer {
 
     let nextCx = hx + Math.sin(nextYaw) * dHitch;
     let nextCz = hz + Math.cos(nextYaw) * dHitch;
-    // Prevent hitched trailer from clipping into buildings/other vehicles/world perimeter by flexing articulation
-    if (this._containerBlockedAt(nextCx, nextCz, nextYaw)) {
+    const armorAirborne = Boolean(armor.jetFlightActive && (armor.jetAltitudeAGL || 0) > 0.65);
+
+    // Prevent hitched trailer from clipping into buildings/other vehicles/world perimeter when on ground
+    if (!armorAirborne && this._containerBlockedAt(nextCx, nextCz, nextYaw)) {
       const alignedYaw = armor.pose.yaw;
       const altCx = hx + Math.sin(alignedYaw) * dHitch;
       const altCz = hz + Math.cos(alignedYaw) * dHitch;
@@ -1756,16 +2047,31 @@ export class FirstPersonHouseExplorer {
         nextCx = Math.max(TERRENO_WORLD.playMinX + 4, Math.min(TERRENO_WORLD.playMaxX - 4, nextCx));
         nextCz = Math.max(TERRENO_WORLD.playMinZ + 4, Math.min(TERRENO_WORLD.playMaxZ - 4, nextCz));
       }
+    } else if (armorAirborne) {
+      nextCx = Math.max(TERRENO_WORLD.playMinX + 4, Math.min(TERRENO_WORLD.playMaxX - 4, nextCx));
+      nextCz = Math.max(TERRENO_WORLD.playMinZ + 4, Math.min(TERRENO_WORLD.playMaxZ - 4, nextCz));
     }
 
     cont.pose.yaw = nextYaw;
     cont.pose.cx = nextCx;
     cont.pose.cz = nextCz;
-    this._applyVehicleTerrainPose(cont, 'container', 0, dt, dt <= 0);
-    if (Math.abs(movedDist) > 0.0001) {
-      const spin = movedDist / TOW_CONTAINER.wheelRadius;
-      cont.wheelMeshes.forEach((w) => { w.rotation.x -= spin; });
-      if (cont.root) cont.root.updateMatrixWorld(true);
+    if (armorAirborne) {
+      cont.pose.y = armor.pose.y;
+      cont.pose.pitch = (armor.pose.pitch || 0) * 0.65;
+      cont.pose.roll = (armor.pose.roll || 0) * 0.65;
+      if (cont.root) {
+        cont.root.position.set(cont.pose.cx, cont.pose.y, cont.pose.cz);
+        cont.root.rotation.order = 'YXZ';
+        cont.root.rotation.set(cont.pose.pitch, cont.pose.yaw, cont.pose.roll);
+        cont.root.updateMatrixWorld(true);
+      }
+    } else {
+      this._applyVehicleTerrainPose(cont, 'container', 0, dt, dt <= 0);
+      if (Math.abs(movedDist) > 0.0001) {
+        const spin = movedDist / TOW_CONTAINER.wheelRadius;
+        cont.wheelMeshes.forEach((w) => { w.rotation.x -= spin; });
+        if (cont.root) cont.root.updateMatrixWorld(true);
+      }
     }
   }
 
@@ -1780,6 +2086,15 @@ export class FirstPersonHouseExplorer {
     veh._pitchVel = 0;
     veh._rollVel = 0;
     veh._heaveVel = 0;
+    veh.jetFlightActive = false;
+    veh.jetPhase = 'GROUND';
+    veh.jetMode = 'OFF';
+    veh.jetForceLand = false;
+    veh.jetThrust = 0;
+    veh.jetVtolBlend = 0;
+    veh.jetVelY = 0;
+    veh.jetAltitudeAGL = 0;
+    veh.cliffFailTimer = 0;
   }
 
   setCamperPose(cx, cz, yaw = 0, force = false) {
@@ -2263,6 +2578,56 @@ export class FirstPersonHouseExplorer {
     };
   }
 
+  loadBioWalkerWeights(jsonOrText) {
+    if (!this.npcSystem) {
+      throw new Error('BIO-WALKER NPCシステムが初期化されていません');
+    }
+    const meta = this.npcSystem.loadWeightsFromJSON(jsonOrText, true);
+    const stepsTxt = meta.trainedSteps >= 1e9
+      ? ` (${(meta.trainedSteps / 1e9).toFixed(2)}B steps)`
+      : (meta.trainedSteps > 0 ? ` (${(meta.trainedSteps / 1e6).toFixed(1)}M steps)` : '');
+    this._notifyStatus(`NPC歩行AI重み適用完了：${meta.labelJp}${stepsTxt}`, 'ok');
+    return meta;
+  }
+
+  resetBioWalkerWeights() {
+    if (!this.npcSystem) return null;
+    const meta = this.npcSystem.resetWeights();
+    this._notifyStatus(`NPC歩行AIを標準（${meta.labelJp}）へ復元しました`, 'ok');
+    return meta;
+  }
+
+  getBioWalkerMeta() {
+    return this.npcSystem?.getPolicyMeta() || {
+      version: 'bio-walker-g4-v1.0',
+      source: 'builtin-biomech-v1',
+      labelJp: '内蔵 BIO-WALKER 基盤',
+      trainedSteps: 0,
+      isCustom: false,
+    };
+  }
+
+  getNpcTelemetry() {
+    return this.npcSystem ? this.npcSystem.getTelemetry() : { count: 0, policy: this.getBioWalkerMeta(), npcs: [] };
+  }
+
+  teleportNearNpc(idx = 0) {
+    if (!this.npcSystem || !this.npcSystem.npcs.length) return false;
+    const safeIdx = Math.max(0, Math.min(this.npcSystem.npcs.length - 1, Number(idx) || 0));
+    const npc = this.npcSystem.npcs[safeIdx];
+    if (!npc) return false;
+    // Place player 3.8m ahead-right of the NPC looking directly back at them!
+    const fx = -Math.sin(npc.yaw);
+    const fz = -Math.cos(npc.yaw);
+    const rx = Math.cos(npc.yaw);
+    const rz = -Math.sin(npc.yaw);
+    const px = npc.x + fx * 3.4 + rx * 1.6;
+    const pz = npc.z + fz * 3.4 + rz * 1.6;
+    const lookYaw = Math.atan2(-(npc.x - px), -(npc.z - pz));
+    this.setPose(px, pz, lookYaw, -0.08, 1);
+    return true;
+  }
+
   getApexDriveTelemetry(vehicleKey = null) {
     const key = vehicleKey || this.drivingVehicle || this.selectedAutopilotVehicle || 'camper';
     const route = this.autopilotRoutes[key];
@@ -2278,14 +2643,347 @@ export class FirstPersonHouseExplorer {
     };
   }
 
-  _stepVehiclePhysics(vehicleKey, dt, isPlayerDriving) {
+  _stepVehicleJetFlight(vehicleKey, veh, dt, isPlayerDriving, route, elapsed, throttleIn, steerIn, altIn) {
+    const isArmor = vehicleKey === 'armor';
+    const specs = this._getVehicleJetSpecs(vehicleKey);
+    const engineCount = veh.jetCount || specs.count;
+    const prevYaw = _wrapAnglePi(veh.pose.yaw || 0);
+    veh.pose.yaw = prevYaw;
+    if (!Number.isFinite(veh.pose.y)) veh.pose.y = (this.terreno ? this.terreno.getHeightAt(veh.pose.cx, veh.pose.cz) : 0) + 0.35;
+    if (!Number.isFinite(veh.jetVelY)) veh.jetVelY = 0;
+    if (!Number.isFinite(veh.jetThrust)) veh.jetThrust = 0.5;
+    if (!Number.isFinite(veh.jetVtolBlend)) veh.jetVtolBlend = 1.0;
+
+    const getSurfaceFloorY = (qx, qz) => {
+      if (!this.terreno) return 0.35;
+      const h = this.terreno.getHeightAt(qx, qz);
+      const safeH = Number.isFinite(h) ? h : 0;
+      const natW = this.terreno.geomorph?.getNaturalWaterYAt ? this.terreno.geomorph.getNaturalWaterYAt(qx, qz) : -1e6;
+      const waterFloor = (Number.isFinite(natW) && natW > -1e5) ? natW : -1e6;
+      return Math.max(safeH, waterFloor) + 0.35;
+    };
+
+    const groundFloorY = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
+    let agl = Math.max(0, veh.pose.y - groundFloorY);
+
+    // 1. If starting jet flight inside GARAGE-200 roof, safely taxi North onto the open apron before vertical liftoff!
+    if (veh.jetPhase === 'TAXI_OUT' && this._isUnderGarageRoof(veh.pose.cx, veh.pose.cz) && agl < 0.8) {
+      this._ensureGarageGatesOpenForArmor();
+      const targetExitZ = -10.5;
+      const dz = targetExitZ - veh.pose.cz;
+      const desiredYaw = 0; // North (-Z)
+      const yawErr = _wrapAnglePi(desiredYaw - veh.pose.yaw);
+      const dYaw = Math.max(-1.6 * dt, Math.min(1.6 * dt, yawErr * 4.0 * dt));
+      veh.pose.yaw = _wrapAnglePi(veh.pose.yaw + dYaw);
+      const taxiSpd = Math.min(9.0, Math.max(4.5, Math.abs(dz) * 1.2));
+      veh.speed = taxiSpd;
+      veh.velX = -Math.sin(veh.pose.yaw) * taxiSpd;
+      veh.velZ = -Math.cos(veh.pose.yaw) * taxiSpd;
+      veh.pose.cx += veh.velX * dt;
+      veh.pose.cz += veh.velZ * dt;
+      veh.jetThrust = 0.35;
+      veh.jetVtolBlend = 0.65;
+      veh.jetAltitudeAGL = 0;
+      this._applyVehicleTerrainPose(veh, vehicleKey, 0, dt, false);
+      if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
+        this._updateTowedContainer(taxiSpd * dt, dt);
+      }
+      if (!this._isUnderGarageRoof(veh.pose.cx, veh.pose.cz)) {
+        veh.jetPhase = route ? 'CLIMB' : 'MANUAL';
+        if (this.audio && this.audio.playJetIgnition) this.audio.playJetIgnition(engineCount);
+      }
+      return {
+        moved: true,
+        totalDYaw: dYaw,
+        blocked: false,
+        blockedReason: null,
+        cliffMacroSlope: 0,
+        grip: 0.96,
+        maxFwd: specs.maxJetSpeed,
+        speedKmh: Math.round(taxiSpd * 3.6),
+        autopilotActive: Boolean(route),
+        jetActive: true,
+        jetAltAgl: 0,
+        jetThrust: veh.jetThrust,
+      };
+    }
+
+    // 2. Manual takeover during jet autopilot cleanly switches to manual jet flight (never drops from sky!)
+    const hasManualOverride = isPlayerDriving && (Math.abs(throttleIn) > 0.22 || Math.abs(steerIn) > 0.22 || Math.abs(altIn) > 0.22);
+    if (route && hasManualOverride) {
+      this.autopilotRoutes[vehicleKey] = null;
+      this.terreno?.autopilot?.neuralPolicy?.resetHidden?.(vehicleKey);
+      route = null;
+      veh.jetPhase = 'MANUAL';
+      veh.jetMode = this.jetFlightPermitted ? 'MANUAL' : 'AUTO_CLIFF';
+      veh.jetForceLand = false;
+      this._notifyDriveHUD();
+    }
+
+    let dYaw = 0;
+    let targetThrust = 0.55;
+    let targetVtol = 0.85;
+    let targetPitch = 0;
+    let targetRoll = 0;
+    let arrivedAndLanded = false;
+    let landedWasSummon = false;
+    let landedCleanManual = false;
+
+    if (route && route.isJetFlight && !route.jetLandingNow && !veh.jetForceLand) {
+      // ---- AUTONOMOUS TERRAIN-CLEARING JET FLIGHT TO DESTINATION ----
+      const gx = Number.isFinite(route.goalX) ? route.goalX : veh.pose.cx;
+      const gz = Number.isFinite(route.goalZ) ? route.goalZ : veh.pose.cz;
+      const dx = gx - veh.pose.cx;
+      const dz = gz - veh.pose.cz;
+      const distGoal = Math.hypot(dx, dz);
+
+      // Update route cursor for 2D map trajectory sync
+      if (Array.isArray(route.points) && route.points.length >= 2) {
+        let bestI = route.cursor || 0;
+        let bestD2 = 1e18;
+        const iMax = Math.min(route.points.length - 1, bestI + 12);
+        for (let i = Math.max(0, bestI - 2); i <= iMax; i++) {
+          const d2 = (route.points[i][0] - veh.pose.cx) ** 2 + (route.points[i][1] - veh.pose.cz) ** 2;
+          if (d2 < bestD2) { bestD2 = d2; bestI = i; }
+        }
+        route.cursor = bestI;
+      }
+
+      if (distGoal <= 6.5) {
+        // Phase: Final VTOL Vertical Descent & Gentle Touchdown right at destination!
+        veh.jetPhase = 'DESCENT';
+        route.mode = 'JET_LANDING';
+        const brakeDecay = Math.exp(-5.5 * dt);
+        veh.velX *= brakeDecay;
+        veh.velZ *= brakeDecay;
+        // Gently center on exact goal XY while descending
+        veh.pose.cx += dx * Math.min(1, dt * 1.8);
+        veh.pose.cz += dz * Math.min(1, dt * 1.8);
+        const descSpeed = -Math.max(2.0, Math.min(9.5, agl * 0.72 + 1.4));
+        veh.jetVelY += (descSpeed - veh.jetVelY) * Math.min(1, dt * 5.0);
+        veh.pose.y += veh.jetVelY * dt;
+        targetVtol = 1.0;
+        targetThrust = Math.max(0.28, Math.min(0.85, 0.35 + agl * 0.02));
+        targetPitch = 0;
+        targetRoll = 0;
+
+        const curFloor = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
+        if (veh.pose.y <= curFloor + 0.16) {
+          veh.pose.y = curFloor;
+          arrivedAndLanded = true;
+          landedWasSummon = Boolean(route.isSummon);
+        }
+      } else {
+        // Phase: Climb + High-Speed Terrain-Following Jet Cruise!
+        const dirX = dx / distGoal;
+        const dirZ = dz / distGoal;
+        const desiredYaw = Math.atan2(-dx, -dz);
+        const yawErr = _wrapAnglePi(desiredYaw - veh.pose.yaw);
+        const maxTurn = specs.yawRate * dt;
+        dYaw = Math.max(-maxTurn, Math.min(maxTurn, yawErr * 2.6 * dt));
+        veh.pose.yaw = _wrapAnglePi(veh.pose.yaw + dYaw);
+
+        // 6-point forward mountain/ridge lookahead so the car clears every peak & cliff cleanly!
+        let maxTerrainAhead = groundFloorY;
+        const probeDists = [0, 35, 80, 145, 230, 340];
+        for (let pi = 0; pi < probeDists.length; pi++) {
+          const pd = Math.min(distGoal, probeDists[pi]);
+          const py = getSurfaceFloorY(veh.pose.cx + dirX * pd, veh.pose.cz + dirZ * pd);
+          if (py > maxTerrainAhead) maxTerrainAhead = py;
+        }
+        const goalFloor = getSurfaceFloorY(gx, gz);
+        const approachTaper = Math.min(1.0, distGoal / 150.0);
+        const desiredAgl = Math.max(8.0, specs.cruiseAgl * (0.22 + 0.78 * approachTaper));
+        const targetY = distGoal < 120.0
+          ? Math.max(groundFloorY + 6.0, goalFloor + desiredAgl, maxTerrainAhead + 10.0 * approachTaper)
+          : (maxTerrainAhead + specs.cruiseAgl);
+
+        const altErr = targetY - veh.pose.y;
+        const desiredVy = Math.max(-10.5, Math.min(specs.maxClimb, altErr * 1.15));
+        veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * 4.2);
+        veh.pose.y += veh.jetVelY * dt;
+
+        // Wait until at least 8m AGL before accelerating to full cruise (clears surrounding trees/buildings!)
+        const liftReady = Math.min(1.0, Math.max(0.18, (agl - 1.5) / 10.0));
+        const alignFactor = Math.max(0.20, Math.cos(Math.min(Math.PI * 0.5, Math.abs(yawErr))));
+        const approachSpeedCap = distGoal < 220.0 ? Math.max(5.5, (distGoal / 220.0) * specs.maxJetSpeed) : specs.maxJetSpeed;
+        const targetSpeed = Math.min(specs.maxJetSpeed, approachSpeedCap) * liftReady * alignFactor;
+
+        const fx = -Math.sin(veh.pose.yaw);
+        const fz = -Math.cos(veh.pose.yaw);
+        const targetVx = fx * targetSpeed;
+        const targetVz = fz * targetSpeed;
+        const accelLerp = Math.min(1, dt * (specs.accel / Math.max(12.0, specs.maxJetSpeed) * 4.5));
+        veh.velX += (targetVx - veh.velX) * accelLerp;
+        veh.velZ += (targetVz - veh.velZ) * accelLerp;
+        veh.pose.cx += veh.velX * dt;
+        veh.pose.cz += veh.velZ * dt;
+
+        const planarSpd = Math.hypot(veh.velX, veh.velZ);
+        veh.speed = planarSpd;
+        const cruiseBlend = Math.min(1.0, planarSpd / Math.max(18.0, specs.maxJetSpeed * 0.65));
+        targetVtol = Math.max(0.12, 1.0 - cruiseBlend * 0.85 + Math.max(0, veh.jetVelY / specs.maxClimb) * 0.35);
+        targetThrust = Math.min(1.0, 0.42 + cruiseBlend * 0.48 + Math.max(0, veh.jetVelY / specs.maxClimb) * 0.25);
+        targetPitch = Math.max(-0.22, Math.min(0.22, -cruiseBlend * 0.11 + (veh.jetVelY / specs.maxClimb) * 0.14));
+        targetRoll = Math.max(-0.28, Math.min(0.28, -dYaw / Math.max(0.001, dt) * 0.22));
+        veh.jetPhase = agl < 10.0 ? 'CLIMB' : 'CRUISE';
+        route.mode = veh.jetPhase === 'CLIMB' ? 'JET_CLIMB' : 'JET_CRUISE';
+      }
+    } else if (veh.jetForceLand || (route && route.jetLandingNow)) {
+      // ---- SMOOTH AUTOMATIC VERTICAL LANDING ----
+      veh.jetPhase = 'DESCENT';
+      const brakeDecay = Math.exp(-4.2 * dt);
+      veh.velX *= brakeDecay;
+      veh.velZ *= brakeDecay;
+      veh.pose.cx += veh.velX * dt;
+      veh.pose.cz += veh.velZ * dt;
+      veh.speed = Math.hypot(veh.velX, veh.velZ);
+      const descSpd = -Math.max(2.2, Math.min(9.5, agl * 0.65 + 1.5));
+      veh.jetVelY += (descSpd - veh.jetVelY) * Math.min(1, dt * 4.5);
+      veh.pose.y += veh.jetVelY * dt;
+      targetVtol = 1.0;
+      targetThrust = Math.max(0.25, Math.min(0.75, 0.30 + agl * 0.015));
+      const curFloor = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
+      if (veh.pose.y <= curFloor + 0.16) {
+        veh.pose.y = curFloor;
+        landedCleanManual = true;
+        if (route) {
+          this.autopilotRoutes[vehicleKey] = null;
+          this._notifyDriveHUD();
+        }
+      }
+    } else {
+      // ---- MANUAL 3D JET FLIGHT (Player Piloting via WASD + Space/R Climb & Shift/F Descend) ----
+      veh.jetPhase = 'MANUAL';
+      const turnAmt = steerIn * specs.yawRate * dt;
+      dYaw = turnAmt;
+      veh.pose.yaw = _wrapAnglePi(veh.pose.yaw + dYaw);
+
+      const fx = -Math.sin(veh.pose.yaw);
+      const fz = -Math.cos(veh.pose.yaw);
+      const desiredSpd = throttleIn >= 0
+        ? throttleIn * specs.maxJetSpeed
+        : throttleIn * 16.0;
+      const targetVx = fx * desiredSpd;
+      const targetVz = fz * desiredSpd;
+      const resp = Math.abs(throttleIn) > 0.05 ? 2.6 : 1.9;
+      veh.velX += (targetVx - veh.velX) * Math.min(1, dt * resp);
+      veh.velZ += (targetVz - veh.velZ) * Math.min(1, dt * resp);
+      veh.pose.cx += veh.velX * dt;
+      veh.pose.cz += veh.velZ * dt;
+
+      // Vertical climb / hover / descend
+      const desiredVy = altIn > 0.05
+        ? altIn * specs.maxClimb
+        : (altIn < -0.05 ? altIn * 11.5 : 0.0);
+      veh.jetVelY += (desiredVy - veh.jetVelY) * Math.min(1, dt * 4.8);
+      veh.pose.y += veh.jetVelY * dt;
+
+      const planarSpd = Math.hypot(veh.velX, veh.velZ);
+      veh.speed = veh.velX * fx + veh.velZ * fz;
+      const spdFrac = Math.min(1.0, planarSpd / specs.maxJetSpeed);
+      targetVtol = Math.max(0.14, 1.0 - spdFrac * 0.82 + Math.max(0, altIn) * 0.30);
+      targetThrust = Math.min(1.0, 0.36 + spdFrac * 0.52 + Math.max(0, altIn) * 0.24);
+      targetPitch = Math.max(-0.24, Math.min(0.24, -throttleIn * 0.12 + (veh.jetVelY / specs.maxClimb) * 0.14));
+      targetRoll = Math.max(-0.28, Math.min(0.28, -steerIn * 0.22 * (0.35 + 0.65 * spdFrac)));
+
+      const curFloor = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
+      const curAgl = veh.pose.y - curFloor;
+      if (curAgl <= 0.24 && (altIn < -0.05 || (veh.jetMode === 'AUTO_CLIFF' && altIn <= 0 && veh.jetVelY <= 0.1 && curAgl <= 0.12))) {
+        veh.pose.y = curFloor;
+        landedCleanManual = true;
+      }
+    }
+
+    // World bounds & anti-terrain-clip floor safety
+    veh.pose.cx = Math.max(TERRENO_WORLD.playMinX + 6, Math.min(TERRENO_WORLD.playMaxX - 6, veh.pose.cx));
+    veh.pose.cz = Math.max(TERRENO_WORLD.playMinZ + 6, Math.min(TERRENO_WORLD.playMaxZ - 6, veh.pose.cz));
+    const safeFloorAfter = getSurfaceFloorY(veh.pose.cx, veh.pose.cz);
+    if (veh.pose.y < safeFloorAfter) {
+      veh.pose.y = safeFloorAfter;
+      if (veh.jetVelY < 0) veh.jetVelY = 0;
+    }
+    agl = Math.max(0, veh.pose.y - safeFloorAfter);
+    veh.jetAltitudeAGL = agl;
+
+    // Smooth attitude & visual jet nozzle/afterburner animation
+    veh.pose.pitch = (veh.pose.pitch || 0) + (targetPitch - (veh.pose.pitch || 0)) * Math.min(1, dt * 5.5);
+    veh.pose.roll = (veh.pose.roll || 0) + (targetRoll - (veh.pose.roll || 0)) * Math.min(1, dt * 5.5);
+    veh.jetThrust += (targetThrust - veh.jetThrust) * Math.min(1, dt * 8.0);
+    veh.jetVtolBlend += (targetVtol - veh.jetVtolBlend) * Math.min(1, dt * 6.0);
+
+    if (arrivedAndLanded || landedCleanManual) {
+      veh.jetFlightActive = false;
+      veh.jetPhase = 'GROUND';
+      veh.jetMode = 'OFF';
+      veh.jetForceLand = false;
+      veh.jetVelY = 0;
+      veh.jetAltitudeAGL = 0;
+      veh.jetThrust = 0;
+      veh.jetVtolBlend = 0;
+      veh.cliffFailTimer = 0;
+      if (arrivedAndLanded) {
+        veh.speed = 0;
+        veh.velX = 0;
+        veh.velZ = 0;
+        this.autopilotRoutes[vehicleKey] = null;
+        this.terreno?.autopilot?.neuralPolicy?.resetHidden?.(vehicleKey);
+        if (landedWasSummon) {
+          this.audio.playElevatorChime(1);
+          this._notifyStatus(`✅ ${specs.label} がジェット飛行でK-11直下に着陸しました！`, 'ok');
+        } else {
+          if (this.audio && this.audio.playAutopilotCue) this.audio.playAutopilotCue('arrived');
+          this._notifyStatus(`✅ ${specs.label} ジェット飛行完了・目的地に着陸しました`, 'ok');
+        }
+      }
+      this._applyVehicleTerrainPose(veh, vehicleKey, 0, dt, true);
+      if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
+        this._updateTowedContainer(0, dt);
+      }
+      this.adaptive.markShadowsDirty();
+      this._notifyDriveHUD();
+    } else {
+      if (veh.root) {
+        veh.root.position.set(veh.pose.cx, veh.pose.y, veh.pose.cz);
+        veh.root.rotation.order = 'YXZ';
+        veh.root.rotation.set(veh.pose.pitch, veh.pose.yaw, veh.pose.roll);
+        veh.root.updateMatrixWorld(true);
+      }
+      if (isArmor && this.house.towContainer && this.house.towContainer.hitched) {
+        this._updateTowedContainer(0, dt);
+      }
+      this.adaptive.markShadowsDirty();
+    }
+
+    if (veh.updateJetVisuals) {
+      veh.updateJetVisuals(veh.jetThrust, veh.jetVtolBlend, dt, elapsed || 0, this.jetFlightPermitted);
+    }
+
+    return {
+      moved: true,
+      totalDYaw: dYaw,
+      blocked: false,
+      blockedReason: null,
+      cliffMacroSlope: 0,
+      grip: 0.98,
+      maxFwd: specs.maxJetSpeed,
+      speedKmh: Math.round(Math.hypot(veh.velX || 0, veh.velZ || 0) * 3.6),
+      autopilotActive: Boolean(this.autopilotRoutes[vehicleKey]),
+      jetActive: Boolean(veh.jetFlightActive),
+      jetAltAgl: Math.round(veh.jetAltitudeAGL || 0),
+      jetThrust: veh.jetThrust,
+    };
+  }
+
+  _stepVehiclePhysics(vehicleKey, dt, isPlayerDriving, elapsed = 0) {
     const isKei = vehicleKey === 'kei';
     const isArmor = vehicleKey === 'armor';
     const veh = this._getVehicleObj(vehicleKey);
     if (!veh || !veh.pose || !Number.isFinite(dt) || dt <= 0) {
       return {
         moved: false, totalDYaw: 0, blocked: false, blockedReason: null,
-        cliffMacroSlope: 0, grip: 0.96, maxFwd: 16, speedKmh: 0, autopilotActive: false,
+        cliffMacroSlope: 0, grip: 0.96, maxFwd: 36, speedKmh: 0, autopilotActive: false,
+        jetActive: false, jetAltAgl: 0, jetThrust: 0,
       };
     }
     if (!Number.isFinite(veh.suspLift)) veh.suspLift = 0;
@@ -2298,15 +2996,38 @@ export class FirstPersonHouseExplorer {
 
     let throttle = 0;
     let steerIn = 0;
+    let altIn = 0;
     if (isPlayerDriving && !this.mapOpen) {
       if (this.keys.has('w') || this.keys.has('arrowup')) throttle += 1;
       if (this.keys.has('s') || this.keys.has('arrowdown')) throttle -= 1;
       if (this.keys.has('a') || this.keys.has('arrowleft')) steerIn += 1;
       if (this.keys.has('d') || this.keys.has('arrowright')) steerIn -= 1;
+      if (this.keys.has(' ') || this.keys.has('r') || this.keys.has('q')) altIn += 1;
+      if (this.keys.has('shift') || this.keys.has('f')) altIn -= 1;
       if (Math.abs(this.virtualMove.z) > 0.06) throttle -= this.virtualMove.z;
       if (Math.abs(this.virtualMove.x) > 0.06) steerIn -= this.virtualMove.x;
+      altIn += this.vehJetClimbInput;
       throttle = Math.max(-1, Math.min(1, throttle));
       steerIn = Math.max(-1, Math.min(1, steerIn));
+      altIn = Math.max(-1, Math.min(1, altIn));
+    }
+
+    const activeRoute = (vehicleKey === 'kei' || vehicleKey === 'camper' || vehicleKey === 'armor')
+      ? this.autopilotRoutes[vehicleKey]
+      : null;
+
+    // Trigger manual jet takeoff when jetFlightPermitted is ON and player presses Climb (Space/R/Q or HUD 上昇)!
+    if (!veh.jetFlightActive && isPlayerDriving && this.jetFlightPermitted && altIn > 0.15) {
+      this._engageVehicleJetFlight(vehicleKey, 'MANUAL', null);
+      veh.jetVelY = 6.5;
+    }
+
+    // Dispatch into 3D VTOL/Afterburner Jet Flight Engine when flying OR on a jet-flight route!
+    if (veh.jetFlightActive || (activeRoute && activeRoute.isJetFlight)) {
+      if (!veh.jetFlightActive && activeRoute && activeRoute.isJetFlight) {
+        this._engageVehicleJetFlight(vehicleKey, activeRoute.jetTrigger || 'PERMITTED', activeRoute);
+      }
+      return this._stepVehicleJetFlight(vehicleKey, veh, dt, isPlayerDriving, activeRoute, elapsed, throttle, steerIn, altIn);
     }
 
     const grip = this.terreno && this.terreno.storm
@@ -2359,7 +3080,7 @@ export class FirstPersonHouseExplorer {
     let autopilotActive = false;
     let unmannedFarTransit = false;
     let holdEmergencyBrake = false;
-    const route = (vehicleKey === 'camper' || vehicleKey === 'armor') ? this.autopilotRoutes[vehicleKey] : null;
+    const route = (vehicleKey === 'kei' || vehicleKey === 'camper' || vehicleKey === 'armor') ? this.autopilotRoutes[vehicleKey] : null;
     if (route && this.terreno && this.terreno.autopilot) {
       if (isPlayerDriving && (Math.abs(throttle) > 0.18 || Math.abs(steerIn) > 0.18)) {
         // Manual steering/throttle override cleanly hands control back to player
@@ -2527,32 +3248,32 @@ export class FirstPersonHouseExplorer {
           const onRoad = rqNow.dist < (rqNow.width || 9.5) * 0.65 + 1.5;
 
           const pickupSlowScale = route.isPickupMode && distToPlayer < 18.0 ? Math.max(0.32, (distToPlayer - 4.0) / 14.0) : 1.0;
-          const compAccelFwd = isArmor ? 5.0 : 5.2;
-          const openAccelFwd = isArmor ? 7.8 : 8.4;
-          const compMaxFwd = isArmor ? 7.2 : 7.0;
-          const openMaxFwd = isArmor ? 17.5 : 18.5;
-          const baseAccelFwd = (unmannedFarTransit ? 16.0 : (compAccelFwd + (openAccelFwd - compAccelFwd) * roadBlend)) * towMassScale;
-          const baseAccelRev = (isArmor ? 4.2 : 4.6) * towMassScale;
-          const baseMaxFwd = (unmannedFarTransit ? 36.0 : (compMaxFwd + (openMaxFwd - compMaxFwd) * roadBlend)) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
+          const compAccelFwd = isKei ? 9.5 : (isArmor ? 8.4 : 8.8);
+          const openAccelFwd = isKei ? 16.0 : (isArmor ? 13.5 : 14.5);
+          const compMaxFwd = isKei ? 14.4 : (isArmor ? 14.4 : 14.0);
+          const openMaxFwd = isKei ? 38.0 : (isArmor ? 35.0 : 37.0);
+          const baseAccelFwd = (unmannedFarTransit ? 28.0 : (compAccelFwd + (openAccelFwd - compAccelFwd) * roadBlend)) * towMassScale;
+          const baseAccelRev = (isKei ? 8.4 : (isArmor ? 7.0 : 7.6)) * towMassScale;
+          const baseMaxFwd = (unmannedFarTransit ? 72.0 : (compMaxFwd + (openMaxFwd - compMaxFwd) * roadBlend)) * (towingTrailer ? 0.90 : 1.0) * pickupSlowScale;
 
           const apexSpec = {
-            hw: (isArmor ? ARMOR_CAMPER.width : CAMPER.width) * 0.5,
-            hl: (isArmor ? ARMOR_CAMPER.length : CAMPER.length) * 0.5,
+            hw: (isArmor ? ARMOR_CAMPER.width : (isKei ? KEI.width : CAMPER.width)) * 0.5,
+            hl: (isArmor ? ARMOR_CAMPER.length : (isKei ? KEI.length : CAMPER.length)) * 0.5,
             wheelbase,
             maxSteer,
             steerRate,
             accelFwd: baseAccelFwd,
             accelRev: baseAccelRev,
             maxSpeed: baseMaxFwd,
-            minSpeed: isArmor ? 3.2 : 3.4,
-            maxStepH: isArmor ? 0.95 : 0.62,
-            maxFordDepth: isArmor ? 1.95 : 0.92,
+            minSpeed: isArmor ? 3.4 : (isKei ? 3.8 : 3.6),
+            maxStepH: isArmor ? 0.95 : (isKei ? 0.42 : 0.62),
+            maxFordDepth: isArmor ? 1.95 : (isKei ? 0.58 : 0.92),
             maxClimbSlope,
             cliffHardSlope,
             isArmor,
-            arriveDist: route.isPickupMode ? (isArmor ? 5.6 : 4.4) : (isArmor ? 5.5 : 4.5),
-            lookaheadMin: isArmor ? 13.5 : 9.5,
-            lookaheadMax: isArmor ? 32.0 : 25.0,
+            arriveDist: route.isPickupMode ? (isArmor ? 5.6 : (isKei ? 3.8 : 4.4)) : (isArmor ? 5.5 : (isKei ? 3.8 : 4.5)),
+            lookaheadMin: isArmor ? 15.0 : (isKei ? 8.5 : 11.0),
+            lookaheadMax: isArmor ? 38.0 : (isKei ? 24.0 : 30.0),
           };
 
           const providers = this._gatherApexObstacleProviders(vehicleKey, veh.pose.cx, veh.pose.cz, veh.pose.yaw);
@@ -2601,7 +3322,9 @@ export class FirstPersonHouseExplorer {
             if (wasSummon) {
               this.audio.playElevatorChime(1);
               this._notifyStatus(
-                vehicleKey === 'armor' ? '装甲RV (ARMOR-155) がK-11直下に到着しました！' : 'RV (CAMPER-75) がK-11直下に到着しました！',
+                vehicleKey === 'armor'
+                  ? '装甲RV (ARMOR-155) がK-11直下に到着しました！'
+                  : (vehicleKey === 'kei' ? '軽バン (KEI-340) がK-11直下に到着しました！' : 'RV (CAMPER-75) がK-11直下に到着しました！'),
                 'ok',
               );
             } else if (wasPickup) {
@@ -2633,14 +3356,18 @@ export class FirstPersonHouseExplorer {
       veh.steerWheelGroup.rotation.z = veh.steerAngle * 2.4;
     }
 
-    const compAccel = isKei ? 5.6 : (isArmor ? 5.0 : 5.2);
-    const openAccel = isKei ? 9.4 : (isArmor ? 7.8 : 8.4);
-    const compMax = isKei ? 7.2 : (isArmor ? 7.2 : 7.0);
-    const openMax = isKei ? 19.0 : (isArmor ? 17.5 : 18.5);
-    const accelFwd = (unmannedFarTransit ? 16.0 : (compAccel + (openAccel - compAccel) * roadBlend)) * towMassScale;
-    const accelRev = (isKei ? 5.2 : (isArmor ? 4.2 : 4.6)) * towMassScale;
-    const maxFwd = (unmannedFarTransit ? 36.0 : (compMax + (openMax - compMax) * roadBlend)) * (towingTrailer ? 0.90 : 1.0);
-    const maxRev = isKei ? 5.0 : 4.5;
+    // 2x Doubled Top Speeds for ALL protagonist ground vehicles:
+    //   KEI-340:    19.0 -> 38.0 m/s (136.8 km/h) | compound 7.2 -> 14.4 m/s
+    //   CAMPER-75:  18.5 -> 37.0 m/s (133.2 km/h) | compound 7.0 -> 14.0 m/s
+    //   ARMOR-155:  17.5 -> 35.0 m/s (126.0 km/h) | compound 7.2 -> 14.4 m/s
+    const compAccel = isKei ? 9.5 : (isArmor ? 8.4 : 8.8);
+    const openAccel = isKei ? 16.0 : (isArmor ? 13.5 : 14.5);
+    const compMax = isKei ? 14.4 : (isArmor ? 14.4 : 14.0);
+    const openMax = isKei ? 38.0 : (isArmor ? 35.0 : 37.0);
+    const accelFwd = (unmannedFarTransit ? 28.0 : (compAccel + (openAccel - compAccel) * roadBlend)) * towMassScale;
+    const accelRev = (isKei ? 8.4 : (isArmor ? 7.0 : 7.6)) * towMassScale;
+    const maxFwd = (unmannedFarTransit ? 72.0 : (compMax + (openMax - compMax) * roadBlend)) * (towingTrailer ? 0.90 : 1.0);
+    const maxRev = isKei ? 10.0 : 9.0;
 
     const tractionAccelScale = 0.42 + 0.58 * grip;
     const coastDrag = 1.4 + 2.5 * grip;
@@ -2729,7 +3456,7 @@ export class FirstPersonHouseExplorer {
 
     let rootMatrixUpdated = false;
     if (planarSpeed > 0.005 || Math.abs(veh.speed) > 0.005) {
-      const subSteps = Math.abs(veh.speed) > 20.0 ? 5 : 3;
+      const subSteps = Math.abs(veh.speed) > 28.0 ? 8 : (Math.abs(veh.speed) > 16.0 ? 5 : 3);
       const subDt = dt / subSteps;
       const wheelRad = isArmor ? ARMOR_CAMPER.wheelRadius : (isKei ? KEI.wheelRadius : CAMPER.wheelRadius);
 
@@ -2993,6 +3720,43 @@ export class FirstPersonHouseExplorer {
       }
     }
 
+    // ---- AUTO CLIFF-FAIL JET ENGINE IGNITION ("崖を登れなかったとき") ----
+    const tryingClimbCliff =
+      blockedReason === 'cliff' ||
+      (openRoad && fwdUphill > 0.12 && cliffMacroSlope > maxClimbSlope && Math.abs(veh.speed) < 2.8 && throttle > 0.16);
+    const stuckOnSteepAutopilot = Boolean(
+      autopilotActive && route && !route.isPickupMode && (
+        ((route.stuckTimer || 0) >= 3.2 && (cliffMacroSlope > maxClimbSlope * 0.80 || blockedReason === 'cliff')) ||
+        ((route.stuckTimer || 0) >= 10.5 && (route.stuckStage || 0) >= 2)
+      ),
+    );
+    if (tryingClimbCliff) {
+      veh.cliffFailTimer = (veh.cliffFailTimer || 0) + dt * (blockedReason === 'cliff' ? 2.6 : 1.45);
+    } else if (!stuckOnSteepAutopilot) {
+      veh.cliffFailTimer = Math.max(0, (veh.cliffFailTimer || 0) - dt * 1.35);
+    }
+
+    if ((veh.cliffFailTimer || 0) >= 0.78 || stuckOnSteepAutopilot) {
+      const specs = this._getVehicleJetSpecs(vehicleKey);
+      const jetCount = veh.jetCount || specs.count;
+      if (autopilotActive && route && !route.isPickupMode) {
+        this._engageVehicleJetFlight(vehicleKey, 'AUTO_CLIFF', route);
+        this._notifyStatus(`🚀 崖を登れないため ${specs.label} ジェットエンジン(${jetCount}基)点火 → 目的地まで飛行します！`, 'ok');
+        this._notifyDriveHUD();
+      } else if (isPlayerDriving && throttle > 0.30) {
+        this._engageVehicleJetFlight(vehicleKey, 'AUTO_CLIFF', null);
+        veh.jetVelY = 8.5;
+        this._notifyStatus(`🚀 崖登坂アシスト：ジェットエンジン(${jetCount}基)自動点火！`, 'ok');
+        this._notifyDriveHUD();
+      }
+    }
+
+    if (veh.updateJetVisuals) {
+      veh.jetThrust = Math.max(0, (veh.jetThrust || 0) - dt * 4.5);
+      veh.jetVtolBlend = Math.max(0, (veh.jetVtolBlend || 0) - dt * 3.5);
+      veh.updateJetVisuals(veh.jetThrust, veh.jetVtolBlend, dt, elapsed || 0, this.jetFlightPermitted);
+    }
+
     return {
       moved: emergencyMoved || Math.abs(totalMoved) > 0.0001 || Math.abs(totalDYaw) > 0.00001,
       totalDYaw,
@@ -3003,6 +3767,9 @@ export class FirstPersonHouseExplorer {
       maxFwd,
       speedKmh: Math.round(Math.hypot(veh.velX, veh.velZ) * 3.6),
       autopilotActive,
+      jetActive: Boolean(veh.jetFlightActive),
+      jetAltAgl: Math.round(veh.jetAltitudeAGL || 0),
+      jetThrust: veh.jetThrust || 0,
     };
   }
 
@@ -3376,24 +4143,38 @@ export class FirstPersonHouseExplorer {
         || Math.abs(v._pitchVel || 0) > 0.0005
         || Math.abs(v._rollVel || 0) > 0.0005
         || Math.abs(v._heaveVel || 0) > 0.001
+        || Boolean(v.jetFlightActive)
+        || (v.jetThrust || 0) > 0.01
+        || (v.jetVtolBlend || 0) > 0.01
       ),
     );
     const toStep = new Set();
     if (this.drivingVehicle && this.drivingVehicle !== 'k11') toStep.add(this.drivingVehicle);
     if (this.autopilotRoutes.camper || hasMotion(this.house.camper)) toStep.add('camper');
     if (this.autopilotRoutes.armor || hasMotion(this.house.armorCamper)) toStep.add('armor');
-    if (hasMotion(this.house.kei)) toStep.add('kei');
+    if (this.autopilotRoutes.kei || hasMotion(this.house.kei)) toStep.add('kei');
 
     let playerDriveResult = null;
     const stepResults = { k11: k11Res };
     for (const key of toStep) {
       const isDriven = this.drivingVehicle === key;
-      const res = this._stepVehiclePhysics(key, dt, isDriven);
+      const res = this._stepVehiclePhysics(key, dt, isDriven, elapsed);
       stepResults[key] = res;
       if (isDriven) playerDriveResult = res;
     }
 
+    // Keep standby jet accent band glow synced even when vehicles are parked
+    for (const k of ['kei', 'camper', 'armor']) {
+      if (!toStep.has(k)) {
+        const vObj = this._getVehicleObj(k);
+        if (vObj && vObj.updateJetVisuals) {
+          vObj.updateJetVisuals(0, 0, dt, elapsed, this.jetFlightPermitted);
+        }
+      }
+    }
+
     let riderAutoEngineOn = false;
+    let activeJetAudioVeh = null;
     // Apply EXACT 6-DOF rigid-body platform coupling to walking/standing rider inside a moving camper, armor, container, kei, OR flying Airship K-11!
     if (riderKey && riderLocal3D && prevRiderPose) {
       const sp = getVehicleSpec(riderKey);
@@ -3446,13 +4227,13 @@ export class FirstPersonHouseExplorer {
         const onBridge = Boolean(bHit && bHit.onBridge);
         const onRoad = onBridge || (rq ? rq.dist < (rq.width || 8.0) * 0.65 : false);
         let waterDepth = 0;
-        if (!onBridge && this.terreno) {
+        if (!onBridge && !veh.jetFlightActive && this.terreno) {
           const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(cx, cz) : this.terreno.getHeightAt(cx, cz);
           waterDepth = _evalRiverChannelDepth(cx, cz, terrY);
         }
-        if (bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
+        if (!veh.jetFlightActive && bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
           this._prevBridgeJointTime = elapsed;
-          this.audio.playBridgeJoint(Math.min(1, Math.abs(veh.speed || 0) / 22.0));
+          this.audio.playBridgeJoint(Math.min(1, Math.abs(veh.speed || 0) / 36.0));
         }
         return { onBridge, onRoad, waterDepth, slipSpeed: Math.abs(veh.slipSpeed || 0) };
       };
@@ -3463,10 +4244,15 @@ export class FirstPersonHouseExplorer {
           Math.min(1, (k11.groundSpeedKmh || 0) / 250.0),
           { climbRate: k11.velY || 0, altitudeAgl: k11.altitudeAGL || 0 },
         );
-      } else if (coupledDriverKey && this.autopilotRoutes[coupledDriverKey]) {
+      } else if (coupledDriverKey && (this.autopilotRoutes[coupledDriverKey] || this._getVehicleObj(coupledDriverKey)?.jetFlightActive)) {
         const rv = this._getVehicleObj(coupledDriverKey);
-        this.audio.updateEngine(true, Math.abs(rv.speed || 0) / 16.0, coupledDriverKey === 'armor' ? 'armor' : 'diesel', sampleVehAudio(rv));
-        riderAutoEngineOn = true;
+        if (rv?.jetFlightActive) {
+          activeJetAudioVeh = rv;
+        } else if (rv) {
+          const prof = coupledDriverKey === 'armor' ? 'armor' : (coupledDriverKey === 'kei' ? 'kei' : 'diesel');
+          this.audio.updateEngine(true, Math.abs(rv.speed || 0) / 36.0, prof, sampleVehAudio(rv));
+          riderAutoEngineOn = true;
+        }
       }
     }
     if (!riderAutoEngineOn && this._prevRiderAutoEngine && !this.drivingVehicle) {
@@ -3515,62 +4301,68 @@ export class FirstPersonHouseExplorer {
     } else if (this.drivingVehicle && playerDriveResult) {
       const key = this.drivingVehicle;
       const veh = this._getVehicleObj(key);
+      const specs = this._getVehicleJetSpecs(key);
+      const isJetFlying = Boolean(veh.jetFlightActive);
+      if (isJetFlying) activeJetAudioVeh = veh;
+
       if (Math.abs(playerDriveResult.totalDYaw) > 0.00001) {
         this.yaw += playerDriveResult.totalDYaw;
       }
       const cx = veh.pose.cx, cz = veh.pose.cz;
-      const bHit = this.terreno?.queryBridgeAt ? this.terreno.queryBridgeAt(cx, cz, 0.0) : null;
-      const rq = this.terreno?.geomorph?.roadIndex ? this.terreno.geomorph.roadIndex.queryDist(cx, cz) : null;
+      const bHit = !isJetFlying && this.terreno?.queryBridgeAt ? this.terreno.queryBridgeAt(cx, cz, 0.0) : null;
+      const rq = !isJetFlying && this.terreno?.geomorph?.roadIndex ? this.terreno.geomorph.roadIndex.queryDist(cx, cz) : null;
       const onBridge = Boolean(bHit && bHit.onBridge);
       const onRoad = onBridge || (rq ? rq.dist < (rq.width || 8.0) * 0.65 : false);
       let waterDepth = 0;
-      if (!onBridge && this.terreno) {
+      if (!isJetFlying && !onBridge && this.terreno) {
         const terrY = this.terreno.getTerrainHeightAt ? this.terreno.getTerrainHeightAt(cx, cz) : this.terreno.getHeightAt(cx, cz);
         waterDepth = _evalRiverChannelDepth(cx, cz, terrY);
       }
-      if (bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
+      if (!isJetFlying && bHit && bHit.nearJoint && Math.abs(veh.speed || 0) > 2.2 && (elapsed - this._prevBridgeJointTime) > 0.36) {
         this._prevBridgeJointTime = elapsed;
-        this.audio.playBridgeJoint(Math.min(1, Math.abs(veh.speed || 0) / 22.0));
+        this.audio.playBridgeJoint(Math.min(1, Math.abs(veh.speed || 0) / 36.0));
       }
-      const surfOpts = { onBridge, onRoad, waterDepth, slipSpeed: Math.abs(veh.slipSpeed || 0) };
+      const surfOpts = { onBridge, onRoad, waterDepth, slipSpeed: isJetFlying ? 0 : Math.abs(veh.slipSpeed || 0) };
       const spdKmh = Math.abs(playerDriveResult.speedKmh || 0);
-      const safeMaxFwd = Math.max(1, playerDriveResult.maxFwd || 16);
+      const safeMaxFwd = Math.max(1, playerDriveResult.maxFwd || 36);
       const spdNorm = Math.min(1.1, Math.abs(veh.speed || 0) / safeMaxFwd);
       const engProf = key === 'kei' ? 'kei' : (key === 'armor' ? 'armor' : 'diesel');
 
-      // V4 Realistic Drivetrain & Road Foley: gear shifts, air brakes, wipers, gravel pings, water surge, turbo, blinker!
-      const gearIdx = spdKmh < 18 ? 1 : (spdKmh < 38 ? 2 : (spdKmh < 64 ? 3 : 4));
-      if (this._prevVehGear && gearIdx !== this._prevVehGear && elapsed - (this._prevGearShiftT || 0) > 0.95) {
-        this._prevGearShiftT = elapsed;
-        if (this.audio.playGearShift) this.audio.playGearShift(gearIdx > this._prevVehGear, engProf);
-      }
-      this._prevVehGear = gearIdx;
+      if (!isJetFlying) {
+        // V4 Realistic Drivetrain & Road Foley (scaled for 2x max vehicle speeds!)
+        const gearIdx = spdKmh < 28 ? 1 : (spdKmh < 58 ? 2 : (spdKmh < 96 ? 3 : 4));
+        if (this._prevVehGear && gearIdx !== this._prevVehGear && elapsed - (this._prevGearShiftT || 0) > 0.95) {
+          this._prevGearShiftT = elapsed;
+          if (this.audio.playGearShift) this.audio.playGearShift(gearIdx > this._prevVehGear, engProf);
+        }
+        this._prevVehGear = gearIdx;
 
-      const prevSpd = this._prevVehSpdKmh || 0;
-      if ((key === 'armor' || key === 'camper') && prevSpd > 14 && spdKmh < 3.5 && elapsed - (this._prevAirBrakeT || 0) > 2.2) {
-        this._prevAirBrakeT = elapsed;
-        if (this.audio.playAirBrakeHiss) this.audio.playAirBrakeHiss(key === 'armor' ? 1.0 : 0.72);
-      }
-      this._prevVehSpdKmh = spdKmh;
+        const prevSpd = this._prevVehSpdKmh || 0;
+        if ((key === 'armor' || key === 'camper') && prevSpd > 22 && spdKmh < 4.5 && elapsed - (this._prevAirBrakeT || 0) > 2.2) {
+          this._prevAirBrakeT = elapsed;
+          if (this.audio.playAirBrakeHiss) this.audio.playAirBrakeHiss(key === 'armor' ? 1.0 : 0.72);
+        }
+        this._prevVehSpdKmh = spdKmh;
 
-      if (!onBridge && spdKmh > 14 && (!onRoad || (rq && rq.width < 9.0)) && elapsed - (this._prevGravelT || 0) > 0.85) {
-        this._prevGravelT = elapsed;
-        if (this.audio.playGravelUndercarriage) this.audio.playGravelUndercarriage(spdNorm);
-      }
-      if (waterDepth > 0.10 && spdKmh > 6 && elapsed - (this._prevFordT || 0) > 1.1) {
-        this._prevFordT = elapsed;
-        if (this.audio.playWaterFordSurge) this.audio.playWaterFordSurge(spdNorm, waterDepth);
-      }
-      if ((key === 'armor' || key === 'camper') && (playerDriveResult.cliffMacroSlope || 0) > 0.18 && spdKmh > 12 && elapsed - (this._prevTurboT || 0) > 3.6) {
-        this._prevTurboT = elapsed;
-        if (this.audio.playTurboSpool) this.audio.playTurboSpool(0.75);
+        if (!onBridge && spdKmh > 18 && (!onRoad || (rq && rq.width < 9.0)) && elapsed - (this._prevGravelT || 0) > 0.85) {
+          this._prevGravelT = elapsed;
+          if (this.audio.playGravelUndercarriage) this.audio.playGravelUndercarriage(spdNorm);
+        }
+        if (waterDepth > 0.10 && spdKmh > 6 && elapsed - (this._prevFordT || 0) > 1.1) {
+          this._prevFordT = elapsed;
+          if (this.audio.playWaterFordSurge) this.audio.playWaterFordSurge(spdNorm, waterDepth);
+        }
+        if ((key === 'armor' || key === 'camper') && (playerDriveResult.cliffMacroSlope || 0) > 0.18 && spdKmh > 14 && elapsed - (this._prevTurboT || 0) > 3.6) {
+          this._prevTurboT = elapsed;
+          if (this.audio.playTurboSpool) this.audio.playTurboSpool(0.75);
+        }
       }
       const stormWet = this.terreno?.storm ? this.terreno.storm.getIntensity() : 0;
       if (stormWet > 0.22 && elapsed - (this._prevWiperT || 0) > Math.max(1.35, 2.8 - stormWet * 1.4)) {
         this._prevWiperT = elapsed;
         if (this.audio.playWiperSweep) this.audio.playWiperSweep(stormWet);
       }
-      if (this.autopilotRoutes[key] && Math.abs(playerDriveResult.totalDYaw || 0) > 0.014 && elapsed - (this._prevBlinkerT || 0) > 0.42) {
+      if (!isJetFlying && this.autopilotRoutes[key] && Math.abs(playerDriveResult.totalDYaw || 0) > 0.014 && elapsed - (this._prevBlinkerT || 0) > 0.42) {
         this._prevBlinkerT = elapsed;
         this._blinkerPhase = !this._blinkerPhase;
         if (this.audio.playTurnSignalClick) this.audio.playTurnSignalClick(this._blinkerPhase);
@@ -3581,26 +4373,26 @@ export class FirstPersonHouseExplorer {
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.04 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'kei', surfOpts);
+        this.audio.updateEngine(!isJetFlying, Math.abs(veh.speed) / safeMaxFwd, 'kei', surfOpts);
       } else if (key === 'armor') {
         const seatW = vehicleLocalToWorld3D(veh.pose, ARMOR_CAMPER.width, ARMOR_CAMPER.length, ARMOR_CAMPER.driverSeatLocal.x, ARMOR_CAMPER.floorWorldY, 1.06);
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.54 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'armor', surfOpts);
+        this.audio.updateEngine(!isJetFlying, Math.abs(veh.speed) / safeMaxFwd, 'armor', surfOpts);
       } else {
         const seatW = vehicleLocalToWorld3D(veh.pose, CAMPER.width, CAMPER.length, 0.72, CAMPER.floor1WorldY, 0.68);
         this.playerPos.set(seatW.x, 0, seatW.z);
         this.floorY = seatW.y;
         this.eyeHeight += (1.44 - this.eyeHeight) * Math.min(1, dt * 10);
-        this.audio.updateEngine(true, Math.abs(veh.speed) / safeMaxFwd, 'diesel', surfOpts);
+        this.audio.updateEngine(!isJetFlying, Math.abs(veh.speed) / safeMaxFwd, 'diesel', surfOpts);
       }
       this.bobAmount *= Math.exp(-10.0 * dt);
 
       if (this.callbacks.onDriveChange) {
         this.callbacks.onDriveChange(true, {
           vehicle: key,
-          badge: key === 'kei' ? 'KEI-340 660cc' : (key === 'armor' ? 'ARMOR-155 8×8' : 'CAMPER-75 6×6'),
+          badge: key === 'kei' ? 'KEI-340 2×JET' : (key === 'armor' ? 'ARMOR-155 6×JET' : 'CAMPER-75 4×JET'),
           speedKmh: playerDriveResult.speedKmh,
           headlightsOn: veh.headlightsOn,
           colliding: playerDriveResult.blocked || this.vehicleBlockedTimer > 0,
@@ -3608,9 +4400,40 @@ export class FirstPersonHouseExplorer {
           grip: Math.round(playerDriveResult.grip * 100) / 100,
           slipMs: Math.round(Math.abs(veh.slipSpeed) * 100) / 100,
           autopilotActive: Boolean(this.autopilotRoutes[key]),
-          canAutopilot: key === 'camper' || key === 'armor',
+          canAutopilot: true,
+          jetPermitted: Boolean(this.jetFlightPermitted),
+          jetActive: isJetFlying,
+          jetCount: veh.jetCount || specs.count,
+          jetMode: veh.jetMode || 'OFF',
+          jetAltAgl: Math.round(veh.jetAltitudeAGL || 0),
           camMode: this.driveCamMode,
         });
+      }
+    }
+
+    // Continuous 3D Jet Turbine & Afterburner Audio (also hears nearby flying vehicle up to 90m!)
+    if (!activeJetAudioVeh) {
+      let bestDist = 90.0;
+      for (const k of ['kei', 'camper', 'armor']) {
+        const vObj = this._getVehicleObj(k);
+        if (vObj && vObj.jetFlightActive && (vObj.jetThrust || 0) > 0.05) {
+          const d = Math.hypot(vObj.pose.cx - this.playerPos.x, vObj.pose.cz - this.playerPos.z);
+          if (d < bestDist) { bestDist = d; activeJetAudioVeh = vObj; }
+        }
+      }
+    }
+    if (this.audio && this.audio.updateVehicleJet) {
+      if (activeJetAudioVeh) {
+        const dist = Math.hypot(activeJetAudioVeh.pose.cx - this.playerPos.x, activeJetAudioVeh.pose.cz - this.playerPos.z);
+        const distAtten = dist < 12 ? 1.0 : Math.max(0.15, 1.0 - (dist - 12) / 85.0);
+        this.audio.updateVehicleJet(
+          true,
+          (activeJetAudioVeh.jetThrust || 0.4) * distAtten,
+          activeJetAudioVeh.jetCount || 2,
+          { climbRate: activeJetAudioVeh.jetVelY || 0, altitudeAgl: activeJetAudioVeh.jetAltitudeAGL || 0 },
+        );
+      } else {
+        this.audio.updateVehicleJet(false, 0);
       }
     }
   }
@@ -3874,6 +4697,7 @@ export class FirstPersonHouseExplorer {
       this.keys.clear();
       this.isDragging = false;
       this.k11ClimbInput = 0;
+      this.vehJetClimbInput = 0;
       this.setVirtualMove(0, 0, false);
     });
 
@@ -3911,6 +4735,7 @@ export class FirstPersonHouseExplorer {
     this.keys.clear();
     this.isDragging = false;
     this.k11ClimbInput = 0;
+    this.vehJetClimbInput = 0;
     if (typeof document !== 'undefined' && document.pointerLockElement === this.renderer?.domElement && document.exitPointerLock) {
       try { document.exitPointerLock(); } catch (_) {}
     }
@@ -6042,7 +6867,7 @@ export class FirstPersonHouseExplorer {
 
     let anyDoorAnimating = false;
     const doorOpenMap = {};
-    const anyAutopilotActive = Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
+    const anyAutopilotActive = Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
     for (const d of this.house.interactiveDoors) {
       doorOpenMap[d.id] = d.progress > 0.12;
       const target = d.isOpen ? 1 : 0;
@@ -6284,6 +7109,28 @@ export class FirstPersonHouseExplorer {
       }
 
       this.terreno.update(this.camera.position, elapsed, flashState, rps);
+
+      // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (zero-GC obstacle context)
+      if (this.npcSystem && !deepSub) {
+        const nctx = this._npcWorldCtx;
+        nctx.playerX = this.playerPos.x;
+        nctx.playerZ = this.playerPos.z;
+        const obs = nctx.obstacles;
+        // [0] Player (only active on ground floor outdoors)
+        obs[0].x = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.x : 1e9;
+        obs[0].z = this.currentFloor > 0 && !rps.inVehicle ? this.playerPos.z : 1e9;
+        obs[0].speed = Math.hypot(this.playerVel.x, this.playerVel.z);
+        // [1..4] Camper, Armor, Container, Kei
+        const cp = this.house.camper?.pose;
+        obs[1].x = cp ? cp.cx : 1e9; obs[1].z = cp ? cp.cz : 1e9; obs[1].speed = Math.abs(this.house.camper?.speed || 0);
+        const ap = this.house.armorCamper?.pose;
+        obs[2].x = ap ? ap.cx : 1e9; obs[2].z = ap ? ap.cz : 1e9; obs[2].speed = Math.abs(this.house.armorCamper?.speed || 0);
+        const tp = this.house.towContainer?.pose;
+        obs[3].x = tp ? tp.cx : 1e9; obs[3].z = tp ? tp.cz : 1e9; obs[3].speed = this.house.towContainer?.hitched ? obs[2].speed : 0;
+        const kp = this.house.kei?.pose;
+        obs[4].x = kp ? kp.cx : 1e9; obs[4].z = kp ? kp.cz : 1e9; obs[4].speed = Math.abs(this.house.kei?.speed || 0);
+        this.npcSystem.update(dt, elapsed, nctx);
+      }
 
       const tod = this.terreno.getTimeOfDay();
       const stormInt = this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
@@ -6540,9 +7387,9 @@ export class FirstPersonHouseExplorer {
     let inNaturalSpa = false;
     if (lfAtPlayer && isFullyOutdoors && !deepSub) {
       const k = lfAtPlayer.landform.kind;
-      if ((k === 'cave_grotto' || k === 'spring_sapping_alcove') && lfAtPlayer.dist < 42) {
+      if ((k === 'cave_grotto' || k === 'spring_sapping_alcove' || k === 'tafoni_honeycomb_bluff' || k === 'stone_forest_shilin_karst') && lfAtPlayer.dist < 42) {
         acousticZone = 'silo_cavern';
-      } else if ((k === 'travertine_onsen' || k === 'fumarole_sulfur_basin') && lfAtPlayer.dist < 85) {
+      } else if ((k === 'travertine_onsen' || k === 'fumarole_sulfur_basin' || k === 'hornito_spatter_rampart' || k === 'sinter_geyser_mound' || k === 'geothermal_boiling_spring_field') && lfAtPlayer.dist < 85) {
         inNaturalSpa = true;
       }
     }
@@ -6995,8 +7842,8 @@ export class FirstPersonHouseExplorer {
         }
 
         const storm = this.terreno ? this.terreno.storm : null;
-        const activeRoute = this.autopilotRoutes[this.selectedAutopilotVehicle] || this.autopilotRoutes.k11 || this.autopilotRoutes.camper || this.autopilotRoutes.armor;
-        const hasAnyAuto = Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
+        const activeRoute = this.autopilotRoutes[this.selectedAutopilotVehicle] || this.autopilotRoutes.k11 || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.kei;
+        const hasAnyAuto = Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
         this.callbacks.onPoseUpdate({
           x: this.playerPos.x,
           z: this.playerPos.z,
@@ -7020,7 +7867,14 @@ export class FirstPersonHouseExplorer {
           floodRise: storm ? storm.getFloodRise() : 0,
           activeLandslides: storm ? storm.landslides.filter((l) => l.progress > 0.25) : [],
           selectedAutopilotVehicle: this.selectedAutopilotVehicle,
+          jetFlightPermitted: Boolean(this.jetFlightPermitted),
+          vehJetActive: {
+            kei: Boolean(this.house.kei?.jetFlightActive),
+            camper: Boolean(this.house.camper?.jetFlightActive),
+            armor: Boolean(this.house.armorCamper?.jetFlightActive),
+          },
           autopilotRoutes: {
+            kei: this.autopilotRoutes.kei ? this.autopilotRoutes.kei.points : null,
             camper: this.autopilotRoutes.camper ? this.autopilotRoutes.camper.points : null,
             armor: this.autopilotRoutes.armor ? this.autopilotRoutes.armor.points : null,
             k11: this.autopilotRoutes.k11 ? this.autopilotRoutes.k11.points : null,
@@ -7029,6 +7883,7 @@ export class FirstPersonHouseExplorer {
           autopilotRoute: activeRoute ? activeRoute.points : null,
           autopilotTargetId: activeRoute ? activeRoute.targetId : null,
           weatherState: this.terreno?.weather ? this.terreno.weather.getState(this.floorY) : null,
+          npcs: this.npcSystem ? this.npcSystem.getNpcMapData() : [],
         });
       }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   TERRENO_WORLD,
   TERRENO_LANDMARKS,
+  WORLD_STOCK_LOCATIONS,
   ATMOSPHERE_PRESETS,
   evalMainRiver,
 } from './terrenoConfig.js';
@@ -270,6 +271,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
         totalProcesses: geomorph.landforms.length,
         activeProcessCount: geomorph.geologyState?.activeProcessCount || 0,
         multiOccurrenceFeatures: geomorph.emergentFeatures?.length || 0,
+        curatedWorldLocations: WORLD_STOCK_LOCATIONS.length,
       },
       subterranean: subterranean.getStats ? subterranean.getStats() : null,
       weather: weather.getState(0),
@@ -288,6 +290,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     root,
     world: TERRENO_WORLD,
     landmarks: TERRENO_LANDMARKS,
+    worldStockLocations: WORLD_STOCK_LOCATIONS,
     landforms: naturalLocations.locations,
     emergentFeatures: geomorph.emergentFeatures,
     geologyState: geomorph.geologyState,

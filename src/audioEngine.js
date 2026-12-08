@@ -1130,9 +1130,10 @@ export class SpatialForestAudio {
     const t = this.ctx.currentTime;
     const sprint = Boolean(o.sprint);
     const crouch = Boolean(o.crouch);
-    const velScale = crouch ? 0.56 : (sprint ? 1.32 : 1.0);
+    const gainScale = Number.isFinite(o.gainScale) ? clamp(o.gainScale, 0.04, 1.5) : 1.0;
+    const velScale = (crouch ? 0.56 : (sprint ? 1.32 : 1.0)) * gainScale;
     this._footParity = -this._footParity;
-    const pan = this._footParity * 0.14;
+    const pan = Number.isFinite(o.pan) ? clamp(o.pan, -0.92, 0.92) : (this._footParity * 0.14);
     const pitchJitter = randRange(0.90, 1.12);
 
     if (surface === 'water') {
@@ -2733,6 +2734,106 @@ export class SpatialForestAudio {
     this.airNodes.turb.frequency.setTargetAtTime(this._safeFreq(200 + s * 420 + climbBoost * 85), t, 0.10);
     this.airNodes.slipG.gain.setTargetAtTime(on ? (s * s * 0.11) : 0.0, t, 0.14);
     this.airNodes.slipF.frequency.setTargetAtTime(this._safeFreq(340 + s * 960), t, 0.14);
+  }
+
+  playJetIgnition(engineCount = 2) {
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const nScale = clamp(0.75 + (engineCount || 2) * 0.10, 0.85, 1.35);
+
+    // 1. Afterburner ignition boom (deep filtered noise burst)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownBuf || this.pinkBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(this._safeFreq(620), t);
+    lp.frequency.exponentialRampToValueAtTime(this._safeFreq(140), t + 0.72);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.24 * nScale, t + 0.055);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.78);
+    src.connect(lp); lp.connect(g);
+    this._connectAndTrack(src, g, [src, lp, g], 0, 0.32, 'valley');
+    this._startBufferSafe(src, src.buffer, t, 0.82);
+
+    // 2. Spool-up turbine whine sweep
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    const baseHz = engineCount >= 6 ? 190 : (engineCount >= 4 ? 245 : 310);
+    osc.frequency.setValueAtTime(this._safeFreq(baseHz), t);
+    osc.frequency.exponentialRampToValueAtTime(this._safeFreq(baseHz * 3.1), t + 0.65);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(this._safeFreq(baseHz * 2.0), t);
+    bp.Q.value = 2.6;
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(0.055 * nScale, t + 0.12);
+    og.gain.exponentialRampToValueAtTime(0.0006, t + 0.75);
+    osc.connect(bp); bp.connect(og);
+    this._connectAndTrack(osc, og, [osc, bp, og], 0, 0.24, 'valley');
+    osc.start(t);
+    osc.stop(t + 0.78);
+  }
+
+  updateVehicleJet(active, thrustNorm = 0, engineCount = 2, opts = {}) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isActive = Boolean(active);
+    if (!this.vehJetNodes) {
+      if (!isActive) return;
+      // Continuous jet roar (filtered broadband exhaust)
+      const roarSrc = this.ctx.createBufferSource();
+      roarSrc.buffer = this.pinkBuf;
+      roarSrc.loop = true;
+      const roarFilt = this.ctx.createBiquadFilter();
+      roarFilt.type = 'bandpass';
+      roarFilt.frequency.value = this._safeFreq(380);
+      roarFilt.Q.value = 0.55;
+      const roarG = this.ctx.createGain();
+      roarG.gain.value = 0.0;
+      roarSrc.connect(roarFilt); roarFilt.connect(roarG); roarG.connect(this.vehicleBus);
+      roarSrc.start(0, 0.4);
+
+      // Sub-bass afterburner rumble
+      const subSrc = this.ctx.createBufferSource();
+      subSrc.buffer = this.brownBuf || this.pinkBuf;
+      subSrc.loop = true;
+      const subFilt = this.ctx.createBiquadFilter();
+      subFilt.type = 'lowpass';
+      subFilt.frequency.value = this._safeFreq(145);
+      const subG = this.ctx.createGain();
+      subG.gain.value = 0.0;
+      subSrc.connect(subFilt); subFilt.connect(subG); subG.connect(this.vehicleBus);
+      subSrc.start(0, 1.2);
+
+      // High-RPM turbofan turbine whine
+      const whineOsc = this.ctx.createOscillator();
+      whineOsc.type = 'sine';
+      whineOsc.frequency.value = 640;
+      const whineG = this.ctx.createGain();
+      whineG.gain.value = 0.0;
+      whineOsc.connect(whineG); whineG.connect(this.vehicleBus);
+      whineOsc.start();
+
+      this._trackLoop(roarSrc, roarFilt, roarG);
+      this._trackLoop(subSrc, subFilt, subG);
+      this._trackLoop(whineOsc, whineG);
+      this.vehJetNodes = { roarSrc, roarFilt, roarG, subSrc, subFilt, subG, whineOsc, whineG };
+    }
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const t = this.ctx.currentTime;
+    const on = isActive && !this.muted;
+    const th = clamp(thrustNorm, 0, 1.2);
+    const nScale = clamp(0.78 + (engineCount || 2) * 0.075, 0.85, 1.25);
+    const climbBoost = clamp(Math.abs(finiteOr(o.climbRate, 0)) / 16.0, 0, 1);
+    const baseWhine = engineCount >= 6 ? 420 : (engineCount >= 4 ? 540 : 680);
+
+    this.vehJetNodes.roarG.gain.setTargetAtTime(on ? (0.045 + th * 0.115 + climbBoost * 0.025) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.roarFilt.frequency.setTargetAtTime(this._safeFreq(260 + th * 680 + climbBoost * 160), t, 0.10);
+    this.vehJetNodes.subG.gain.setTargetAtTime(on ? (0.055 + th * 0.13) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.subFilt.frequency.setTargetAtTime(this._safeFreq(105 + th * 120), t, 0.10);
+    this.vehJetNodes.whineG.gain.setTargetAtTime(on ? (0.008 + th * 0.020) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.whineOsc.frequency.setTargetAtTime(this._safeFreq(baseWhine + th * 620 + climbBoost * 120), t, 0.09);
   }
 
   // =========================================================================

@@ -24,6 +24,7 @@ const toggleSm11s = document.getElementById('toggle-sm11s');
 const selectWeather = document.getElementById('select-weather');
 const weatherMetaEl = document.getElementById('weather-meta');
 const toggleAutoWeather = document.getElementById('toggle-auto-weather');
+const toggleJetFlight = document.getElementById('toggle-jet-flight');
 const toggleStorm = document.getElementById('toggle-storm');
 const toggleLight = document.getElementById('toggle-light');
 const toggleAudio = document.getElementById('toggle-audio');
@@ -37,6 +38,11 @@ const apexAiBadgeEl = document.getElementById('apex-ai-badge');
 const btnAiImport = document.getElementById('btn-ai-import');
 const btnAiReset = document.getElementById('btn-ai-reset');
 const inputAiWeights = document.getElementById('input-ai-weights');
+const npcAiMetaEl = document.getElementById('npc-ai-meta');
+const npcAiBadgeEl = document.getElementById('npc-ai-badge');
+const btnNpcAiImport = document.getElementById('btn-npc-ai-import');
+const btnNpcAiReset = document.getElementById('btn-npc-ai-reset');
+const inputNpcAiWeights = document.getElementById('input-npc-ai-weights');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -57,6 +63,13 @@ const btnK11Silo = document.getElementById('btn-k11-silo');
 const btnK11Refuel = document.getElementById('btn-k11-refuel');
 const btnK11CallRv = document.getElementById('btn-k11-call-rv');
 const btnK11CallArmor = document.getElementById('btn-k11-call-armor');
+const vehJetControls = document.getElementById('veh-jet-controls');
+const btnDriveJetPerm = document.getElementById('btn-drive-jet-perm');
+const vehJetFlightPad = document.getElementById('veh-jet-flight-pad');
+const vehJetCountValEl = document.getElementById('veh-jet-count-val');
+const vehJetAltValEl = document.getElementById('veh-jet-alt-val');
+const btnVehJetUp = document.getElementById('btn-veh-jet-up');
+const btnVehJetDown = document.getElementById('btn-veh-jet-down');
 const autopilotStopChip = document.getElementById('autopilot-stop-chip');
 const autopilotStopLabel = document.getElementById('autopilot-stop-label');
 
@@ -77,7 +90,7 @@ let settingsVisible = false;
 let perfVisible = false;
 let isDriving = false;
 let hasActiveAutopilot = false;
-let selectedAutopilotVehicle = 'camper'; // 'camper' | 'armor' | 'k11'
+let selectedAutopilotVehicle = 'camper'; // 'kei' | 'camper' | 'armor' | 'k11'
 let terrenoMap2d = null;
 let toastTimer = null;
 let lastPose = { floor: HOUSE.spawnFloor, sheetIndex: 4, floorCode: '1F', x: 1.62, z: 6.25, yaw: Math.PI, todId: 'day', dx: 0, dz: 1 };
@@ -99,8 +112,13 @@ function releaseClimbHold() {
   }
   if (btnK11Up) btnK11Up.classList.remove('active');
   if (btnK11Down) btnK11Down.classList.remove('active');
+  if (btnVehJetUp) btnVehJetUp.classList.remove('active');
+  if (btnVehJetDown) btnVehJetDown.classList.remove('active');
   if (explorer && typeof explorer.setK11ClimbInput === 'function') {
     explorer.setK11ClimbInput(0);
+  }
+  if (explorer && typeof explorer.setVehicleJetClimbInput === 'function') {
+    explorer.setVehicleJetClimbInput(0);
   }
 }
 
@@ -150,7 +168,7 @@ function showStatusToast(message, kind = 'info') {
 }
 
 function setSelectedAutopilotVehicle(v) {
-  selectedAutopilotVehicle = (v === 'armor' || v === 'k11') ? v : 'camper';
+  selectedAutopilotVehicle = (v === 'kei' || v === 'armor' || v === 'k11') ? v : 'camper';
   if (explorer && explorer.setSelectedAutopilotVehicle) {
     explorer.setSelectedAutopilotVehicle(selectedAutopilotVehicle);
   }
@@ -282,6 +300,10 @@ function ensureMap2D() {
       playUi('ui_toggle');
       setSelectedAutopilotVehicle(vehKey);
     },
+    onToggleJetFlight: (enabled) => {
+      playUi('ui_toggle');
+      applyJetFlight(enabled, false);
+    },
     onSelectDynamicTarget: (kind, vehKey) => {
       if (!explorer || !kind) return;
       playUi('waypoint_set');
@@ -294,10 +316,10 @@ function ensureMap2D() {
       const key = vehKey || selectedAutopilotVehicle;
       explorer.startCamperAutopilotTo(key, wx, wz, 'custom');
     },
-    onCancelAutopilot: () => {
+    onCancelAutopilot: (vehKey) => {
       if (!explorer) return;
       playUi('ui_toggle');
-      explorer.cancelAutopilot();
+      explorer.cancelAutopilot(vehKey || null);
       if (terrenoMap2d && lastPose) requestAnimationFrame(() => terrenoMap2d.render(lastPose));
     },
     onZoomTick: (zoomIn) => {
@@ -306,6 +328,9 @@ function ensureMap2D() {
   });
   terrenoMap2d.mount(terreno2dPanel);
   terrenoMap2d.setSelectedVehicle(selectedAutopilotVehicle);
+  if (terrenoMap2d.setJetPermitted && explorer && typeof explorer.isJetFlightPermitted === 'function') {
+    terrenoMap2d.setJetPermitted(explorer.isJetFlightPermitted());
+  }
   return terrenoMap2d;
 }
 
@@ -368,6 +393,8 @@ function toggleMap(force = null) {
         setSelectedAutopilotVehicle('k11');
       } else if (explorer.drivingVehicle === 'armor' || explorer.activeBuilding === 'armor') {
         setSelectedAutopilotVehicle('armor');
+      } else if (explorer.drivingVehicle === 'kei' || explorer.activeBuilding === 'kei') {
+        setSelectedAutopilotVehicle('kei');
       } else if (explorer.drivingVehicle === 'camper' || explorer.activeBuilding === 'camper') {
         setSelectedAutopilotVehicle('camper');
       }
@@ -432,7 +459,8 @@ function updateDriveHUD(driving, state = {}) {
   isDriving = Boolean(driving);
   hasActiveAutopilot = Boolean(state.autopilotActive);
   const isK11 = isDriving && state.vehicle === 'k11';
-  if (!isK11 && activeClimbPointerId !== null) {
+  const isGroundCar = isDriving && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor');
+  if (!isK11 && !isGroundCar && activeClimbPointerId !== null) {
     releaseClimbHold();
   }
   if (!mapVisible) {
@@ -443,6 +471,7 @@ function updateDriveHUD(driving, state = {}) {
     }
   }
   if (k11FlightControls) k11FlightControls.classList.toggle('hidden', !isK11);
+  if (vehJetControls) vehJetControls.classList.toggle('hidden', !isGroundCar);
   if (btnDriveExitSettings) btnDriveExitSettings.classList.toggle('hidden', !isDriving);
   if (isDriving) {
     if (driveSpeedValEl) driveSpeedValEl.textContent = String(state.speedKmh ?? 0);
@@ -455,9 +484,21 @@ function updateDriveHUD(driving, state = {}) {
       if (k11WindValEl) k11WindValEl.textContent = String(state.windKmh ?? 0);
       if (btnK11Silo) btnK11Silo.classList.toggle('hidden', !state.nearSilo);
       if (btnK11Refuel) btnK11Refuel.classList.toggle('hidden', !state.canRefuel);
+    } else if (isGroundCar) {
+      const jetPerm = Boolean(state.jetPermitted);
+      const jetAct = Boolean(state.jetActive);
+      if (btnDriveJetPerm) {
+        btnDriveJetPerm.classList.toggle('active', jetPerm || jetAct);
+        btnDriveJetPerm.textContent = jetAct ? '✈ ジェット飛行中' : (jetPerm ? '✈ ジェット許可ON' : '✈ ジェット許可');
+      }
+      if (vehJetFlightPad) {
+        vehJetFlightPad.classList.toggle('hidden', !jetPerm && !jetAct);
+      }
+      if (vehJetCountValEl) vehJetCountValEl.textContent = String(state.jetCount ?? (state.vehicle === 'armor' ? 6 : (state.vehicle === 'kei' ? 2 : 4)));
+      if (vehJetAltValEl) vehJetAltValEl.textContent = String(state.jetAltAgl ?? 0);
     }
     if (btnDriveAuto) {
-      const canAuto = state.canAutopilot !== false && (state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
+      const canAuto = state.canAutopilot !== false && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
       btnDriveAuto.classList.toggle('hidden', !canAuto);
       btnDriveAuto.classList.toggle('active', Boolean(state.autopilotActive));
       btnDriveAuto.textContent = state.autopilotActive ? (isK11 ? '自動航行ON' : '自動ON') : (isK11 ? '自動航行' : '自動運転');
@@ -470,12 +511,15 @@ function updateDriveHUD(driving, state = {}) {
     if (toggleLight) toggleLight.checked = Boolean(state.headlightsOn);
   } else {
     if (autopilotStopLabel && hasActiveAutopilot) {
+      const autoCount = [state.autopilotKei, state.autopilotCamper, state.autopilotArmor, state.autopilotK11].filter(Boolean).length;
       if (state.ridingAutopilot === 'k11') autopilotStopLabel.textContent = 'K-11 自動飛行中（乗船中）・停止';
       else if (state.ridingAutopilot === 'armor') autopilotStopLabel.textContent = 'ARMOR-155 自動走行中（乗車中）・停止';
       else if (state.ridingAutopilot === 'camper') autopilotStopLabel.textContent = 'キャンピングカー自動走行中（乗車中）・停止';
+      else if (state.ridingAutopilot === 'kei') autopilotStopLabel.textContent = 'KEI-340 自動走行中（乗車中）・停止';
+      else if (autoCount >= 2) autopilotStopLabel.textContent = '複数車両 自動運行中・停止';
       else if (state.autopilotK11) autopilotStopLabel.textContent = 'K-11 自動飛行中・停止';
-      else if (state.autopilotArmor && state.autopilotCamper) autopilotStopLabel.textContent = '複数車両 自動走行中・停止';
       else if (state.autopilotArmor) autopilotStopLabel.textContent = 'ARMOR-155 自動走行中・停止';
+      else if (state.autopilotKei) autopilotStopLabel.textContent = 'KEI-340 自動走行中・停止';
       else autopilotStopLabel.textContent = 'キャンピングカー自動走行中・停止';
     }
     if (toggleLight && explorer) toggleLight.checked = Boolean(explorer.flashlightOn);
@@ -519,6 +563,11 @@ try {
     },
     onSurfaceSuperChange: (on) => {
       if (toggleSm11s) toggleSm11s.checked = Boolean(on);
+    },
+    onJetPermissionChange: (on) => {
+      const enabled = Boolean(on);
+      if (toggleJetFlight) toggleJetFlight.checked = enabled;
+      if (terrenoMap2d && terrenoMap2d.setJetPermitted) terrenoMap2d.setJetPermitted(enabled);
     },
     onStormChange: (on) => {
       if (toggleStorm) toggleStorm.checked = Boolean(on);
@@ -578,6 +627,17 @@ function applyStorm(enabled, instant = false) {
   if (explorer) explorer.setStormEnabled(on, instant);
 }
 
+function applyJetFlight(enabled, silent = false) {
+  const on = Boolean(enabled);
+  if (toggleJetFlight) toggleJetFlight.checked = on;
+  if (explorer && typeof explorer.setJetFlightPermitted === 'function') {
+    explorer.setJetFlightPermitted(on, silent);
+  }
+  if (terrenoMap2d && terrenoMap2d.setJetPermitted) {
+    terrenoMap2d.setJetPermitted(on);
+  }
+}
+
 function syncWeatherUi(st) {
   if (!st) return;
   if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
@@ -608,15 +668,39 @@ function syncApexAiUi() {
   }
 }
 
+function syncNpcAiUi() {
+  if (!explorer || !explorer.getBioWalkerMeta) return;
+  const meta = explorer.getBioWalkerMeta();
+  if (!meta) return;
+  if (npcAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}`;
+  }
+  if (npcAiBadgeEl) {
+    npcAiBadgeEl.textContent = meta.isCustom ? 'G4-RL' : 'BIOMECH';
+    npcAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnNpcAiReset) {
+    btnNpcAiReset.classList.toggle('hidden', !meta.isCustom);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncApexAiUi();
+  syncNpcAiUi();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
     ? explorer.getWeatherState()
     : explorer.terreno?.weather?.getState?.(explorer.floorY);
   if (wState) syncWeatherUi(wState);
   if (toggleStorm) toggleStorm.checked = Boolean(explorer.terreno?.storm?.enabled);
+  if (toggleJetFlight && typeof explorer.isJetFlightPermitted === 'function') {
+    toggleJetFlight.checked = Boolean(explorer.isJetFlightPermitted());
+  }
   if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted;
   if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
 }
@@ -661,6 +745,12 @@ if (toggleAutoWeather) {
   toggleAutoWeather.addEventListener('change', () => {
     playUi('ui_toggle');
     if (explorer && explorer.setAutoWeather) explorer.setAutoWeather(toggleAutoWeather.checked);
+  });
+}
+if (toggleJetFlight) {
+  toggleJetFlight.addEventListener('change', () => {
+    playUi('ui_toggle');
+    applyJetFlight(toggleJetFlight.checked, false);
   });
 }
 if (toggleStorm) {
@@ -744,6 +834,51 @@ if (btnAiReset) {
   });
 }
 
+let npcAiImporting = false;
+if (btnNpcAiImport && inputNpcAiWeights) {
+  btnNpcAiImport.addEventListener('click', () => {
+    if (!npcAiImporting) inputNpcAiWeights.click();
+  });
+  inputNpcAiWeights.addEventListener('change', async () => {
+    const file = inputNpcAiWeights.files && inputNpcAiWeights.files[0];
+    inputNpcAiWeights.value = '';
+    if (!file || !explorer || npcAiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`NPC重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    npcAiImporting = true;
+    try {
+      const text = await file.text();
+      explorer.loadBioWalkerWeights(text);
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPC重み読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      npcAiImporting = false;
+    }
+  });
+}
+if (btnNpcAiReset) {
+  btnNpcAiReset.addEventListener('click', () => {
+    if (!explorer) return;
+    try {
+      explorer.resetBioWalkerWeights();
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPCリセットエラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+
+if (btnDriveJetPerm) {
+  btnDriveJetPerm.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    const cur = explorer && typeof explorer.isJetFlightPermitted === 'function' ? explorer.isJetFlightPermitted() : false;
+    applyJetFlight(!cur, false);
+  });
+}
 if (btnDriveAuto) {
   btnDriveAuto.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -764,7 +899,7 @@ if (btnDriveExit) {
   });
 }
 
-function bindClimbHold(btn, dir) {
+function bindClimbHold(btn, dir, isVehicleJet = false) {
   if (!btn) return;
   const start = (e) => {
     if (activeClimbPointerId !== null && activeClimbPointerId !== e.pointerId) return;
@@ -774,7 +909,13 @@ function bindClimbHold(btn, dir) {
     activeClimbBtn = btn;
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('active');
-    if (explorer) explorer.setK11ClimbInput(dir);
+    if (explorer) {
+      if (isVehicleJet && typeof explorer.setVehicleJetClimbInput === 'function') {
+        explorer.setVehicleJetClimbInput(dir);
+      } else {
+        explorer.setK11ClimbInput(dir);
+      }
+    }
   };
   const stop = (e) => {
     if (e && e.pointerId !== activeClimbPointerId) return;
@@ -786,8 +927,10 @@ function bindClimbHold(btn, dir) {
   btn.addEventListener('pointercancel', stop);
   btn.addEventListener('lostpointercapture', stop);
 }
-bindClimbHold(btnK11Up, 1);
-bindClimbHold(btnK11Down, -1);
+bindClimbHold(btnK11Up, 1, false);
+bindClimbHold(btnK11Down, -1, false);
+bindClimbHold(btnVehJetUp, 1, true);
+bindClimbHold(btnVehJetDown, -1, true);
 
 if (btnK11Silo) {
   btnK11Silo.addEventListener('click', (e) => {
@@ -969,6 +1112,7 @@ if (explorer) {
   const sensParam = parseFiniteParam(params.get('sens'));
   if (sensParam !== null) applySensitivity(sensParam, false);
   if (params.get('sm11s') === '1') applySm11s(true, false);
+  if (params.get('jet') === '1') applyJetFlight(true, true);
   if (params.get('storm') === '1') applyStorm(true, true);
   const ef = parseFiniteParam(params.get('elvFloor'));
   if (ef !== null) {
@@ -1114,6 +1258,13 @@ if (explorer) {
   if (params.get('driveArmor') === '1') explorer.toggleArmorDrive(true);
   if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
   if (params.get('flash') === '1') explorer.toggleFlashlight(true);
+  const npcParam = params.get('npc');
+  if (npcParam !== null) {
+    const nIdx = parseFiniteParam(npcParam);
+    // ?npc=1 -> NPC #0 (健太), ?npc=2 -> NPC #1 (美咲), ?npc=3 -> NPC #2 (蓮), ?npc=0 -> NPC #0
+    const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
+    explorer.teleportNearNpc(targetIdx);
+  }
 }
 syncAllSettingsUi();
 
@@ -1139,8 +1290,11 @@ window.__FPS_APP__ = {
   toggleMap,
   applySensitivity,
   applySm11s,
+  applyJetFlight,
   applyStorm,
   showStatusToast,
+  getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
+  teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
   getMap2D: () => ensureMap2D(),
   setMapZoom: (z, wx = null, wz = null) => ensureMap2D()?.setView(z, wx, wz),
 };
