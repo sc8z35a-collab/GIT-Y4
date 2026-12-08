@@ -118,10 +118,31 @@
         </label>
 
         <label class="setting-row setting-toggle">
+          <div class="setting-title-col">
+            <span>ジェット飛行許可</span>
+            <small>車(2基) / 大型RV(4基) / 超大型(6基)</small>
+          </div>
+          <input id="toggle-jet-flight" type="checkbox" />
+          <span class="switch-track"></span>
+        </label>
+
+        <label class="setting-row setting-toggle">
           <span>嵐</span>
           <input id="toggle-storm" type="checkbox" />
           <span class="switch-track"></span>
         </label>
+
+        <div class="setting-nf-box">
+          <label class="setting-row setting-toggle">
+            <div class="setting-title-col">
+              <span>null fire</span>
+              <small>2×4m近未来楕円・実体衝突・最大400km/h</small>
+            </div>
+            <input id="toggle-nullfire" type="checkbox" checked />
+            <span class="switch-track"></span>
+          </label>
+          <button id="btn-nullfire-spawn" class="setting-action-btn setting-action-crimson" type="button">上空3000mに即時出現</button>
+        </div>
 
         <label class="setting-row setting-toggle">
           <span>ライト</span>
@@ -159,14 +180,33 @@
             <span id="apex-ai-badge" class="ai-badge">BASE</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-l4" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_DRIVE_L4_GPU_Training.ipynb" target="_blank" rel="noopener noreferrer">Colab TITAN</a>
+            <a id="btn-colab-l4" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_DRIVE_L4_GPU_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-drive-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/APEX_OMNIDRIVE_G4_Drive_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
             <button id="btn-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-ai-weights" type="file" accept=".json,application/json" class="hidden" />
           </div>
         </div>
 
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>BIO-WALKER G4 NPC (3体)</span>
+              <small id="npc-ai-meta">内蔵 BIO-WALKER 基盤</small>
+            </div>
+            <span id="npc-ai-badge" class="ai-badge">BIOMECH</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-g4-npc" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_Humanoid_Training.ipynb" target="_blank" rel="noopener noreferrer">基礎学習</a>
+            <a id="btn-colab-npc-pro" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/BIO_WALKER_G4_NPC_Finetune_Pro.ipynb" target="_blank" rel="noopener noreferrer">G4強化</a>
+            <button id="btn-npc-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
+            <button id="btn-npc-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-npc-ai-weights" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
         <div class="settings-actions">
+          <button id="btn-summon-nf" class="setting-action-btn setting-action-nf" type="button">null force 呼出</button>
           <button id="btn-fullscreen" class="setting-action-btn" type="button">全画面</button>
           <button id="btn-drive-exit-settings" class="setting-action-btn setting-action-danger hidden" type="button">降車</button>
           <button id="btn-install" class="setting-action-btn setting-action-accent hidden" type="button">PWA</button>
@@ -174,10 +214,83 @@
       </div>
     </aside>
 
-    <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo Status) -->
+    <!-- Minimal Auto-Fading Status Notification Pill (K-11 Summon / Refuel / Silo / null force Status) -->
     <div id="status-toast" class="status-toast hidden" role="status" aria-live="polite"></div>
 
-    <!-- Minimal Driving & K-11 Flight Control Bar -->
+    <!-- Paranormal Craft "null force" — Major Scenic Locations Selector (Auto-opens at 2,000m Hover!) -->
+    <section id="nf-dest-panel" class="nf-dest-panel hidden" role="dialog" aria-modal="false" aria-label="null force 絶景ロケーション選択" aria-hidden="true">
+      <div class="nf-dest-head">
+        <div class="nf-dest-title-wrap">
+          <span class="nf-orb-dot" aria-hidden="true"></span>
+          <div class="nf-dest-title-col">
+            <h2>null force <small>— 主要絶景ロケーション自動案内</small></h2>
+            <p id="nf-dest-sub">任意の高度から絶景を選択可能｜目的地を選ぶと最大時速950kmで超高速自動案内します（WASD/スティックでいつでも自由操縦可）</p>
+          </div>
+        </div>
+        <button id="btn-close-nf-dest" class="icon-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div id="nf-cat-bar" class="nf-cat-bar" role="tablist" aria-label="絶景カテゴリ">
+        <button class="nf-cat-chip active" data-cat="all" type="button">すべて</button>
+        <button class="nf-cat-chip" data-cat="alpine" type="button">高山・氷河</button>
+        <button class="nf-cat-chip" data-cat="abyss" type="button">深淵・渓谷</button>
+        <button class="nf-cat-chip" data-cat="water" type="button">滝・湖沼</button>
+        <button class="nf-cat-chip" data-cat="volcano" type="button">火山・絶壁</button>
+        <button class="nf-cat-chip" data-cat="base" type="button">集落・拠点</button>
+      </div>
+      <div id="nf-dest-grid" class="nf-dest-grid"></div>
+    </section>
+
+    <!-- Paranormal Craft "null force" — Scenic Arrival Guide Card -->
+    <aside id="nf-guide-card" class="nf-guide-card hidden" aria-label="絶景案内">
+      <div class="nf-guide-top">
+        <span class="nf-guide-kicker">NULL FORCE // 絶景ロケーション案内</span>
+        <button id="btn-close-nf-guide" class="icon-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="nf-guide-title-row">
+        <h3 id="nf-guide-name">北辰槍ヶ岳</h3>
+        <span id="nf-guide-elev" class="nf-guide-elev">EL +4,000m</span>
+      </div>
+      <p id="nf-guide-desc"></p>
+      <div class="nf-guide-actions">
+        <button id="btn-nf-guide-next" class="nf-guide-btn nf-guide-btn-primary" type="button">次の絶景へ</button>
+        <button id="btn-nf-guide-orbit" class="nf-guide-btn" type="button">周回展望</button>
+        <button id="btn-nf-guide-land" class="nf-guide-btn" type="button">ここに着陸</button>
+      </div>
+    </aside>
+
+    <!-- Paranormal Entity 「null fire」 Active Threat HUD (Hidden While Dormant) -->
+    <div id="nullfire-damage-fx" class="nullfire-damage-fx" aria-hidden="true"></div>
+    <div id="nullfire-pointer" class="nullfire-pointer hidden" aria-hidden="true">
+      <span id="nf-pointer-arrow" class="nf-pointer-arrow">▲</span>
+      <span id="nf-pointer-dist" class="nf-pointer-dist">3000m</span>
+    </div>
+    <aside id="nullfire-hud" class="nullfire-hud hidden" role="status" aria-label="null fire 警戒表示">
+      <span class="nf-oval-icon" aria-hidden="true"></span>
+      <strong class="nf-title">null fire</strong>
+      <span class="nf-sep">|</span>
+      <span class="nf-metric"><strong id="nf-dist-val">3000</strong>m</span>
+      <span class="nf-metric">ALT <strong id="nf-alt-val">+3000</strong>m</span>
+      <span class="nf-metric"><strong id="nf-speed-val">0</strong>km/h</span>
+      <span class="nf-sep">|</span>
+      <span class="nf-hp-group" aria-label="耐久（2発で死亡）">
+        <span id="nf-hp-1" class="nf-hp-pip"></span>
+        <span id="nf-hp-2" class="nf-hp-pip"></span>
+      </span>
+    </aside>
+
+    <!-- Player Death & Respawn Overlay (Triggered on 2nd Bullet Hit from null fire) -->
+    <section id="nullfire-death-overlay" class="nullfire-death-overlay hidden" role="dialog" aria-modal="true" aria-label="死亡画面" aria-hidden="true">
+      <div class="nf-death-card">
+        <div class="nf-death-emblem" aria-hidden="true"></div>
+        <h2 class="nf-death-title">YOU DIED</h2>
+        <p class="nf-death-sub">超常物体「null fire」の銃弾により死亡（被弾 2/2）</p>
+        <p id="nf-death-stats" class="nf-death-stats"></p>
+        <p class="nf-death-omen">復活しても、再び上空 3,000m に突如現れることがある…</p>
+        <button id="btn-nullfire-respawn" class="nf-respawn-btn" type="button">復活する</button>
+      </div>
+    </section>
+
+    <!-- Minimal Driving, K-11 Flight & null force Control Bar -->
     <div id="drive-hud" class="drive-hud-bar hidden" aria-label="運転・操縦操作">
       <div id="k11-flight-controls" class="k11-flight-controls hidden">
         <div class="drive-tele-pill" aria-label="高度・燃料">
@@ -194,10 +307,38 @@
         <button id="btn-k11-call-rv" class="drive-action-btn" type="button">RV呼出</button>
         <button id="btn-k11-call-armor" class="drive-action-btn" type="button">装甲呼出</button>
       </div>
+      <div id="nf-flight-controls" class="nf-flight-controls hidden">
+        <div class="drive-tele-pill drive-tele-pill-nf" aria-label="null force 高度・状態">
+          <span class="nf-orb-dot nf-orb-dot-sm" aria-hidden="true"></span>
+          <span id="nf-phase-val" class="nf-phase-tag">自由操縦</span>
+          <span class="tele-sep">|</span>
+          <span class="tele-item">ALT <strong id="nforce-alt-val">0</strong>m</span>
+          <span id="nf-eta-sep" class="tele-sep hidden">|</span>
+          <span id="nf-eta-val" class="tele-item hidden"></span>
+        </div>
+        <button id="btn-nf-up" class="drive-action-btn drive-action-nf" type="button">上昇</button>
+        <button id="btn-nf-down" class="drive-action-btn drive-action-nf" type="button">降下</button>
+        <button id="btn-nf-ascent" class="drive-action-btn drive-action-nf" type="button">2000m上昇</button>
+        <button id="btn-nf-dest" class="drive-action-btn drive-action-nf" type="button">絶景選択</button>
+        <button id="btn-nf-orbit" class="drive-action-btn drive-action-nf hidden" type="button">周回展望</button>
+        <button id="btn-nf-land" class="drive-action-btn drive-action-nf" type="button">着陸</button>
+      </div>
+      <div id="veh-jet-controls" class="k11-flight-controls hidden">
+        <button id="btn-drive-jet-perm" class="drive-action-btn drive-action-jet" type="button">ジェット許可</button>
+        <div id="veh-jet-flight-pad" class="k11-flight-controls hidden">
+          <div class="drive-tele-pill" aria-label="ジェット高度">
+            <span class="tele-item">JET <strong id="veh-jet-count-val">2</strong>基</span>
+            <span class="tele-sep">|</span>
+            <span class="tele-item">ALT <strong id="veh-jet-alt-val">0</strong>m</span>
+          </div>
+          <button id="btn-veh-jet-up" class="drive-action-btn drive-action-jet" type="button">上昇</button>
+          <button id="btn-veh-jet-down" class="drive-action-btn drive-action-jet" type="button">降下</button>
+        </div>
+      </div>
       <button id="btn-drive-auto" class="drive-action-btn" type="button">自動運転</button>
       <button id="btn-drive-cam" class="drive-action-btn" type="button">視点</button>
       <button id="btn-drive-exit" class="drive-action-btn drive-action-exit" type="button">降車</button>
-      <div class="drive-speed-pill" aria-label="速度">
+      <div id="drive-speed-pill" class="drive-speed-pill" aria-label="速度">
         <strong id="drive-speed-val">0</strong>
         <span>km/h</span>
       </div>
@@ -208,6 +349,21 @@
       <span id="autopilot-stop-label">自動走行中・停止</span>
     </button>
 
+    <!-- Futuristic HYPER-POD X-1000 Maglev Transit HUD (Shown Only Inside Pod Cabin) -->
+    <div id="pod-hud" class="pod-hud-bar hidden" aria-label="超高速ポッド操作">
+      <div class="pod-tele-pill">
+        <span class="pod-badge">POD X-1000</span>
+        <span id="pod-phase-val" class="pod-phase">待機中</span>
+        <span class="tele-sep">|</span>
+        <span class="tele-item">残 <strong id="pod-rem-val">29.9</strong>km</span>
+      </div>
+      <button id="btn-pod-action" class="drive-action-btn pod-action-btn" type="button">1000km/h 発進</button>
+      <div class="drive-speed-pill pod-speed-pill" aria-label="ポッド速度">
+        <strong id="pod-speed-val">0</strong>
+        <span>km/h</span>
+      </div>
+    </div>
+
     <!-- Single Ultra-Minimal Crouch Icon (On-Foot Touch Only, Hidden While Driving) -->
     <div id="mobile-actions" class="mobile-actions">
       <button id="mob-crouch" class="mob-crouch-btn" type="button" aria-label="しゃがむ">
@@ -217,10 +373,69 @@
       </button>
     </div>
 
-    <!-- Edge-to-Edge Fullscreen Pinnacle 2D-Only Cartographic Map Modal -->
+    <!-- Edge-to-Edge Fullscreen Pinnacle 2D / 3D Cartographic Map Modal -->
     <section id="map-modal" class="map-modal mode-2d hidden" role="dialog" aria-modal="true" aria-label="地図" aria-hidden="true">
       <div id="terreno-2d-panel" class="terreno-2d-panel"></div>
+
+      <!-- Interactive 3D Terrain Diorama Overlay (WebGL2 #canvas-3d renders seamlessly underneath!) -->
+      <div id="terreno-3d-panel" class="terreno-3d-panel hidden">
+        <canvas id="terreno-3d-labels" class="terreno-3d-labels" aria-hidden="true"></canvas>
+
+        <div class="map2d-tl-dock">
+          <div id="map3d-veh-seg" class="map2d-veh-seg" role="group" aria-label="自動運転対象">
+            <button type="button" class="map2d-seg-btn" data-veh="kei">
+              <span class="map2d-seg-dot" style="background:#facc15;color:#facc15;"></span>軽
+            </button>
+            <button type="button" class="map2d-seg-btn active" data-veh="camper">
+              <span class="map2d-seg-dot" style="background:#f59e0b;color:#f59e0b;"></span>RV
+            </button>
+            <button type="button" class="map2d-seg-btn" data-veh="armor">
+              <span class="map2d-seg-dot" style="background:#10b981;color:#10b981;"></span>装甲
+            </button>
+            <button type="button" class="map2d-seg-btn" data-veh="k11">
+              <span class="map2d-seg-dot" style="background:#c084fc;color:#c084fc;"></span>K-11
+            </button>
+          </div>
+          <button id="btn-map3d-stop" type="button" class="map2d-stop-pill hidden">自動停止</button>
+        </div>
+
+        <div class="map2d-br-dock" role="group" aria-label="3D地図操作">
+          <button id="btn-map3d-focus" type="button" class="map2d-dock-btn" title="現在地へフォーカス" aria-label="現在地へフォーカス">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </svg>
+          </button>
+          <button id="btn-map3d-overview" type="button" class="map2d-dock-btn" title="全体俯瞰" aria-label="全体俯瞰">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 12 12 17 22 12" />
+              <polyline points="2 17 12 22 22 17" />
+            </svg>
+          </button>
+          <button id="btn-map3d-zoom-in" type="button" class="map2d-dock-btn" title="拡大" aria-label="拡大">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button id="btn-map3d-zoom-out" type="button" class="map2d-dock-btn" title="縮小" aria-label="縮小">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="map2d-bl-hud">
+          <div id="map3d-meta-line" class="map2d-meta-line">3D地形マップ • 60×60km</div>
+          <div class="map3d-hint-line">ドラッグ: 回転 / 右ドラッグ・2本指: 移動 / タップ: 自動運転</div>
+        </div>
+      </div>
+
       <div class="map-float-tr">
+        <div class="map-mode-seg" role="group" aria-label="地図表示切替">
+          <button id="btn-map-2d" class="map-mode-btn active" type="button" aria-pressed="true">2D</button>
+          <button id="btn-map-3d" class="map-mode-btn" type="button" aria-pressed="false">3D</button>
+        </div>
         <button id="btn-close-map" class="map-icon-btn map-close-icon" type="button" aria-label="閉じる">✕</button>
       </div>
     </section>

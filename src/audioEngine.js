@@ -55,6 +55,9 @@ export const SFX_CATALOG = [
   'hearth_fire_ambience', 'sauna_spa_ambience', 'underground_hvac_ambience',
   'storm_rain_roof_ambience', 'thunder_lightning_crack', 'landslide_rockfall',
   'wildlife_bird_owl_woodpecker', 'ui_tactile_feedback',
+  // Paranormal Entity 「null fire」 (7 SFX)
+  'null_fire_manifest', 'null_fire_drone', 'null_fire_charge', 'null_fire_shot',
+  'null_fire_whiz', 'null_fire_hit', 'null_fire_death',
   // Hyper-Realism v4.0 Expansion (+59 brand-new physically modeled SFX -> 128 total!)
   ...HYPER_SFX_V4_IDS,
 ];
@@ -152,6 +155,9 @@ export class SpatialForestAudio {
     this.engineNodes = null;
     this.elvNodes = null;
     this.airNodes = null;
+    this.nullForceNodes = null;
+    this.hyperPodNodes = null;
+    this.nullFireNodes = null;
 
     // State Tracking & Organic Living World Timers
     this._footParity = 1;
@@ -548,6 +554,9 @@ export class SpatialForestAudio {
     this.engineNodes = null;
     this.elvNodes = null;
     this.airNodes = null;
+    this.nullForceNodes = null;
+    this.hyperPodNodes = null;
+    this.nullFireNodes = null;
 
     if (oldCtx && oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
       try { oldCtx.close().catch(() => {}); } catch (_) {}
@@ -1143,9 +1152,10 @@ export class SpatialForestAudio {
     const t = this.ctx.currentTime;
     const sprint = Boolean(o.sprint);
     const crouch = Boolean(o.crouch);
-    const velScale = crouch ? 0.56 : (sprint ? 1.32 : 1.0);
+    const gainScale = Number.isFinite(o.gainScale) ? clamp(o.gainScale, 0.04, 1.5) : 1.0;
+    const velScale = (crouch ? 0.56 : (sprint ? 1.32 : 1.0)) * gainScale;
     this._footParity = -this._footParity;
-    const pan = this._footParity * 0.14;
+    const pan = Number.isFinite(o.pan) ? clamp(o.pan, -0.92, 0.92) : (this._footParity * 0.14);
     const pitchJitter = randRange(0.90, 1.12);
 
     if (surface === 'water') {
@@ -2748,6 +2758,224 @@ export class SpatialForestAudio {
     this.airNodes.slipF.frequency.setTargetAtTime(this._safeFreq(340 + s * 960), t, 0.14);
   }
 
+  /**
+   * Supernatural Alien Anti-Gravity Harmonic Field for "null force":
+   * Whisper-smooth binaural zero-G sub-harmonic + crystalline resonance (ZERO combustion/propeller sound!).
+   */
+  updateNullForceField(active, speedKmh = 0, opts = {}) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isActive = Boolean(active);
+    if (!this.nullForceNodes) {
+      if (!isActive) return;
+      const subA = this.ctx.createOscillator();
+      subA.type = 'sine';
+      subA.frequency.value = 64.0;
+      const subB = this.ctx.createOscillator();
+      subB.type = 'sine';
+      subB.frequency.value = 64.55; // Gentle binaural alien zero-G pulse
+      const subG = this.ctx.createGain();
+      subG.gain.value = 0.0;
+      subA.connect(subG); subB.connect(subG); subG.connect(this.vehicleBus);
+      subA.start(); subB.start();
+
+      const harm = this.ctx.createOscillator();
+      harm.type = 'sine';
+      harm.frequency.value = 256.0;
+      const fifth = this.ctx.createOscillator();
+      fifth.type = 'triangle';
+      fifth.frequency.value = 384.0;
+      const harmFilt = this.ctx.createBiquadFilter();
+      harmFilt.type = 'lowpass';
+      harmFilt.frequency.value = this._safeFreq(620);
+      const harmG = this.ctx.createGain();
+      harmG.gain.value = 0.0;
+      harm.connect(harmFilt); fifth.connect(harmFilt); harmFilt.connect(harmG); harmG.connect(this.vehicleBus);
+      harm.start(); fifth.start();
+
+      // Ethereal filtered atmospheric shimmer at 300-700 km/h
+      const airSrc = this.ctx.createBufferSource();
+      airSrc.buffer = this.pinkBuf;
+      airSrc.loop = true;
+      const airF = this.ctx.createBiquadFilter();
+      airF.type = 'bandpass';
+      airF.frequency.value = this._safeFreq(880);
+      airF.Q.value = 2.6;
+      const airG = this.ctx.createGain();
+      airG.gain.value = 0.0;
+      airSrc.connect(airF); airF.connect(airG); airG.connect(this.vehicleBus);
+      airSrc.start(0, 0.7);
+
+      this._trackLoop(subA, subB, subG);
+      this._trackLoop(harm, fifth, harmFilt, harmG);
+      this._trackLoop(airSrc, airF, airG);
+      this.nullForceNodes = { subA, subB, subG, harm, fifth, harmFilt, harmG, airSrc, airF, airG };
+    }
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const t = this.ctx.currentTime;
+    const on = isActive && !this.muted;
+    const spdNorm = clamp(finiteOr(speedKmh, 0) / 950.0, 0, 1);
+    const climbNorm = clamp(Math.abs(finiteOr(o.vertSpeedKmh, 0)) / 100.0, 0, 1);
+    const proxGain = clamp(finiteOr(o.proximity, 1.0), 0, 1);
+    const isHyper = o.phase === 'HYPER_CRUISE' || finiteOr(speedKmh, 0) >= 400.0;
+    const baseFreq = 62.0 + climbNorm * 14.0 + spdNorm * 58.0;
+    const beatHz = isHyper ? (1.65 + spdNorm * 0.85) : (climbNorm > 0.1 ? 0.95 : 0.52);
+
+    this.nullForceNodes.subA.frequency.setTargetAtTime(this._safeFreq(baseFreq), t, 0.14);
+    this.nullForceNodes.subB.frequency.setTargetAtTime(this._safeFreq(baseFreq + beatHz), t, 0.14);
+    this.nullForceNodes.subG.gain.setTargetAtTime(
+      on ? (0.018 + climbNorm * 0.016 + spdNorm * 0.032) * proxGain : 0.0,
+      t,
+      0.16,
+    );
+
+    const hFreq = 248.0 + climbNorm * 88.0 + spdNorm * 360.0;
+    this.nullForceNodes.harm.frequency.setTargetAtTime(this._safeFreq(hFreq), t, 0.16);
+    this.nullForceNodes.fifth.frequency.setTargetAtTime(this._safeFreq(hFreq * 1.498), t, 0.16);
+    this.nullForceNodes.harmFilt.frequency.setTargetAtTime(this._safeFreq(460 + spdNorm * 1450 + climbNorm * 280), t, 0.16);
+    this.nullForceNodes.harmG.gain.setTargetAtTime(
+      on ? (0.004 + climbNorm * 0.008 + spdNorm * 0.016) * proxGain : 0.0,
+      t,
+      0.18,
+    );
+
+    this.nullForceNodes.airF.frequency.setTargetAtTime(this._safeFreq(640 + spdNorm * 2050), t, 0.16);
+    this.nullForceNodes.airG.gain.setTargetAtTime(
+      on ? (spdNorm * spdNorm * 0.048 * proxGain) : 0.0,
+      t,
+      0.18,
+    );
+  }
+
+  /**
+   * Pure crystalline alien resonance chimes for null force milestones.
+   */
+  playNullForceChime(kind = 'board') {
+    if (!this._isAudioReady() || this.muted) return;
+    const t = this.ctx.currentTime;
+    const presets = {
+      board:        { notes: [392.0, 587.33, 783.99], step: 0.09, dur: 0.85, gain: 0.048 },
+      ascent_ready: { notes: [523.25, 659.25, 783.99, 1046.5], step: 0.08, dur: 1.05, gain: 0.052 },
+      warp_launch:  { notes: [293.66, 440.0, 659.25, 1174.66], step: 0.055, dur: 0.95, gain: 0.055 },
+      arrive:       { notes: [659.25, 783.99, 987.77, 1318.5], step: 0.10, dur: 1.15, gain: 0.048 },
+      land:         { notes: [587.33, 440.0, 329.63], step: 0.09, dur: 0.75, gain: 0.042 },
+    };
+    const p = presets[kind] || presets.board;
+    p.notes.forEach((freq, idx) => {
+      const start = t + idx * p.step;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(this._safeFreq(freq), start);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(p.gain, start + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + p.dur);
+      osc.connect(g);
+      g.connect(this.vehicleBus);
+      osc.start(start);
+      osc.stop(start + p.dur + 0.04);
+    });
+  }
+
+  playJetIgnition(engineCount = 2) {
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const nScale = clamp(0.75 + (engineCount || 2) * 0.10, 0.85, 1.35);
+
+    // 1. Afterburner ignition boom (deep filtered noise burst)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownBuf || this.pinkBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(this._safeFreq(620), t);
+    lp.frequency.exponentialRampToValueAtTime(this._safeFreq(140), t + 0.72);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.24 * nScale, t + 0.055);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.78);
+    src.connect(lp); lp.connect(g);
+    this._connectAndTrack(src, g, [src, lp, g], 0, 0.32, 'valley');
+    this._startBufferSafe(src, src.buffer, t, 0.82);
+
+    // 2. Spool-up turbine whine sweep
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    const baseHz = engineCount >= 6 ? 190 : (engineCount >= 4 ? 245 : 310);
+    osc.frequency.setValueAtTime(this._safeFreq(baseHz), t);
+    osc.frequency.exponentialRampToValueAtTime(this._safeFreq(baseHz * 3.1), t + 0.65);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(this._safeFreq(baseHz * 2.0), t);
+    bp.Q.value = 2.6;
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(0.055 * nScale, t + 0.12);
+    og.gain.exponentialRampToValueAtTime(0.0006, t + 0.75);
+    osc.connect(bp); bp.connect(og);
+    this._connectAndTrack(osc, og, [osc, bp, og], 0, 0.24, 'valley');
+    osc.start(t);
+    osc.stop(t + 0.78);
+  }
+
+  updateVehicleJet(active, thrustNorm = 0, engineCount = 2, opts = {}) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isActive = Boolean(active);
+    if (!this.vehJetNodes) {
+      if (!isActive) return;
+      // Continuous jet roar (filtered broadband exhaust)
+      const roarSrc = this.ctx.createBufferSource();
+      roarSrc.buffer = this.pinkBuf;
+      roarSrc.loop = true;
+      const roarFilt = this.ctx.createBiquadFilter();
+      roarFilt.type = 'bandpass';
+      roarFilt.frequency.value = this._safeFreq(380);
+      roarFilt.Q.value = 0.55;
+      const roarG = this.ctx.createGain();
+      roarG.gain.value = 0.0;
+      roarSrc.connect(roarFilt); roarFilt.connect(roarG); roarG.connect(this.vehicleBus);
+      roarSrc.start(0, 0.4);
+
+      // Sub-bass afterburner rumble
+      const subSrc = this.ctx.createBufferSource();
+      subSrc.buffer = this.brownBuf || this.pinkBuf;
+      subSrc.loop = true;
+      const subFilt = this.ctx.createBiquadFilter();
+      subFilt.type = 'lowpass';
+      subFilt.frequency.value = this._safeFreq(145);
+      const subG = this.ctx.createGain();
+      subG.gain.value = 0.0;
+      subSrc.connect(subFilt); subFilt.connect(subG); subG.connect(this.vehicleBus);
+      subSrc.start(0, 1.2);
+
+      // High-RPM turbofan turbine whine
+      const whineOsc = this.ctx.createOscillator();
+      whineOsc.type = 'sine';
+      whineOsc.frequency.value = 640;
+      const whineG = this.ctx.createGain();
+      whineG.gain.value = 0.0;
+      whineOsc.connect(whineG); whineG.connect(this.vehicleBus);
+      whineOsc.start();
+
+      this._trackLoop(roarSrc, roarFilt, roarG);
+      this._trackLoop(subSrc, subFilt, subG);
+      this._trackLoop(whineOsc, whineG);
+      this.vehJetNodes = { roarSrc, roarFilt, roarG, subSrc, subFilt, subG, whineOsc, whineG };
+    }
+    const o = (opts && typeof opts === 'object') ? opts : {};
+    const t = this.ctx.currentTime;
+    const on = isActive && !this.muted;
+    const th = clamp(thrustNorm, 0, 1.2);
+    const nScale = clamp(0.78 + (engineCount || 2) * 0.075, 0.85, 1.25);
+    const climbBoost = clamp(Math.abs(finiteOr(o.climbRate, 0)) / 16.0, 0, 1);
+    const baseWhine = engineCount >= 6 ? 420 : (engineCount >= 4 ? 540 : 680);
+
+    this.vehJetNodes.roarG.gain.setTargetAtTime(on ? (0.045 + th * 0.115 + climbBoost * 0.025) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.roarFilt.frequency.setTargetAtTime(this._safeFreq(260 + th * 680 + climbBoost * 160), t, 0.10);
+    this.vehJetNodes.subG.gain.setTargetAtTime(on ? (0.055 + th * 0.13) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.subFilt.frequency.setTargetAtTime(this._safeFreq(105 + th * 120), t, 0.10);
+    this.vehJetNodes.whineG.gain.setTargetAtTime(on ? (0.008 + th * 0.020) * nScale : 0.0, t, 0.10);
+    this.vehJetNodes.whineOsc.frequency.setTargetAtTime(this._safeFreq(baseWhine + th * 620 + climbBoost * 120), t, 0.09);
+  }
+
   // =========================================================================
   // CATEGORY F: WEATHER, THUNDER, LANDSLIDES, WILDLIFE & UI
   // =========================================================================
@@ -2981,6 +3209,239 @@ export class SpatialForestAudio {
     this._startBufferSafe(src, buf, t, 1.45);
   }
 
+  updateHyperPodAudio(active, speedNorm = 0, accelNorm = 0, levitating = false) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isOn = Boolean(active);
+    if (!this.hyperPodNodes) {
+      if (!isOn) return;
+      const ctx = this.ctx;
+      const outBus = this.vehicleBus || this.sfxBus;
+
+      // 1) Superconducting Maglev Levitation Sub-Bass Hum (38..76 Hz)
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'sine';
+      subOsc.frequency.value = 44;
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.0;
+      subOsc.connect(subGain); subGain.connect(outBus);
+      subOsc.start();
+
+      // 2) Linear Synchronous Motor Primary Drive Tone (Warm Triangle -> Resonant Lowpass)
+      const fundOsc = ctx.createOscillator();
+      fundOsc.type = 'triangle';
+      fundOsc.frequency.value = 62;
+      const fundFilt = ctx.createBiquadFilter();
+      fundFilt.type = 'lowpass';
+      fundFilt.frequency.value = this._safeFreq(380);
+      fundFilt.Q.value = 2.4;
+      const fundGain = ctx.createGain();
+      fundGain.gain.value = 0.0;
+      fundOsc.connect(fundFilt); fundFilt.connect(fundGain); fundGain.connect(outBus);
+      fundOsc.start();
+
+      // 3) Futuristic Perfect-Fifth Harmonic Linear Inverter Chorus (fund * 1.503)
+      const fifthOsc = ctx.createOscillator();
+      fifthOsc.type = 'sine';
+      fifthOsc.frequency.value = 93;
+      const fifthGain = ctx.createGain();
+      fifthGain.gain.value = 0.0;
+      fifthOsc.connect(fifthGain); fifthGain.connect(outBus);
+      fifthOsc.start();
+
+      // 4) High-Torque Acceleration / Regenerative Braking Upper Harmonic (fund * 2.005, silky LPF <= 1.25kHz)
+      const octOsc = ctx.createOscillator();
+      octOsc.type = 'sine';
+      octOsc.frequency.value = 124;
+      const octFilt = ctx.createBiquadFilter();
+      octFilt.type = 'lowpass';
+      octFilt.frequency.value = this._safeFreq(1180);
+      const octGain = ctx.createGain();
+      octGain.gain.value = 0.0;
+      octOsc.connect(octFilt); octFilt.connect(octGain); octGain.connect(outBus);
+      octOsc.start();
+
+      // 5) Electromagnetic Induction Coil Pass-By Pulse (Speed-synced LFO modulated resonant band)
+      const coilSrc = ctx.createBufferSource();
+      coilSrc.buffer = this.pinkBuf;
+      coilSrc.loop = true;
+      const coilFilt = ctx.createBiquadFilter();
+      coilFilt.type = 'bandpass';
+      coilFilt.frequency.value = this._safeFreq(260);
+      coilFilt.Q.value = 3.2;
+      const coilModGain = ctx.createGain();
+      coilModGain.gain.value = 0.65;
+      const coilLfo = ctx.createOscillator();
+      coilLfo.type = 'sine';
+      coilLfo.frequency.value = 4.0;
+      const coilLfoDepth = ctx.createGain();
+      coilLfoDepth.gain.value = 0.35;
+      coilLfo.connect(coilLfoDepth);
+      coilLfoDepth.connect(coilModGain.gain);
+      const coilOutGain = ctx.createGain();
+      coilOutGain.gain.value = 0.0;
+      coilSrc.connect(coilFilt);
+      coilFilt.connect(coilModGain);
+      coilModGain.connect(coilOutGain);
+      coilOutGain.connect(outBus);
+      coilSrc.start();
+      coilLfo.start();
+
+      // 6) Ultra-High-Speed 500 km/h Low-Drag Tube Aerodynamic Slipstream
+      const slipSrc = ctx.createBufferSource();
+      slipSrc.buffer = this.pinkBuf;
+      slipSrc.loop = true;
+      const slipFilt = ctx.createBiquadFilter();
+      slipFilt.type = 'bandpass';
+      slipFilt.frequency.value = this._safeFreq(380);
+      slipFilt.Q.value = 0.85;
+      const slipGain = ctx.createGain();
+      slipGain.gain.value = 0.0;
+      slipSrc.connect(slipFilt); slipFilt.connect(slipGain); slipGain.connect(outBus);
+      slipSrc.start();
+
+      this._trackLoop(subOsc, subGain);
+      this._trackLoop(fundOsc, fundFilt, fundGain);
+      this._trackLoop(fifthOsc, fifthGain);
+      this._trackLoop(octOsc, octFilt, octGain);
+      this._trackLoop(coilSrc, coilFilt, coilModGain, coilOutGain);
+      this._trackLoop(coilLfo, coilLfoDepth);
+      this._trackLoop(slipSrc, slipFilt, slipGain);
+
+      this.hyperPodNodes = {
+        subOsc, subGain,
+        fundOsc, fundFilt, fundGain,
+        fifthOsc, fifthGain,
+        octOsc, octFilt, octGain,
+        coilSrc, coilFilt, coilLfo, coilOutGain,
+        slipSrc, slipFilt, slipGain,
+      };
+    }
+
+    const t = this.ctx.currentTime;
+    const n = this.hyperPodNodes;
+    const s = clamp(speedNorm, 0, 1);
+    const a = clamp(accelNorm, -1, 1);
+    const absA = Math.abs(a);
+    const play = isOn && !this.muted;
+
+    // Futuristic pitch sweep curve: smooth logarithmic-feel rise from 56 Hz -> 340 Hz (+ torque shift on boost/regen!)
+    const driveTorqueShift = a * 26.0;
+    const baseHz = 56.0 + Math.pow(s, 0.88) * 284.0 + driveTorqueShift;
+    const levBoost = levitating ? 1.0 : 0.0;
+
+    n.subOsc.frequency.setTargetAtTime(this._safeFreq(40 + s * 34 + levBoost * 8, 28, 120), t, 0.09);
+    n.subGain.gain.setTargetAtTime(play ? (0.042 + s * 0.036 + levBoost * 0.035) : 0.0, t, 0.11);
+
+    n.fundOsc.frequency.setTargetAtTime(this._safeFreq(baseHz, 42, 480), t, 0.06);
+    n.fundFilt.frequency.setTargetAtTime(this._safeFreq(240 + s * 780 + absA * 240, 160, 1400), t, 0.08);
+    n.fundGain.gain.setTargetAtTime(play ? (0.024 + s * 0.042 + absA * 0.038 + levBoost * 0.014) : 0.0, t, 0.09);
+
+    n.fifthOsc.frequency.setTargetAtTime(this._safeFreq(baseHz * 1.503, 60, 740), t, 0.06);
+    n.fifthGain.gain.setTargetAtTime(play ? (0.012 + s * 0.026 + absA * 0.028 + levBoost * 0.010) : 0.0, t, 0.09);
+
+    n.octOsc.frequency.setTargetAtTime(this._safeFreq(baseHz * 2.005, 80, 960), t, 0.06);
+    n.octGain.gain.setTargetAtTime(play ? (0.004 + s * 0.014 + absA * 0.024) : 0.0, t, 0.09);
+
+    // Induction coil pass-by pulse rate scales linearly with velocity (2.5 Hz -> 22 Hz!)
+    n.coilLfo.frequency.setTargetAtTime(this._safeFreq(2.5 + s * 19.5, 1.5, 28), t, 0.07);
+    n.coilFilt.frequency.setTargetAtTime(this._safeFreq(180 + s * 680, 120, 1100), t, 0.08);
+    n.coilOutGain.gain.setTargetAtTime(play ? (s * 0.065 + absA * 0.018) : 0.0, t, 0.10);
+
+    // Aerodynamic slipstream grows quadratically toward 500 km/h!
+    n.slipFilt.frequency.setTargetAtTime(this._safeFreq(260 + s * 860, 180, 1350), t, 0.10);
+    n.slipGain.gain.setTargetAtTime(play ? (s * s * 0.125) : 0.0, t, 0.12);
+  }
+
+  playHyperPodEvent(kind = 'airlock_open') {
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+
+    if (kind === 'airlock_open' || kind === 'airlock_close') {
+      const opening = kind === 'airlock_open';
+      // Pneumatic sci-fi airlock seal puff + silky servo glide
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(this._safeFreq(opening ? 1450 : 900), t);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(opening ? 620 : 1480), t + 0.42);
+      bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+      src.connect(bp); bp.connect(g);
+      this._connectAndTrack(src, g, [src, bp, g], 0, 0.35, 'cavern');
+      this._startBufferSafe(src, this.pinkBuf, t, 0.52);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(opening ? 220 : 340, t);
+      osc.frequency.exponentialRampToValueAtTime(opening ? 340 : 190, t + 0.45);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.001, t);
+      og.gain.linearRampToValueAtTime(0.042, t + 0.06);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.50);
+      osc.connect(og);
+      this._connectAndTrack(osc, og, [osc, og], 0, 0.32, 'cavern');
+      osc.start(t); osc.stop(t + 0.54);
+      return;
+    }
+
+    if (kind === 'levitate_engage' || kind === 'boost_engage') {
+      const isBoost = kind === 'boost_engage';
+      const dur = isBoost ? 1.15 : 0.85;
+      // Superconducting coil charge sweep (harmonic fifth rise!)
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'triangle';
+      o2.type = 'sine';
+      const f0 = isBoost ? 95 : 54;
+      const f1 = isBoost ? 290 : 128;
+      o1.frequency.setValueAtTime(f0, t);
+      o1.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      o2.frequency.setValueAtTime(f0 * 1.5, t);
+      o2.frequency.exponentialRampToValueAtTime(f1 * 1.5, t + dur);
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.setValueAtTime(this._safeFreq(isBoost ? 360 : 220), t);
+      lpf.frequency.exponentialRampToValueAtTime(this._safeFreq(isBoost ? 1150 : 620), t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(isBoost ? 0.11 : 0.085, t + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.10);
+      o1.connect(lpf); o2.connect(lpf); lpf.connect(g);
+      this._connectAndTrack(o1, g, [o1, o2, lpf, g], 0, 0.42, 'cavern');
+      o1.start(t); o2.start(t);
+      o1.stop(t + dur + 0.14); o2.stop(t + dur + 0.14);
+      return;
+    }
+
+    if (kind === 'arrive_chime') {
+      // Crystal-clear futuristic maglev arrival triad (E5 -> G#5 -> B5 -> E6)
+      const notes = [
+        [659.25, 0.00, 0.48],
+        [830.61, 0.11, 0.48],
+        [987.77, 0.22, 0.56],
+        [1318.51, 0.34, 0.72],
+      ];
+      notes.forEach(([hz, delay, dur]) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = hz;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t + delay);
+        g.gain.linearRampToValueAtTime(0.048, t + delay + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+        osc.connect(g);
+        this._connectAndTrack(osc, g, [osc, g], 0, 0.52, 'cavern');
+        osc.start(t + delay);
+        osc.stop(t + delay + dur + 0.04);
+      });
+    }
+  }
+
   playUiSound(kind = 'click') {
     if (!this._canSpawnVoice()) return;
     if (kind === 'map_open' || kind === 'map_close') {
@@ -3003,6 +3464,312 @@ export class SpatialForestAudio {
       gain: 0.046, bus: this.uiBus,
       strikerDur: 0.0025, strikerHz: 4200, ringMix: 0.24,
     });
+  }
+
+  // =========================================================================
+  // CATEGORY G: PARANORMAL ENTITY 「null fire」 AUDIO (Zero high-pitched beeps!)
+  // =========================================================================
+
+  playNullFireSpawn() {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+
+    // 1. Deep sub-bass atmospheric tear at +3,000m zenith
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(76, t);
+    sub.frequency.exponentialRampToValueAtTime(24, t + 1.85);
+    const subG = this.ctx.createGain();
+    subG.gain.setValueAtTime(0.0001, t);
+    subG.gain.linearRampToValueAtTime(0.32, t + 0.08);
+    subG.gain.exponentialRampToValueAtTime(0.0004, t + 2.1);
+    sub.connect(subG);
+    this._connectAndTrack(sub, subG, [sub, subG], 0, 0.65, 'valley');
+    sub.start(t);
+    sub.stop(t + 2.15);
+
+    // 2. Ominous dark minor-second brassy crimson harmonic omen (low/mid band only)
+    [110, 116.54, 164.81].forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(this._safeFreq(freq), t);
+      osc.frequency.exponentialRampToValueAtTime(this._safeFreq(freq * 0.86), t + 2.2);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(this._safeFreq(440 - idx * 55), t);
+      lp.frequency.exponentialRampToValueAtTime(140, t + 2.2);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.048, t + 0.24);
+      g.gain.exponentialRampToValueAtTime(0.0003, t + 2.3);
+      osc.connect(lp); lp.connect(g);
+      this._connectAndTrack(osc, g, [osc, lp, g], (idx - 1) * 0.35, 0.72, 'valley');
+      osc.start(t);
+      osc.stop(t + 2.35);
+    });
+
+    // 3. Distant atmospheric pressure shockwave roll
+    if (this.brownBuf) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = this.brownBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(260, t);
+      lp.frequency.exponentialRampToValueAtTime(48, t + 2.4);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(0.24, t + 0.12);
+      ng.gain.exponentialRampToValueAtTime(0.0004, t + 2.5);
+      n.connect(lp); lp.connect(ng);
+      this._connectAndTrack(n, ng, [n, lp, ng], 0, 0.70, 'valley');
+      this._startBufferSafe(n, this.brownBuf, t, 2.55);
+    }
+  }
+
+  updateNullFireDrone(active, distM = 3000, speedNorm = 0, chargeNorm = 0) {
+    if (!this._isAudioReady() || !this.brownBuf) return;
+    const isActive = Boolean(active);
+    if (!this.nullFireNodes) {
+      if (!isActive) return;
+
+      // Low paranormal pulsing core oscillator (strictly low-pass filtered < 360Hz)
+      const oscA = this.ctx.createOscillator();
+      oscA.type = 'sawtooth';
+      oscA.frequency.value = 52;
+      const oscB = this.ctx.createOscillator();
+      oscB.type = 'triangle';
+      oscB.frequency.value = 55.5;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 160;
+      lp.Q.value = 2.4;
+      const droneG = this.ctx.createGain();
+      droneG.gain.value = 0.0;
+      oscA.connect(lp); oscB.connect(lp); lp.connect(droneG); droneG.connect(this.sfxBus);
+      oscA.start(); oscB.start();
+
+      // High-speed 400 km/h aerodynamic plasma air-tear rush
+      const rushSrc = this.ctx.createBufferSource();
+      rushSrc.buffer = this.brownBuf;
+      rushSrc.loop = true;
+      const rushBp = this.ctx.createBiquadFilter();
+      rushBp.type = 'bandpass';
+      rushBp.frequency.value = 260;
+      rushBp.Q.value = 0.85;
+      const rushG = this.ctx.createGain();
+      rushG.gain.value = 0.0;
+      rushSrc.connect(rushBp); rushBp.connect(rushG); rushG.connect(this.sfxBus);
+      rushSrc.start(0, 0.4);
+
+      this._trackLoop(oscA, lp, droneG);
+      this._trackLoop(oscB);
+      this._trackLoop(rushSrc, rushBp, rushG);
+      this.nullFireNodes = { oscA, oscB, lp, droneG, rushSrc, rushBp, rushG };
+    }
+
+    const t = this.ctx.currentTime;
+    const on = isActive && !this.muted;
+    const d = clamp(finiteOr(distM, 3000), 1, 5000);
+    const s = clamp(finiteOr(speedNorm, 0), 0, 1);
+    const ch = clamp(finiteOr(chargeNorm, 0), 0, 1);
+
+    // Audible faint ominous hum even at 3,000m, swelling dramatically within 400m -> 15m
+    const prox = clamp(1.0 - Math.log10(Math.max(10, d) / 10.0) / 2.65, 0.06, 1.0);
+    const targetDroneG = on ? (0.012 + prox * prox * 0.145 + ch * 0.045 * prox) : 0.0;
+    const baseHz = 46 + s * 42 + ch * 34;
+    this.nullFireNodes.droneG.gain.setTargetAtTime(targetDroneG, t, 0.10);
+    this.nullFireNodes.oscA.frequency.setTargetAtTime(this._safeFreq(baseHz, 28, 190), t, 0.08);
+    this.nullFireNodes.oscB.frequency.setTargetAtTime(this._safeFreq(baseHz * 1.062, 30, 210), t, 0.08);
+    this.nullFireNodes.lp.frequency.setTargetAtTime(this._safeFreq(115 + prox * 165 + ch * 140, 80, 420), t, 0.09);
+
+    const targetRushG = on ? (prox * (0.015 + s * s * 0.18)) : 0.0;
+    this.nullFireNodes.rushG.gain.setTargetAtTime(targetRushG, t, 0.10);
+    this.nullFireNodes.rushBp.frequency.setTargetAtTime(this._safeFreq(170 + s * 390 + prox * 160, 120, 820), t, 0.10);
+  }
+
+  playNullFireCharge(distM = 80) {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+    const prox = clamp(1.0 - finiteOr(distM, 80) / 280.0, 0.25, 1.0);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.40);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, t);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.11 * prox, t + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 0.43);
+    osc.connect(lp); lp.connect(g);
+    this._connectAndTrack(osc, g, [osc, lp, g], 0, 0.35, 'valley');
+    osc.start(t);
+    osc.stop(t + 0.45);
+  }
+
+  playNullFireShot(distM = 60, pan = 0) {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+    const prox = clamp(1.0 - finiteOr(distM, 60) / 340.0, 0.22, 1.0);
+    const safePan = clamp(finiteOr(pan, 0), -0.95, 0.95);
+
+    // 1. Supersonic gunshot crack transient
+    const crackBuf = this.whiteBuf || this.pinkBuf;
+    if (crackBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = crackBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(this._safeFreq(1650 * (0.65 + prox * 0.5)), t);
+      bp.frequency.exponentialRampToValueAtTime(280, t + 0.24);
+      bp.Q.value = 0.75;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.36 * prox, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 0.28);
+      src.connect(bp); bp.connect(g);
+      this._connectAndTrack(src, g, [src, bp, g], safePan, 0.52, 'valley');
+      this._startBufferSafe(src, crackBuf, t, 0.30);
+    }
+
+    // 2. Crimson rail-discharge pitch drop punch
+    const punch = this.ctx.createOscillator();
+    punch.type = 'sawtooth';
+    punch.frequency.setValueAtTime(320, t);
+    punch.frequency.exponentialRampToValueAtTime(42, t + 0.22);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(780, t);
+    lp.frequency.exponentialRampToValueAtTime(110, t + 0.24);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.0001, t);
+    pg.gain.linearRampToValueAtTime(0.24 * prox, t + 0.005);
+    pg.gain.exponentialRampToValueAtTime(0.0004, t + 0.26);
+    punch.connect(lp); lp.connect(pg);
+    this._connectAndTrack(punch, pg, [punch, lp, pg], safePan, 0.42, 'valley');
+    punch.start(t);
+    punch.stop(t + 0.28);
+  }
+
+  playNullFireWhiz(pan = 0) {
+    const buf = this.pinkBuf || this.whiteBuf;
+    if (!this._canSpawnVoice() || !buf) return;
+    const t = this.ctx.currentTime;
+    const safePan = clamp(finiteOr(pan, 0), -0.95, 0.95);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1550, t);
+    bp.frequency.exponentialRampToValueAtTime(380, t + 0.16);
+    bp.Q.value = 2.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.035);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 0.18);
+    src.connect(bp); bp.connect(g);
+    this._connectAndTrack(src, g, [src, bp, g], safePan, 0.22, 'valley');
+    this._startBufferSafe(src, buf, t, 0.20);
+  }
+
+  playNullFireHit(fatal = false) {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+
+    // 1. Visceral heavy body/hull bullet impact thud
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(fatal ? 115 : 135, t);
+    sub.frequency.exponentialRampToValueAtTime(fatal ? 22 : 34, t + (fatal ? 0.95 : 0.34));
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t);
+    sg.gain.linearRampToValueAtTime(fatal ? 0.48 : 0.38, t + 0.008);
+    sg.gain.exponentialRampToValueAtTime(0.0004, t + (fatal ? 1.1 : 0.38));
+    sub.connect(sg);
+    this._connectAndTrack(sub, sg, [sub, sg], 0, 0.45, 'cavern');
+    sub.start(t);
+    sub.stop(t + (fatal ? 1.15 : 0.42));
+
+    // 2. Sharp impact burst
+    const nBuf = this.whiteBuf || this.pinkBuf;
+    if (nBuf) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = nBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, t);
+      lp.frequency.exponentialRampToValueAtTime(180, t + 0.22);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(0.32, t + 0.005);
+      ng.gain.exponentialRampToValueAtTime(0.0004, t + 0.25);
+      n.connect(lp); lp.connect(ng);
+      this._connectAndTrack(n, ng, [n, lp, ng], 0, 0.38, 'cavern');
+      this._startBufferSafe(n, nBuf, t, 0.28);
+    }
+
+    // 3. Fatal 2nd-hit dark cinematic death resonance
+    if (fatal) {
+      [55, 82.41, 103.83].forEach((freq, i) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t + 0.04);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.72, t + 2.4);
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(360, t + 0.04);
+        lp.frequency.exponentialRampToValueAtTime(90, t + 2.4);
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t + 0.04);
+        g.gain.linearRampToValueAtTime(0.14 - i * 0.025, t + 0.16);
+        g.gain.exponentialRampToValueAtTime(0.0003, t + 2.5);
+        osc.connect(lp); lp.connect(g);
+        this._connectAndTrack(osc, g, [osc, lp, g], (i - 1) * 0.3, 0.75, 'cavern');
+        osc.start(t + 0.04);
+        osc.stop(t + 2.55);
+      });
+    }
+  }
+
+  playNullFireCollision(impactNorm = 0.5, pan = 0) {
+    if (!this._canSpawnVoice()) return;
+    const t = this.ctx.currentTime;
+    const amp = clamp(finiteOr(impactNorm, 0.5), 0.15, 1.0);
+    const safePan = clamp(finiteOr(pan, 0), -0.95, 0.95);
+
+    // Metallic crimson-hull thud + low resonant clang (zero high-pitched beeps!)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(148 + amp * 42, t);
+    sub.frequency.exponentialRampToValueAtTime(38, t + 0.24);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t);
+    sg.gain.linearRampToValueAtTime(0.22 * amp, t + 0.006);
+    sg.gain.exponentialRampToValueAtTime(0.0004, t + 0.27);
+    sub.connect(sg);
+    this._connectAndTrack(sub, sg, [sub, sg], safePan, 0.42, 'valley');
+    sub.start(t);
+    sub.stop(t + 0.29);
+
+    const nBuf = this.brownBuf || this.pinkBuf;
+    if (nBuf) {
+      const n = this.ctx.createBufferSource();
+      n.buffer = nBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420 + amp * 340, t);
+      bp.frequency.exponentialRampToValueAtTime(140, t + 0.18);
+      bp.Q.value = 1.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(0.16 * amp, t + 0.005);
+      ng.gain.exponentialRampToValueAtTime(0.0004, t + 0.21);
+      n.connect(bp); bp.connect(ng);
+      this._connectAndTrack(n, ng, [n, bp, ng], safePan, 0.36, 'valley');
+      this._startBufferSafe(n, nBuf, t, 0.23);
+    }
   }
 }
 

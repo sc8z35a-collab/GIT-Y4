@@ -1872,7 +1872,7 @@ export function buildTerrenoGeomorphology(prebaked = null) {
     let zoneJp = biome.nameJp;
     if (inNullErea) zoneJp = 'NULL EREA・地下40m飛行船基地';
     else if (inVillage) zoneJp = '杉ノ郷集落';
-    else if (lfHit && lfHit.landform) zoneJp = lfHit.landform.nameJp;
+    else if (lfHit && lfHit.landform) zoneJp = lfHit.landform.locationNameJp || lfHit.landform.nameJp;
     else if (inRiver) zoneJp = evalFordFactor(safeZ) > 0.35 ? '黒杉川・渡河浅瀬' : '黒杉川の清流';
 
     return {
@@ -1889,7 +1889,7 @@ export function buildTerrenoGeomorphology(prebaked = null) {
   }
 
   /**
-   * Fast survey-grade geomorphological & 24-biome telemetry for the TERRENO 8.0 2D map HUD (< 0.01 ms).
+   * Fast survey-grade geomorphological & 24-biome telemetry for the TERRENO 9.5 2D map HUD (< 0.01 ms).
    */
   function getGeoTelemetryAt(wx, wz) {
     const safeX = Number.isFinite(wx) ? wx : compX;
@@ -1953,8 +1953,8 @@ export function buildTerrenoGeomorphology(prebaked = null) {
       biomeId: biome.id,
       biomeJp: biome.nameJp,
       biomeZone: biome.zone,
-      landformShortJp: lf ? (lf.shortJp || lf.nameJp) : null,
-      landformNameJp: lf ? lf.nameJp : null,
+      landformShortJp: lf ? (lf.shortJp || lf.locationNameJp || lf.nameJp) : null,
+      landformNameJp: lf ? (lf.locationNameJp || lf.nameJp) : null,
       landformCategory: lf ? lf.category : null,
     };
   }

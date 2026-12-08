@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { VILLAGE } from './villageData.js';
 import { NULL_EREA, NULL_ELEVATOR } from './airshipData.js';
 import { isDevLiteActive } from './devLiteMode.js';
+import { HYPER_HOME_STATION, HYPER_NULL_STATION } from './hyperPodData.js';
 
 const DRS_STEPS = [0.85, 1.0, 1.25, 1.5, 1.75, 2.0];
 const DEV_LITE_PIXEL_RATIO = 0.36;
@@ -409,7 +410,29 @@ export class AdaptiveMobileEngine {
         continue;
       }
       const b = entry.light.userData?.building
-        || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' ? entry.zone : 'main');
+        || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' || entry.zone === 'null_force' || entry.zone === 'hyper_station' || entry.zone === 'hyper_elv' || entry.zone === 'hyper_pod' ? entry.zone : 'main');
+      if (b === 'hyper_pod') {
+        const activeHP = activeBuilding === 'hyper_pod' || floorIdx === -60;
+        entry.light.intensity = activeHP ? entry.baseInt : 0;
+        entry._poolActive = activeHP;
+        continue;
+      }
+      if (b === 'hyper_station') {
+        const isHomeLight = entry.name.includes('hyper_home');
+        const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
+        const activeHS = floorIdx === -60 && Math.hypot(playerX - st.cx, playerZ - st.cz) < 42.0;
+        entry.light.intensity = activeHS ? entry.baseInt : 0;
+        entry._poolActive = activeHS;
+        continue;
+      }
+      if (b === 'hyper_elv') {
+        const isHomeLight = entry.name.includes('hyper_home');
+        const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
+        const activeHE = Math.hypot(playerX - st.cx, playerZ - st.cz) < 18.0;
+        entry.light.intensity = activeHE ? entry.baseInt : 0;
+        entry._poolActive = activeHE;
+        continue;
+      }
       if (b === 'null_hangar') {
         const nearNull = Math.hypot(playerX - NULL_EREA.originX, playerZ - NULL_EREA.originZ) < 95.0;
         const activeNH = nearNull && (floorIdx === -40 || activeBuilding === 'null_hangar' || activeBuilding === 'k11');
@@ -427,6 +450,14 @@ export class AdaptiveMobileEngine {
         const activeK11 = activeBuilding === 'k11';
         entry.light.intensity = activeK11 ? entry.baseInt : 0;
         entry._poolActive = activeK11;
+        continue;
+      }
+      if (b === 'null_force') {
+        const nfp = this.house.nullForce?.pose;
+        const nearNf = nfp && Math.hypot(playerX - nfp.cx, playerZ - nfp.cz) < 14.0;
+        const activeNf = activeBuilding === 'null_force' || nearNf;
+        entry.light.intensity = activeBuilding === 'null_force' ? entry.baseInt : (nearNf ? entry.baseInt * 0.55 : 0);
+        entry._poolActive = activeNf;
         continue;
       }
       if (b === 'armor') {
@@ -628,10 +659,23 @@ export class AdaptiveMobileEngine {
       }
 
       const b = entry.light.userData?.building
-        || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' ? entry.zone : 'main');
+        || (entry.zone === 'garage' || entry.zone === 'armor' || entry.zone === 'ext_elv' || entry.zone === 'null_hangar' || entry.zone === 'null_elv' || entry.zone === 'k11' || entry.zone === 'null_force' || entry.zone === 'hyper_station' || entry.zone === 'hyper_elv' || entry.zone === 'hyper_pod' ? entry.zone : 'main');
       let weight = 0.0;
 
-      if (b === 'null_hangar') {
+      if (b === 'hyper_pod') {
+        const pod = this.house.hyperPodSystem?.pod;
+        const nearPod = pod && Math.hypot(playerX - pod.x, playerZ - pod.z) < 22.0;
+        if (activeBuilding === 'hyper_pod' || (currentFloor === -60 && nearPod)) weight = 1.0;
+      } else if (b === 'hyper_station') {
+        const isHomeLight = entry.name.includes('hyper_home');
+        const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
+        if (currentFloor === -60 && Math.hypot(playerX - st.cx, playerZ - st.cz) < 42.0) weight = 1.0;
+      } else if (b === 'hyper_elv') {
+        const isHomeLight = entry.name.includes('hyper_home');
+        const st = isHomeLight ? HYPER_HOME_STATION : HYPER_NULL_STATION;
+        const dElv = Math.hypot(playerX - st.cx, playerZ - st.cz);
+        if (dElv < 16.0 && (entry.floor === 1 ? currentFloor === 1 || dElv < 5.0 : true)) weight = 1.0;
+      } else if (b === 'null_hangar') {
         const nearNull = Math.hypot(playerX - NULL_EREA.originX, playerZ - NULL_EREA.originZ) < 95.0;
         if (nearNull && (currentFloor === -40 || activeBuilding === 'null_hangar')) weight = 1.0;
         else if (nearNull && activeBuilding === 'k11') weight = 0.85;
@@ -643,6 +687,11 @@ export class AdaptiveMobileEngine {
         const nearK11 = kp && Math.hypot(playerX - kp.cx, playerZ - kp.cz) < 24.0;
         if (activeBuilding === 'k11') weight = 1.0;
         else if (nearK11) weight = 0.65;
+      } else if (b === 'null_force') {
+        const nfp = this.house.nullForce?.pose;
+        const nearNf = nfp && Math.hypot(playerX - nfp.cx, playerZ - nfp.cz) < 14.0;
+        if (activeBuilding === 'null_force') weight = 1.0;
+        else if (nearNf) weight = 0.55;
       } else if (b === 'village') {
         if (villageNearSet && villageNearSet.has(entry.name)) {
           weight = 1.0;

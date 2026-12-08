@@ -13,6 +13,9 @@ import { buildArmorCamperAndContainer3D } from './buildArmorCamper3d.js';
 import { buildExtElevator3D } from './buildExtElevator3d.js';
 import { createTerrenoEngine } from './terreno/terrenoEngine.js';
 import { isDevLiteActive } from './devLiteMode.js';
+import { buildNullForce3D } from './buildNullForce3d.js';
+import { buildHyperPod3D } from './buildHyperPod3d.js';
+import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from './hyperPodData.js';
 
 export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   const mat = createSharedMaterials();
@@ -37,8 +40,8 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   exteriorGroup.name = 'DeepForestExterior';
   root.add(exteriorGroup);
 
-  // 12 Levels: -40=NULL EREA B40F Hangar, -3=B4F, -2=B3F, -1=B2F, 0=B1F, 1=1F, 2=2F, 3=3F, 4=4F, 5=5F, 6=6F, 7=RF/Attic
-  const collidersByFloor = { '-40': [], '-3': [], '-2': [], '-1': [], 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] };
+  // 13 Levels: -60=Hyper-Pod B60F Terminals, -40=NULL EREA B40F Hangar, -3=B4F, -2=B3F, -1=B2F, 0=B1F, 1..6F, 7=RF/Attic
+  const collidersByFloor = { '-60': [], '-40': [], '-3': [], '-2': [], '-1': [], 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] };
   const treeColliders = [];
   const boulderColliders = [];
   const interactiveDoors = [];
@@ -2393,6 +2396,17 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   let nullErea = null;
   let airshipK11 = null;
 
+  // =========================================================================
+  // 10j. PARANORMAL HIGH-SPEED SCENIC CRAFT "null force" (WHITE ALIEN ELLIPSOID)
+  // =========================================================================
+  const nfGroundY = terreno ? terreno.getHeightAt(-1.80, -10.40) : -0.35;
+  const nullForce = buildNullForce3D({
+    scene,
+    interactiveProps,
+    interiorLights,
+    groundY: nfGroundY,
+  });
+
   // Static Colliders for NULL EREA Surface (floor 1) & B40F Underground Hangar (floor -40)
   addCollider(1, -28.15, 29906.70, -27.85, 29913.30);
   addCollider(1, -28.00, 29906.70, -22.20, 29906.98);
@@ -2438,6 +2452,49 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   });
 
   // =========================================================================
+  // 10k. HOME <-> NULL EREA 100m 60m HIGH-SPEED ELEVATORS & 1000 km/h MAGLEV POD NETWORK
+  // =========================================================================
+  const hyperPodSystem = buildHyperPod3D({
+    scene,
+    interactiveProps,
+    interiorLights,
+    homeGroundY: HYPER_POD_LINE.homeGroundY,
+    nullGroundY: nullGroundY + 0.03,
+    geomorph: terreno ? terreno.geomorph : null,
+  });
+
+  // Register Static Colliders for BOTH Terminals on Surface (Floor 1) & B60F Underground Platform (Floor -60)
+  [HYPER_HOME_STATION, HYPER_NULL_STATION].forEach((st) => {
+    const PV = st.pavilion;
+    const S = st.shaft;
+    const D = st.door;
+    const PL = st.platform;
+    // Surface Pavilion Walls (East face open!) + 60m Elevator Shaft Walls
+    addCollider(1, PV.minX - 0.12, PV.minZ - 0.12, PV.minX + 0.24, PV.maxZ + 0.12); // Pavilion West wall
+    addCollider(1, PV.minX, PV.minZ - 0.10, PV.maxX, PV.minZ + 0.28);               // Pavilion North glass wall
+    addCollider(1, PV.minX, PV.maxZ - 0.28, PV.maxX, PV.maxZ + 0.10);               // Pavilion South glass wall
+    addCollider(1, S.minX - 0.24, S.minZ - 0.20, S.minX + 0.06, S.maxZ + 0.20);     // Shaft West wall
+    addCollider(1, S.minX - 0.20, S.minZ - 0.24, S.maxX + 0.22, S.minZ + 0.06);     // Shaft North wall
+    addCollider(1, S.minX - 0.20, S.maxZ - 0.06, S.maxX + 0.22, S.maxZ + 0.24);     // Shaft South wall
+    addCollider(1, S.maxX - 0.06, S.minZ - 0.16, S.maxX + 0.24, D.minZ);            // Shaft East-North jamb
+    addCollider(1, S.maxX - 0.06, D.maxZ, S.maxX + 0.24, S.maxZ + 0.16);            // Shaft East-South jamb
+
+    // B60F (-60) Underground Station Perimeter, Shaft Walls & Platform Screen Barrier (leaving Pod Boarding Door open for dynamic gate!)
+    addCollider(-60, S.minX - 0.24, S.minZ - 0.20, S.minX + 0.06, S.maxZ + 0.20);
+    addCollider(-60, S.minX - 0.20, S.minZ - 0.24, S.maxX + 0.22, S.minZ + 0.06);
+    addCollider(-60, S.minX - 0.20, S.maxZ - 0.06, S.maxX + 0.22, S.maxZ + 0.24);
+    addCollider(-60, PL.minX - 0.35, PL.minZ - 0.20, PL.minX + 0.08, D.minZ);       // West-North station wall
+    addCollider(-60, PL.minX - 0.35, D.maxZ, PL.minX + 0.08, PL.maxZ + 0.20);       // West-South station wall
+    addCollider(-60, PL.minX - 0.20, PL.minZ - 0.35, PL.maxX + 0.40, PL.minZ + 0.08); // Station North wall
+    addCollider(-60, PL.minX - 0.20, PL.maxZ - 0.08, PL.maxX + 0.40, PL.maxZ + 0.35); // Station South wall
+    // Platform Screen Barrier Wall along X = PL.screenDoorX (split around boarding gate screenDoorMinZ..screenDoorMaxZ!)
+    addCollider(-60, PL.screenDoorX - 0.12, PL.minZ, PL.screenDoorX + 0.12, PL.screenDoorMinZ);
+    addCollider(-60, PL.screenDoorX - 0.12, PL.screenDoorMaxZ, PL.screenDoorX + 0.12, PL.maxZ);
+    // Pod-Call Kiosk pedestal
+    addCollider(-60, PL.screenDoorX - 0.44, PL.screenDoorMaxZ + 0.62, PL.screenDoorX - 0.04, PL.screenDoorMaxZ + 1.08);
+  });
+
+  // =========================================================================
   // 11. HYPER-BATCHED QUANTIZED STATIC ARCHITECTURE + EXTERIOR + FLOOR CELLS
   // =========================================================================
   const { batchedGroup, cells: towerCells, stats: batchStats } = batchStaticGroupsByCell(
@@ -2456,7 +2513,9 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
       + armorCamper.batchStats.beforeMeshes
       + towContainer.batchStats.beforeMeshes
       + camper.batchStats.beforeMeshes
-      + kei.batchStats.beforeMeshes,
+      + kei.batchStats.beforeMeshes
+      + nullForce.batchStats.beforeMeshes
+      + hyperPodSystem.batchStats.beforeMeshes,
     afterDrawCalls: batchStats.afterDrawCalls
       + elevator.batchStats.afterDrawCalls
       + extElevator.batchStats.afterDrawCalls
@@ -2464,7 +2523,9 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
       + armorCamper.batchStats.afterDrawCalls
       + towContainer.batchStats.afterDrawCalls
       + camper.batchStats.afterDrawCalls
-      + kei.batchStats.afterDrawCalls,
+      + kei.batchStats.afterDrawCalls
+      + nullForce.batchStats.afterDrawCalls
+      + hyperPodSystem.batchStats.afterDrawCalls,
     reductionPct: 0,
     totalTriangles: batchStats.totalTriangles
       + elevator.batchStats.totalTriangles
@@ -2473,7 +2534,9 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
       + armorCamper.batchStats.totalTriangles
       + towContainer.batchStats.totalTriangles
       + camper.batchStats.totalTriangles
-      + kei.batchStats.totalTriangles,
+      + kei.batchStats.totalTriangles
+      + nullForce.batchStats.totalTriangles
+      + hyperPodSystem.batchStats.totalTriangles,
   };
   combinedBatchStats.reductionPct = combinedBatchStats.beforeMeshes > 0
     ? Math.round(((combinedBatchStats.beforeMeshes - combinedBatchStats.afterDrawCalls) / combinedBatchStats.beforeMeshes) * 100)
@@ -2488,6 +2551,11 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
       ? Math.round(((combinedBatchStats.beforeMeshes - combinedBatchStats.afterDrawCalls) / combinedBatchStats.beforeMeshes) * 100)
       : 0;
   }
+
+  // TERRENO Spatial Zone Culling defaults at NARROW-50 1F spawn (eliminates hidden Frame-0 shaders & draw calls!)
+  if (hyperPodSystem.nullRoot) hyperPodSystem.nullRoot.visible = false;
+  if (hyperPodSystem.podRoot) hyperPodSystem.podRoot.visible = false;
+  if (hyperPodSystem.tunnelRoot) hyperPodSystem.tunnelRoot.visible = false;
 
   const zonePromises = new Map();
   const houseObj = {
@@ -2517,6 +2585,8 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
     nullErea,
     nullElevator: null,
     airshipK11,
+    nullForce,
+    hyperPodSystem,
     b3Thermal: null,
     b4Lab: null,
     terreno,

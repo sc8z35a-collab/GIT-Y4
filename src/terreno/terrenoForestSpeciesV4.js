@@ -708,13 +708,15 @@ export function pickPhytosociologicalSpecies(wx, wz, elevASL, slope, onRiverBank
     return 25;                    // Sawara Wetland Cypress
   }
 
-  // 4. Riparian Valley & Moist Gorge Guild (along rivers, waterfalls, oxbows, seepage fens)
+  // 4. Riparian Valley & Moist Gorge Guild (along rivers, waterfalls, oxbows, oases, deltas & seepage fens)
   if (
     onRiverBank ||
     moist > 0.78 ||
     lfKind === 'peat_bog' || lfKind === 'oxbow_cutoff_lake' ||
     lfKind === 'waterfall_multitier' || lfKind === 'waterfall_veil' ||
-    lfKind === 'moss_cascade_ravine'
+    lfKind === 'moss_cascade_ravine' || lfKind === 'desert_oasis_wadis' ||
+    lfKind === 'birdsfoot_delta_distributaries' || lfKind === 'tidal_salt_marsh_creeks' ||
+    lfKind === 'thermokarst_alas_lakes'
   ) {
     if (onRiverBank && roll < 0.46) return 6;  // Kawa-Yanagi Riparian Willow
     if (roll < 0.72) return 19;                // Great Katsura (valley bottom giant!)

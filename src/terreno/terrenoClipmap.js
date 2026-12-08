@@ -547,6 +547,8 @@ void main() {
     if (vWorldPos.x > -0.16 && vWorldPos.x < 5.16 && vWorldPos.z > -0.16 && vWorldPos.z < 10.16) discard;
     if (vWorldPos.x > -10.02 && vWorldPos.x < 10.02 && vWorldPos.z > 29888.98 && vWorldPos.z < 29931.02) discard;
     if (vWorldPos.x > -26.22 && vWorldPos.x < -23.78 && vWorldPos.z > 29908.78 && vWorldPos.z < 29911.22) discard;
+    if (vWorldPos.x > -8.42 && vWorldPos.x < -5.58 && vWorldPos.z > -9.92 && vWorldPos.z < -7.08) discard;
+    if (vWorldPos.x > -101.42 && vWorldPos.x < -98.58 && vWorldPos.z > 29908.58 && vWorldPos.z < 29911.42) discard;
   }
 
   // DEV HYPER-LITE FAST PATH: 1 texture tap (vs 24!), zero triplanar/canopy/cloud/flashlight ALU (~12x cheaper!)

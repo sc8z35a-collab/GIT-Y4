@@ -1,4 +1,5 @@
 import { HOUSE } from './planData.js';
+import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from './hyperPodData.js';
 import { FirstPersonHouseExplorer } from './scene3d.js';
 import { prepareTerrenoGeomorphologyAsync } from './terreno/terrenoGeomorphology.js';
 import { isDevLiteActive, installDevLiteKeyTrigger, wasBootedInDevLite } from './devLiteMode.js';
@@ -26,11 +27,15 @@ const toggleSm11s = document.getElementById('toggle-sm11s');
 const selectWeather = document.getElementById('select-weather');
 const weatherMetaEl = document.getElementById('weather-meta');
 const toggleAutoWeather = document.getElementById('toggle-auto-weather');
+const toggleJetFlight = document.getElementById('toggle-jet-flight');
 const toggleStorm = document.getElementById('toggle-storm');
+const toggleNullFire = document.getElementById('toggle-nullfire');
+const btnNullFireSpawn = document.getElementById('btn-nullfire-spawn');
 const toggleLight = document.getElementById('toggle-light');
 const toggleAudio = document.getElementById('toggle-audio');
 const togglePerfCb = document.getElementById('toggle-perf');
 const toggleDevLite = document.getElementById('toggle-dev-lite');
+const btnSummonNf = document.getElementById('btn-summon-nf');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnDriveExitSettings = document.getElementById('btn-drive-exit-settings');
 const btnInstall = document.getElementById('btn-install');
@@ -40,12 +45,31 @@ const apexAiBadgeEl = document.getElementById('apex-ai-badge');
 const btnAiImport = document.getElementById('btn-ai-import');
 const btnAiReset = document.getElementById('btn-ai-reset');
 const inputAiWeights = document.getElementById('input-ai-weights');
+const npcAiMetaEl = document.getElementById('npc-ai-meta');
+const npcAiBadgeEl = document.getElementById('npc-ai-badge');
+const btnNpcAiImport = document.getElementById('btn-npc-ai-import');
+const btnNpcAiReset = document.getElementById('btn-npc-ai-reset');
+const inputNpcAiWeights = document.getElementById('input-npc-ai-weights');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
 
 const statusToastEl = document.getElementById('status-toast');
+const nullFireDamageFx = document.getElementById('nullfire-damage-fx');
+const nullFirePointer = document.getElementById('nullfire-pointer');
+const nfPointerArrow = document.getElementById('nf-pointer-arrow');
+const nfPointerDist = document.getElementById('nf-pointer-dist');
+const nullFireHud = document.getElementById('nullfire-hud');
+const nfDistVal = document.getElementById('nf-dist-val');
+const nfAltVal = document.getElementById('nf-alt-val');
+const nfSpeedVal = document.getElementById('nf-speed-val');
+const nfHp1 = document.getElementById('nf-hp-1');
+const nfHp2 = document.getElementById('nf-hp-2');
+const nullFireDeathOverlay = document.getElementById('nullfire-death-overlay');
+const nfDeathStats = document.getElementById('nf-death-stats');
+const btnNullFireRespawn = document.getElementById('btn-nullfire-respawn');
 const driveHudEl = document.getElementById('drive-hud');
+const driveSpeedPillEl = document.getElementById('drive-speed-pill');
 const driveSpeedValEl = document.getElementById('drive-speed-val');
 const btnDriveAuto = document.getElementById('btn-drive-auto');
 const btnDriveCam = document.getElementById('btn-drive-cam');
@@ -60,14 +84,63 @@ const btnK11Silo = document.getElementById('btn-k11-silo');
 const btnK11Refuel = document.getElementById('btn-k11-refuel');
 const btnK11CallRv = document.getElementById('btn-k11-call-rv');
 const btnK11CallArmor = document.getElementById('btn-k11-call-armor');
+const nfFlightControls = document.getElementById('nf-flight-controls');
+const nfPhaseValEl = document.getElementById('nf-phase-val');
+const nfAltValEl = document.getElementById('nforce-alt-val');
+const nfEtaSepEl = document.getElementById('nf-eta-sep');
+const nfEtaValEl = document.getElementById('nf-eta-val');
+const btnNfUp = document.getElementById('btn-nf-up');
+const btnNfDown = document.getElementById('btn-nf-down');
+const btnNfAscent = document.getElementById('btn-nf-ascent');
+const btnNfDest = document.getElementById('btn-nf-dest');
+const btnNfOrbit = document.getElementById('btn-nf-orbit');
+const btnNfLand = document.getElementById('btn-nf-land');
+const nfDestPanel = document.getElementById('nf-dest-panel');
+const nfDestSubEl = document.getElementById('nf-dest-sub');
+const btnCloseNfDest = document.getElementById('btn-close-nf-dest');
+const nfCatBar = document.getElementById('nf-cat-bar');
+const nfDestGrid = document.getElementById('nf-dest-grid');
+const nfGuideCard = document.getElementById('nf-guide-card');
+const btnCloseNfGuide = document.getElementById('btn-close-nf-guide');
+const nfGuideNameEl = document.getElementById('nf-guide-name');
+const nfGuideElevEl = document.getElementById('nf-guide-elev');
+const nfGuideDescEl = document.getElementById('nf-guide-desc');
+const btnNfGuideNext = document.getElementById('btn-nf-guide-next');
+const btnNfGuideOrbit = document.getElementById('btn-nf-guide-orbit');
+const btnNfGuideLand = document.getElementById('btn-nf-guide-land');
+
+const vehJetControls = document.getElementById('veh-jet-controls');
+const btnDriveJetPerm = document.getElementById('btn-drive-jet-perm');
+const vehJetFlightPad = document.getElementById('veh-jet-flight-pad');
+const vehJetCountValEl = document.getElementById('veh-jet-count-val');
+const vehJetAltValEl = document.getElementById('veh-jet-alt-val');
+const btnVehJetUp = document.getElementById('btn-veh-jet-up');
+const btnVehJetDown = document.getElementById('btn-veh-jet-down');
 const autopilotStopChip = document.getElementById('autopilot-stop-chip');
 const autopilotStopLabel = document.getElementById('autopilot-stop-label');
+
+const podHudEl = document.getElementById('pod-hud');
+const podPhaseValEl = document.getElementById('pod-phase-val');
+const podRemValEl = document.getElementById('pod-rem-val');
+const podSpeedValEl = document.getElementById('pod-speed-val');
+const btnPodAction = document.getElementById('btn-pod-action');
 
 const mobileActionsEl = document.getElementById('mobile-actions');
 const mobCrouch = document.getElementById('mob-crouch');
 
 const mapModal = document.getElementById('map-modal');
 const terreno2dPanel = document.getElementById('terreno-2d-panel');
+const terreno3dPanel = document.getElementById('terreno-3d-panel');
+const terreno3dLabelsCanvas = document.getElementById('terreno-3d-labels');
+const btnMap2d = document.getElementById('btn-map-2d');
+const btnMap3d = document.getElementById('btn-map-3d');
+const map3dVehSeg = document.getElementById('map3d-veh-seg');
+const btnMap3dStop = document.getElementById('btn-map3d-stop');
+const btnMap3dFocus = document.getElementById('btn-map3d-focus');
+const btnMap3dOverview = document.getElementById('btn-map3d-overview');
+const btnMap3dZoomIn = document.getElementById('btn-map3d-zoom-in');
+const btnMap3dZoomOut = document.getElementById('btn-map3d-zoom-out');
+const map3dMetaLine = document.getElementById('map3d-meta-line');
 const btnCloseMap = document.getElementById('btn-close-map');
 
 const joyZone = document.getElementById('joy-zone');
@@ -76,11 +149,21 @@ const joyKnob = document.getElementById('joy-knob');
 const lookZone = document.getElementById('look-zone');
 
 let mapVisible = false;
+let mapMode = '2d'; // '2d' | '3d'
 let settingsVisible = false;
+let nfDestVisible = false;
+let nfActiveCategory = 'all';
+let nfLastState = null;
 let perfVisible = false;
 let isDriving = false;
+let inHyperPodHud = false;
+let lastPodHudState = null;
+let isPlayerDead = false;
+let deathShownAtMs = 0;
+let hitFlashTimer = null;
+let lastNullFireState = null;
 let hasActiveAutopilot = false;
-let selectedAutopilotVehicle = 'camper'; // 'camper' | 'armor' | 'k11'
+let selectedAutopilotVehicle = 'camper'; // 'kei' | 'camper' | 'armor' | 'k11' | 'null_force'
 let terrenoMap2d = null;
 let toastTimer = null;
 let lastPose = { floor: HOUSE.spawnFloor, sheetIndex: 4, floorCode: '1F', x: 1.62, z: 6.25, yaw: Math.PI, todId: 'day', dx: 0, dz: 1 };
@@ -102,8 +185,18 @@ function releaseClimbHold() {
   }
   if (btnK11Up) btnK11Up.classList.remove('active');
   if (btnK11Down) btnK11Down.classList.remove('active');
+  if (btnVehJetUp) btnVehJetUp.classList.remove('active');
+  if (btnVehJetDown) btnVehJetDown.classList.remove('active');
+  if (btnNfUp) btnNfUp.classList.remove('active');
+  if (btnNfDown) btnNfDown.classList.remove('active');
   if (explorer && typeof explorer.setK11ClimbInput === 'function') {
     explorer.setK11ClimbInput(0);
+  }
+  if (explorer && typeof explorer.setVehicleJetClimbInput === 'function') {
+    explorer.setVehicleJetClimbInput(0);
+  }
+  if (explorer && typeof explorer.setNullForceClimbInput === 'function') {
+    explorer.setNullForceClimbInput(0);
   }
 }
 
@@ -153,12 +246,16 @@ function showStatusToast(message, kind = 'info') {
 }
 
 function setSelectedAutopilotVehicle(v) {
-  selectedAutopilotVehicle = (v === 'armor' || v === 'k11') ? v : 'camper';
+  selectedAutopilotVehicle = (v === 'kei' || v === 'armor' || v === 'k11' || v === 'null_force') ? v : 'camper';
   if (explorer && explorer.setSelectedAutopilotVehicle) {
     explorer.setSelectedAutopilotVehicle(selectedAutopilotVehicle);
   }
   if (terrenoMap2d && terrenoMap2d.getSelectedVehicle && terrenoMap2d.getSelectedVehicle() !== selectedAutopilotVehicle) {
     terrenoMap2d.setSelectedVehicle(selectedAutopilotVehicle);
+  }
+  if (map3dVehSeg) {
+    const btns = map3dVehSeg.querySelectorAll('[data-veh]');
+    btns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-veh') === selectedAutopilotVehicle));
   }
 }
 
@@ -288,6 +385,10 @@ async function ensureMap2D() {
       playUi('ui_toggle');
       setSelectedAutopilotVehicle(vehKey);
     },
+    onToggleJetFlight: (enabled) => {
+      playUi('ui_toggle');
+      applyJetFlight(enabled, false);
+    },
     onSelectDynamicTarget: (kind, vehKey) => {
       if (!explorer || !kind) return;
       playUi('waypoint_set');
@@ -300,10 +401,10 @@ async function ensureMap2D() {
       const key = vehKey || selectedAutopilotVehicle;
       explorer.startCamperAutopilotTo(key, wx, wz, 'custom');
     },
-    onCancelAutopilot: () => {
+    onCancelAutopilot: (vehKey) => {
       if (!explorer) return;
       playUi('ui_toggle');
-      explorer.cancelAutopilot();
+      explorer.cancelAutopilot(vehKey || null);
       if (terrenoMap2d && lastPose) requestAnimationFrame(() => terrenoMap2d.render(lastPose));
     },
     onZoomTick: (zoomIn) => {
@@ -318,6 +419,9 @@ async function ensureMap2D() {
     if (m2d) {
       m2d.mount(terreno2dPanel);
       m2d.setSelectedVehicle(selectedAutopilotVehicle);
+      if (m2d.setJetPermitted && explorer && typeof explorer.isJetFlightPermitted === 'function') {
+        m2d.setJetPermitted(explorer.isJetFlightPermitted());
+      }
     }
     return m2d;
   }).catch(() => {
@@ -327,8 +431,193 @@ async function ensureMap2D() {
   return terrenoMap2dPromise;
 }
 
+function setMapMode(mode) {
+  const next = mode === '3d' ? '3d' : '2d';
+  if (next !== mapMode) playUi('ui_toggle');
+  mapMode = next;
+  if (mapModal) {
+    mapModal.classList.toggle('mode-2d', mapMode === '2d');
+    mapModal.classList.toggle('mode-3d', mapMode === '3d');
+  }
+  if (terreno2dPanel) terreno2dPanel.classList.toggle('hidden', mapMode !== '2d');
+  if (terreno3dPanel) terreno3dPanel.classList.toggle('hidden', mapMode !== '3d');
+  if (btnMap2d) {
+    btnMap2d.classList.toggle('active', mapMode === '2d');
+    btnMap2d.setAttribute('aria-pressed', String(mapMode === '2d'));
+  }
+  if (btnMap3d) {
+    btnMap3d.classList.toggle('active', mapMode === '3d');
+    btnMap3d.setAttribute('aria-pressed', String(mapMode === '3d'));
+  }
+  if (explorer && typeof explorer.setMapMode === 'function') {
+    explorer.setMapMode(mapMode);
+  }
+  if (mapVisible) {
+    if (mapMode === '3d') {
+      const m3d = explorer && typeof explorer.getOrCreateMap3D === 'function' ? explorer.getOrCreateMap3D() : null;
+      if (m3d && lastPose) {
+        m3d.syncPlayerPose(lastPose);
+      }
+      if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
+    } else {
+      ensureMap2D().then((m2d) => {
+        if (mapVisible && mapMode === '2d' && m2d && lastPose) {
+          requestAnimationFrame(() => m2d.render(lastPose));
+        }
+      });
+    }
+  }
+}
+
+function renderMap3DLabels(m3d, pose) {
+  if (!terreno3dLabelsCanvas || !m3d) return;
+  const cw = terreno3dLabelsCanvas.clientWidth || window.innerWidth;
+  const ch = terreno3dLabelsCanvas.clientHeight || window.innerHeight;
+  if (!(cw > 0) || !(ch > 0)) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const bw = Math.round(cw * dpr);
+  const bh = Math.round(ch * dpr);
+  if (terreno3dLabelsCanvas.width !== bw || terreno3dLabelsCanvas.height !== bh) {
+    terreno3dLabelsCanvas.width = bw;
+    terreno3dLabelsCanvas.height = bh;
+  }
+  const ctx = terreno3dLabelsCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  const labels = m3d.getProjectedLabels ? m3d.getProjectedLabels(cw, ch) : [];
+  labels.sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2));
+  const placed = [];
+
+  for (let i = 0; i < labels.length; i++) {
+    const lb = labels[i];
+    ctx.font = '700 11px "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
+    const wMain = ctx.measureText(lb.text || '').width;
+    ctx.font = '600 9.5px ui-monospace, monospace';
+    const wSub = lb.sub ? ctx.measureText(lb.sub).width : 0;
+    const boxW = Math.max(wMain, wSub) + 18;
+    const boxH = lb.sub ? 30 : 20;
+    const bx = lb.x - boxW * 0.5;
+    let by = lb.y - boxH;
+    if (bx + boxW < 8 || bx > cw - 8 || by + boxH < 8 || by > ch - 8) continue;
+
+    // De-overlap: skip crowded minor peaks; smoothly nudge primary hubs vertically so zero labels collide!
+    const collidesAny = (candY) => {
+      for (let j = 0; j < placed.length; j++) {
+        const p = placed[j];
+        if (bx < p.x + p.w + 4 && bx + boxW + 4 > p.x && candY < p.y + p.h + 4 && candY + boxH + 4 > p.y) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (collidesAny(by)) {
+      if ((lb.priority ?? 2) >= 2) continue;
+      let resolved = false;
+      for (const offset of [-(boxH + 6), boxH + 6, -(boxH * 2 + 12), boxH * 2 + 12]) {
+        const candY = by + offset;
+        if (candY >= 48 && candY + boxH <= ch - 48 && !collidesAny(candY)) {
+          by = candY;
+          resolved = true;
+          break;
+        }
+      }
+      if (!resolved) continue;
+    }
+    placed.push({ x: bx, y: by, w: boxW, h: boxH });
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 13, 24, 0.72)';
+    ctx.strokeStyle = lb.color || '#38bdf8';
+    ctx.lineWidth = lb.priority === 0 ? 1.5 : 1.0;
+    const r = 7;
+    ctx.beginPath();
+    ctx.moveTo(bx + r, by);
+    ctx.lineTo(bx + boxW - r, by);
+    ctx.quadraticCurveTo(bx + boxW, by, bx + boxW, by + r);
+    ctx.lineTo(bx + boxW, by + boxH - r);
+    ctx.quadraticCurveTo(bx + boxW, by + boxH, bx + boxW - r, by + boxH);
+    ctx.lineTo(bx + r, by + boxH);
+    ctx.quadraticCurveTo(bx, by + boxH, bx, by + boxH - r);
+    ctx.lineTo(bx, by + r);
+    ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 11px "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif';
+    ctx.fillText(lb.text, lb.x, lb.sub ? (by + 10.5) : (by + boxH * 0.5));
+    if (lb.sub) {
+      ctx.fillStyle = lb.color || '#7dd3fc';
+      ctx.font = '600 9.5px ui-monospace, monospace';
+      ctx.fillText(lb.sub, lb.x, by + 22);
+    }
+    ctx.restore();
+  }
+
+  if (btnMap3dStop) {
+    const anyAuto = Boolean(
+      pose?.autopilotRoutes?.kei || pose?.autopilotRoutes?.camper || pose?.autopilotRoutes?.armor || pose?.autopilotRoutes?.k11 || hasActiveAutopilot,
+    );
+    btnMap3dStop.classList.toggle('hidden', !anyAuto);
+  }
+  if (map3dMetaLine && pose) {
+    const hp = pose.hyperPodPose;
+    if (hp && hp.isMoving) {
+      map3dMetaLine.textContent = `3D地形マップ • HYPER-POD ${Math.round(hp.speedKmh || 0)} km/h 走行中`;
+    } else if (pose.room && pose.room.nameJp) {
+      map3dMetaLine.textContent = `3D地形マップ • ${pose.room.nameJp}`;
+    } else {
+      map3dMetaLine.textContent = '3D地形マップ • 60×60km';
+    }
+  }
+}
+
+function updatePodHUD(active, state = null) {
+  inHyperPodHud = Boolean(active);
+  lastPodHudState = state;
+  if (podHudEl) {
+    podHudEl.classList.toggle('hidden', !inHyperPodHud || mapVisible || isPlayerDead);
+  }
+  if (!inHyperPodHud || !state) return;
+  if (podSpeedValEl) podSpeedValEl.textContent = String(state.speedKmh ?? 0);
+  if (podRemValEl) podRemValEl.textContent = ((state.remainingDistM ?? 0) / 1000).toFixed(1);
+  if (podPhaseValEl) {
+    const phaseMap = {
+      DOCKED_HOME: '自宅B60F駅 停車中',
+      DOCKED_NULL: 'NULL 100m駅 停車中',
+      DOOR_CLOSING: '気密ドア閉鎖中',
+      LEVITATING: '超電導磁気浮上',
+      ACCELERATING: 'リニア超加速中',
+      CRUISING: '1000km/h 巡航中',
+      DECELERATING: '回生ブレーキ減速中',
+      DOOR_OPENING: '到着・気密解除中',
+    };
+    podPhaseValEl.textContent = phaseMap[state.phase] || '待機中';
+  }
+  if (btnPodAction) {
+    if (state.isMoving) {
+      btnPodAction.disabled = !state.canSkip;
+      btnPodAction.classList.toggle('is-skip', Boolean(state.canSkip));
+      btnPodAction.textContent = state.canSkip ? '到着接近 (スキップ)' : '到着減速中...';
+    } else if (state.phase === 'DOCKED_HOME' || state.phase === 'DOCKED_NULL') {
+      btnPodAction.disabled = false;
+      btnPodAction.classList.remove('is-skip');
+      btnPodAction.textContent = state.phase === 'DOCKED_HOME' ? '1000km/h 発進 → NULL駅' : '1000km/h 帰還 → 自宅駅';
+    } else {
+      btnPodAction.disabled = true;
+      btnPodAction.classList.remove('is-skip');
+      btnPodAction.textContent = '発進シーケンス中...';
+    }
+  }
+}
+
 function syncGameplayOverlayVisibility() {
-  const hideGameplay = mapVisible;
+  const hideGameplay = mapVisible || isPlayerDead;
   if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
   if (touchLayerEl) touchLayerEl.classList.toggle('hidden', hideGameplay);
   if (reticleEl) reticleEl.classList.toggle('hidden', hideGameplay);
@@ -337,11 +626,113 @@ function syncGameplayOverlayVisibility() {
     if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
     if (driveHudEl) driveHudEl.classList.add('hidden');
     if (autopilotStopChip) autopilotStopChip.classList.add('hidden');
+    if (podHudEl) podHudEl.classList.add('hidden');
+    if (nullFireHud) nullFireHud.classList.add('hidden');
+    if (nullFirePointer) nullFirePointer.classList.add('hidden');
   } else {
     if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
     if (mobileActionsEl) mobileActionsEl.classList.toggle('hidden', isDriving);
     if (autopilotStopChip) autopilotStopChip.classList.toggle('hidden', isDriving || !hasActiveAutopilot);
+    if (podHudEl) podHudEl.classList.toggle('hidden', !inHyperPodHud);
+    if (lastNullFireState) renderNullFireUI(lastNullFireState);
   }
+}
+
+function triggerNullFireHitFlash() {
+  if (!nullFireDamageFx) return;
+  nullFireDamageFx.classList.add('nf-hit-flash');
+  if (hitFlashTimer) clearTimeout(hitFlashTimer);
+  hitFlashTimer = setTimeout(() => {
+    nullFireDamageFx.classList.remove('nf-hit-flash');
+    hitFlashTimer = null;
+  }, 240);
+}
+
+function renderNullFireUI(st) {
+  lastNullFireState = st || null;
+  const active = Boolean(st && st.active);
+  const showHud = active && !mapVisible && !isPlayerDead;
+
+  if (nullFireHud) {
+    nullFireHud.classList.toggle('hidden', !showHud);
+    if (showHud) {
+      nullFireHud.classList.toggle('nf-charging', Boolean(st.charging));
+      const d = Number.isFinite(st.distM) ? Math.round(st.distM) : 0;
+      const alt = Number.isFinite(st.altAbovePlayerM) ? Math.round(st.altAbovePlayerM) : 0;
+      const spd = Number.isFinite(st.speedKmh) ? Math.round(st.speedKmh) : 0;
+      if (nfDistVal) nfDistVal.textContent = String(d);
+      if (nfAltVal) nfAltVal.textContent = alt >= 0 ? `+${alt}` : String(alt);
+      if (nfSpeedVal) nfSpeedVal.textContent = String(spd);
+      const hp = Number.isFinite(st.hpRemaining) ? st.hpRemaining : 2;
+      if (nfHp1) nfHp1.classList.toggle('lost', hp < 1);
+      if (nfHp2) nfHp2.classList.toggle('lost', hp < 2);
+    }
+  }
+
+  if (nullFireDamageFx) {
+    const critical = active && !isPlayerDead && Number.isFinite(st.hpRemaining) && st.hpRemaining === 1;
+    nullFireDamageFx.classList.toggle('nf-critical', critical);
+    nullFireDamageFx.classList.toggle('nf-charge-lock', showHud && Boolean(st.charging));
+  }
+
+  if (nullFirePointer) {
+    const scr = st?.screen;
+    const showPtr = showHud && Boolean(scr && !scr.onScreen);
+    nullFirePointer.classList.toggle('hidden', !showPtr);
+    if (showPtr) {
+      nullFirePointer.classList.toggle('nf-charging', Boolean(st.charging));
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const rx = Math.max(60, Math.min(vw * 0.42, vw * 0.5 - 48));
+      const ry = Math.max(50, Math.min(vh * 0.36, vh * 0.5 - 66));
+      const px = vw * 0.5 + (scr.nx || 0) * rx;
+      const py = vh * 0.5 - (scr.ny || 0) * ry;
+      nullFirePointer.style.left = `${px.toFixed(1)}px`;
+      nullFirePointer.style.top = `${py.toFixed(1)}px`;
+      if (nfPointerArrow) {
+        const rotRad = (scr.angleRad || 0) + Math.PI * 0.5;
+        nfPointerArrow.style.transform = `rotate(${rotRad.toFixed(3)}rad)`;
+      }
+      if (nfPointerDist) {
+        const d = Number.isFinite(st.distM) ? st.distM : 0;
+        nfPointerDist.textContent = d >= 1000 ? `${(d / 1000).toFixed(1)}km` : `${Math.round(d)}m`;
+      }
+    }
+  }
+}
+
+function showNullFireDeath(st) {
+  isPlayerDead = true;
+  deathShownAtMs = performance.now();
+  releaseAllTouchInputs();
+  exitPointerLockSafe();
+  if (settingsVisible) toggleSettings(false);
+  if (mapVisible) toggleMap(false);
+  triggerNullFireHitFlash();
+  if (nfDeathStats && st) {
+    const sec = Math.max(1, Math.round(st.encounterElapsed || 0));
+    const maxKmh = Math.round(st.maxReachedKmh || st.speedKmh || 0);
+    const dodged = st.shotsDodged || 0;
+    const deaths = st.deathCount || 1;
+    nfDeathStats.textContent = `追跡 ${sec}秒 • 最高 ${maxKmh} km/h • 回避 ${dodged}発 • 死亡 ${deaths}回`;
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.remove('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'false');
+  }
+  syncGameplayOverlayVisibility();
+}
+
+function hideNullFireDeath() {
+  isPlayerDead = false;
+  if (nullFireDamageFx) {
+    nullFireDamageFx.classList.remove('nf-hit-flash', 'nf-critical', 'nf-charge-lock');
+  }
+  if (nullFireDeathOverlay) {
+    nullFireDeathOverlay.classList.add('hidden');
+    nullFireDeathOverlay.setAttribute('aria-hidden', 'true');
+  }
+  syncGameplayOverlayVisibility();
 }
 
 function toggleSettings(force = null) {
@@ -363,6 +754,114 @@ function toggleSettings(force = null) {
   }
 }
 
+function formatEtaJp(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return `約${s}秒`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `約${m}分${rem}秒` : `約${m}分`;
+}
+
+function renderNfDestGrid() {
+  if (!nfDestGrid || !explorer || typeof explorer.getNullForceScenicLocations !== 'function') return;
+  const all = explorer.getNullForceScenicLocations() || [];
+  const filtered = nfActiveCategory === 'all' ? all : all.filter((l) => l.category === nfActiveCategory);
+  const nf = explorer.house?.nullForce;
+  const curX = nf?.pose?.cx ?? 0;
+  const curZ = nf?.pose?.cz ?? 0;
+  const queuedId = nf?.queuedDest?.id || null;
+
+  if (nfDestSubEl) {
+    if (nf?.phase === 'AUTO_ASCENT' || nf?.phase === 'BOARDING_SEAL') {
+      nfDestSubEl.textContent = '現在、上空2,000mへ自動上昇中（最大時速100km）｜ここで事前予約すると到達と同時に最大時速950kmで発進します';
+    } else if (nf?.phase === 'HYPER_CRUISE') {
+      nfDestSubEl.textContent = '超高速移動中（最大時速950km）｜別の絶景へ目的地を変更できます（WASD/スティックで自由操縦へ切替可）';
+    } else {
+      nfDestSubEl.textContent = '任意の高度から発進可能｜行きたい絶景を選択すると最大時速950kmで超高速自動案内します（WASD/スティックで自由操縦可）';
+    }
+  }
+
+  const frag = document.createDocumentFragment();
+  filtered.forEach((loc) => {
+    const distM = Math.hypot(loc.x - curX, loc.z - curZ);
+    const distKm = distM / 1000.0;
+    const estSec = distM < 80 ? 3 : Math.max(4, Math.round(distM / (950 / 3.6) + 6));
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nf-dest-card${queuedId === loc.id ? ' queued' : ''}`;
+    btn.dataset.destId = loc.id;
+
+    const top = document.createElement('div');
+    top.className = 'nf-dest-card-top';
+    const cat = document.createElement('span');
+    cat.className = 'nf-dest-cat';
+    cat.textContent = loc.categoryJp || '絶景';
+    const elev = document.createElement('span');
+    elev.className = 'nf-dest-elev';
+    elev.textContent = `EL ${loc.elevASL >= 0 ? '+' : ''}${loc.elevASL}m`;
+    top.append(cat, elev);
+
+    const name = document.createElement('div');
+    name.className = 'nf-dest-name';
+    name.textContent = loc.nameJp;
+
+    const sub = document.createElement('div');
+    sub.className = 'nf-dest-sub';
+    sub.textContent = loc.subtitleJp || '';
+
+    const meta = document.createElement('div');
+    meta.className = 'nf-dest-meta';
+    const dSpan = document.createElement('span');
+    dSpan.textContent = distKm >= 1.0 ? `${distKm.toFixed(1)} km` : `${Math.round(distM)} m`;
+    const tSpan = document.createElement('span');
+    tSpan.textContent = queuedId === loc.id ? '予約済み' : `${formatEtaJp(estSec)} (MAX 950km/h)`;
+    meta.append(dSpan, tSpan);
+
+    btn.append(top, name, sub, meta);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playUi('waypoint_set');
+      if (explorer) explorer.selectNullForceDestination(loc.id);
+      toggleNfDestPanel(false);
+    });
+    frag.appendChild(btn);
+  });
+  nfDestGrid.replaceChildren(frag);
+}
+
+function toggleNfDestPanel(force = null) {
+  const next = force !== null ? Boolean(force) : !nfDestVisible;
+  if (next !== nfDestVisible) playUi('ui_toggle');
+  nfDestVisible = next;
+  if (nfDestPanel) {
+    nfDestPanel.classList.toggle('hidden', !nfDestVisible);
+    nfDestPanel.setAttribute('aria-hidden', String(!nfDestVisible));
+  }
+  if (btnNfDest) btnNfDest.classList.toggle('active', nfDestVisible);
+  if (nfDestVisible) {
+    releaseAllTouchInputs();
+    exitPointerLockSafe();
+    if (settingsVisible) toggleSettings(false);
+    if (mapVisible) toggleMap(false);
+    renderNfDestGrid();
+  }
+}
+
+function showNfGuideCard(dest) {
+  if (!nfGuideCard || !dest) return;
+  if (nfGuideNameEl) nfGuideNameEl.textContent = dest.nameJp || '絶景ロケーション';
+  if (nfGuideElevEl) {
+    const el = Number.isFinite(dest.elevASL) ? dest.elevASL : 0;
+    nfGuideElevEl.textContent = `EL ${el >= 0 ? '+' : ''}${el}m`;
+  }
+  if (nfGuideDescEl) nfGuideDescEl.textContent = dest.guideNoteJp || dest.subtitleJp || '';
+  nfGuideCard.classList.remove('hidden');
+}
+
+function hideNfGuideCard() {
+  if (nfGuideCard) nfGuideCard.classList.add('hidden');
+}
+
 function toggleMap(force = null) {
   const next = force !== null ? Boolean(force) : !mapVisible;
   if (next !== mapVisible) playUi(next ? 'map_open' : 'map_close');
@@ -380,21 +879,33 @@ function toggleMap(force = null) {
     releaseAllTouchInputs();
     exitPointerLockSafe();
     if (settingsVisible) toggleSettings(false);
+    if (nfDestVisible) toggleNfDestPanel(false);
     if (explorer) {
       explorer.setMapOpen(true);
-      if (explorer.drivingVehicle === 'k11' || explorer.activeBuilding === 'k11') {
+      if (typeof explorer.setMapMode === 'function') explorer.setMapMode(mapMode);
+      if (explorer.drivingVehicle === 'null_force' || explorer.activeBuilding === 'null_force') {
+        setSelectedAutopilotVehicle('null_force');
+      } else if (explorer.drivingVehicle === 'k11' || explorer.activeBuilding === 'k11') {
         setSelectedAutopilotVehicle('k11');
       } else if (explorer.drivingVehicle === 'armor' || explorer.activeBuilding === 'armor') {
         setSelectedAutopilotVehicle('armor');
+      } else if (explorer.drivingVehicle === 'kei' || explorer.activeBuilding === 'kei') {
+        setSelectedAutopilotVehicle('kei');
       } else if (explorer.drivingVehicle === 'camper' || explorer.activeBuilding === 'camper') {
         setSelectedAutopilotVehicle('camper');
       }
     }
-    ensureMap2D().then((m2d) => {
-      if (mapVisible && m2d && lastPose) {
-        requestAnimationFrame(() => m2d.render(lastPose));
-      }
-    });
+    if (mapMode === '3d') {
+      const m3d = explorer && typeof explorer.getOrCreateMap3D === 'function' ? explorer.getOrCreateMap3D() : null;
+      if (m3d && lastPose) m3d.syncPlayerPose(lastPose);
+      if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
+    } else {
+      ensureMap2D().then((m2d) => {
+        if (mapVisible && mapMode === '2d' && m2d && lastPose) {
+          requestAnimationFrame(() => m2d.render(lastPose));
+        }
+      });
+    }
   } else if (explorer) {
     explorer.setMapOpen(false);
   }
@@ -459,8 +970,17 @@ function updateDriveHUD(driving, state = {}) {
   isDriving = Boolean(driving);
   hasActiveAutopilot = Boolean(state.autopilotActive);
   const isK11 = isDriving && state.vehicle === 'k11';
-  if (!isK11 && activeClimbPointerId !== null) {
+  const isNullForce = isDriving && state.vehicle === 'null_force';
+  const isGroundCar = isDriving && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor');
+  if (!isK11 && !isGroundCar && !isNullForce && activeClimbPointerId !== null) {
     releaseClimbHold();
+  }
+  if (!isNullForce) {
+    nfLastState = null;
+    if (nfDestVisible) toggleNfDestPanel(false);
+    hideNfGuideCard();
+  } else {
+    nfLastState = state;
   }
   if (!mapVisible) {
     if (driveHudEl) driveHudEl.classList.toggle('hidden', !isDriving);
@@ -470,9 +990,51 @@ function updateDriveHUD(driving, state = {}) {
     }
   }
   if (k11FlightControls) k11FlightControls.classList.toggle('hidden', !isK11);
+  if (nfFlightControls) nfFlightControls.classList.toggle('hidden', !isNullForce);
+  if (vehJetControls) vehJetControls.classList.toggle('hidden', !isGroundCar);
+  if (driveSpeedPillEl) {
+    driveSpeedPillEl.classList.toggle('nf-hyper', isNullForce && (state.speedKmh ?? 0) >= 420);
+  }
   if (btnDriveExitSettings) btnDriveExitSettings.classList.toggle('hidden', !isDriving);
   if (isDriving) {
     if (driveSpeedValEl) driveSpeedValEl.textContent = String(state.speedKmh ?? 0);
+    if (isNullForce) {
+      if (nfPhaseValEl) nfPhaseValEl.textContent = state.phaseLabelJp || 'null force';
+      if (nfAltValEl) nfAltValEl.textContent = String(state.altAgl ?? 0);
+      const showEta = (state.phase === 'HYPER_CRUISE' || state.phase === 'AUTO_ASCENT') && (state.etaSec > 0);
+      if (nfEtaSepEl) nfEtaSepEl.classList.toggle('hidden', !showEta);
+      if (nfEtaValEl) {
+        nfEtaValEl.classList.toggle('hidden', !showEta);
+        if (showEta) {
+          const distStr = state.phase === 'HYPER_CRUISE' && state.remDistM > 0
+            ? (state.remDistM >= 1000 ? `${(state.remDistM / 1000).toFixed(1)}km • ` : `${state.remDistM}m • `)
+            : '';
+          nfEtaValEl.textContent = `${distStr}${formatEtaJp(state.etaSec)}`;
+        }
+      }
+      if (btnNfAscent) {
+        const isAscending = state.phase === 'AUTO_ASCENT' || state.phase === 'BOARDING_SEAL';
+        const showAscent = isAscending || Boolean(state.canAutoAscent);
+        btnNfAscent.classList.toggle('hidden', !showAscent);
+        btnNfAscent.classList.toggle('active', isAscending);
+        btnNfAscent.textContent = isAscending ? '上昇中' : '2000m上昇';
+      }
+      if (btnNfOrbit) {
+        const showOrbit = state.phase === 'SCENIC_ARRIVAL';
+        btnNfOrbit.classList.toggle('hidden', !showOrbit);
+        btnNfOrbit.classList.toggle('active', Boolean(state.orbitEnabled));
+        btnNfOrbit.textContent = state.orbitEnabled ? '周回ON' : '周回展望';
+      }
+      if (btnNfGuideOrbit) {
+        btnNfGuideOrbit.textContent = state.orbitEnabled ? '周回停止' : '周回展望';
+      }
+      if (btnNfLand) {
+        const landed = state.phase === 'PARKED' || ((state.altAgl ?? 0) <= 2.4 && state.phase !== 'DESCENDING_LAND');
+        btnNfLand.classList.toggle('hidden', landed);
+        btnNfLand.classList.toggle('active', state.phase === 'DESCENDING_LAND');
+        btnNfLand.textContent = state.phase === 'DESCENDING_LAND' ? '着陸中' : '着陸';
+      }
+    }
     if (isK11) {
       if (k11AltValEl) k11AltValEl.textContent = String(state.altAgl ?? 0);
       if (k11FuelValEl) {
@@ -482,27 +1044,48 @@ function updateDriveHUD(driving, state = {}) {
       if (k11WindValEl) k11WindValEl.textContent = String(state.windKmh ?? 0);
       if (btnK11Silo) btnK11Silo.classList.toggle('hidden', !state.nearSilo);
       if (btnK11Refuel) btnK11Refuel.classList.toggle('hidden', !state.canRefuel);
+    } else if (isGroundCar) {
+      const jetPerm = Boolean(state.jetPermitted);
+      const jetAct = Boolean(state.jetActive);
+      if (btnDriveJetPerm) {
+        btnDriveJetPerm.classList.toggle('active', jetPerm || jetAct);
+        btnDriveJetPerm.textContent = jetAct ? '✈ ジェット飛行中' : (jetPerm ? '✈ ジェット許可ON' : '✈ ジェット許可');
+      }
+      if (vehJetFlightPad) {
+        vehJetFlightPad.classList.toggle('hidden', !jetPerm && !jetAct);
+      }
+      if (vehJetCountValEl) vehJetCountValEl.textContent = String(state.jetCount ?? (state.vehicle === 'armor' ? 6 : (state.vehicle === 'kei' ? 2 : 4)));
+      if (vehJetAltValEl) vehJetAltValEl.textContent = String(state.jetAltAgl ?? 0);
     }
     if (btnDriveAuto) {
-      const canAuto = state.canAutopilot !== false && (state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
+      const canAuto = state.canAutopilot !== false && (state.vehicle === 'kei' || state.vehicle === 'camper' || state.vehicle === 'armor' || state.vehicle === 'k11');
       btnDriveAuto.classList.toggle('hidden', !canAuto);
       btnDriveAuto.classList.toggle('active', Boolean(state.autopilotActive));
       btnDriveAuto.textContent = state.autopilotActive ? (isK11 ? '自動航行ON' : '自動ON') : (isK11 ? '自動航行' : '自動運転');
     }
     if (btnDriveCam) {
-      const modeLabel = state.camMode === 'hood' ? (isK11 ? '機首' : '前方') : (state.camMode === 'chase' ? '後方' : (isK11 ? '操縦席' : '運転席'));
+      const modeLabel = isNullForce
+        ? (state.camMode === 'hood' ? '前方' : (state.camMode === 'chase' ? '機外' : '機内'))
+        : (state.camMode === 'hood' ? (isK11 ? '機首' : '前方') : (state.camMode === 'chase' ? '後方' : (isK11 ? '操縦席' : '運転席')));
       btnDriveCam.textContent = `視点:${modeLabel}`;
     }
-    if (btnDriveExit) btnDriveExit.textContent = isK11 ? '離席' : '降車';
+    if (btnDriveExit) {
+      btnDriveExit.textContent = isNullForce
+        ? ((state.altAgl ?? 0) > 3 ? '着陸降機' : '降機')
+        : (isK11 ? '離席' : '降車');
+    }
     if (toggleLight) toggleLight.checked = Boolean(state.headlightsOn);
   } else {
     if (autopilotStopLabel && hasActiveAutopilot) {
+      const autoCount = [state.autopilotKei, state.autopilotCamper, state.autopilotArmor, state.autopilotK11].filter(Boolean).length;
       if (state.ridingAutopilot === 'k11') autopilotStopLabel.textContent = 'K-11 自動飛行中（乗船中）・停止';
       else if (state.ridingAutopilot === 'armor') autopilotStopLabel.textContent = 'ARMOR-155 自動走行中（乗車中）・停止';
       else if (state.ridingAutopilot === 'camper') autopilotStopLabel.textContent = 'キャンピングカー自動走行中（乗車中）・停止';
+      else if (state.ridingAutopilot === 'kei') autopilotStopLabel.textContent = 'KEI-340 自動走行中（乗車中）・停止';
+      else if (autoCount >= 2) autopilotStopLabel.textContent = '複数車両 自動運行中・停止';
       else if (state.autopilotK11) autopilotStopLabel.textContent = 'K-11 自動飛行中・停止';
-      else if (state.autopilotArmor && state.autopilotCamper) autopilotStopLabel.textContent = '複数車両 自動走行中・停止';
       else if (state.autopilotArmor) autopilotStopLabel.textContent = 'ARMOR-155 自動走行中・停止';
+      else if (state.autopilotKei) autopilotStopLabel.textContent = 'KEI-340 自動走行中・停止';
       else autopilotStopLabel.textContent = 'キャンピングカー自動走行中・停止';
     }
     if (toggleLight && explorer) toggleLight.checked = Boolean(explorer.flashlightOn);
@@ -562,6 +1145,17 @@ function applyDevLite(enabled, persist = true, via = 'ui') {
   return on;
 }
 
+function applyJetFlight(enabled, silent = false) {
+  const on = Boolean(enabled);
+  if (toggleJetFlight) toggleJetFlight.checked = on;
+  if (explorer && typeof explorer.setJetFlightPermitted === 'function') {
+    explorer.setJetFlightPermitted(on, silent);
+  }
+  if (terrenoMap2d && terrenoMap2d.setJetPermitted) {
+    terrenoMap2d.setJetPermitted(on);
+  }
+}
+
 function syncWeatherUi(st) {
   if (!st) return;
   if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
@@ -592,9 +1186,30 @@ function syncApexAiUi() {
   }
 }
 
+function syncNpcAiUi() {
+  if (!explorer || !explorer.getBioWalkerMeta) return;
+  const meta = explorer.getBioWalkerMeta();
+  if (!meta) return;
+  if (npcAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}`;
+  }
+  if (npcAiBadgeEl) {
+    npcAiBadgeEl.textContent = meta.isCustom ? 'G4-RL' : 'BIOMECH';
+    npcAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnNpcAiReset) {
+    btnNpcAiReset.classList.toggle('hidden', !meta.isCustom);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncApexAiUi();
+  syncNpcAiUi();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
@@ -602,6 +1217,10 @@ function syncAllSettingsUi() {
     : explorer.terreno?.weather?.getState?.(explorer.floorY);
   if (wState) syncWeatherUi(wState);
   if (toggleStorm) toggleStorm.checked = Boolean(explorer.terreno?.storm?.enabled);
+  if (toggleJetFlight && typeof explorer.isJetFlightPermitted === 'function') {
+    toggleJetFlight.checked = Boolean(explorer.isJetFlightPermitted());
+  }
+  if (toggleNullFire) toggleNullFire.checked = Boolean(explorer.nullFire?.enabled ?? true);
   if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted && !explorer.devLiteMode;
   if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
 }
@@ -617,8 +1236,181 @@ function parseFiniteParam(raw) {
 // ---- Wire HUD & Settings Events ----
 if (btnMap) btnMap.addEventListener('click', () => toggleMap());
 if (btnCloseMap) btnCloseMap.addEventListener('click', () => toggleMap(false));
+if (btnMap2d) btnMap2d.addEventListener('click', () => setMapMode('2d'));
+if (btnMap3d) btnMap3d.addEventListener('click', () => setMapMode('3d'));
 if (btnSettings) btnSettings.addEventListener('click', () => toggleSettings());
 if (btnCloseSettings) btnCloseSettings.addEventListener('click', () => toggleSettings(false));
+
+if (btnPodAction) {
+  btnPodAction.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!explorer) return;
+    playUi('ui_toggle');
+    if (lastPodHudState && lastPodHudState.isMoving) {
+      explorer.skipHyperPodApproach();
+    } else {
+      explorer.launchHyperPod();
+    }
+  });
+}
+
+if (map3dVehSeg) {
+  map3dVehSeg.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-veh]');
+    if (!btn) return;
+    e.stopPropagation();
+    playUi('ui_toggle');
+    setSelectedAutopilotVehicle(btn.getAttribute('data-veh'));
+  });
+}
+if (btnMap3dStop) {
+  btnMap3dStop.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!explorer) return;
+    playUi('ui_toggle');
+    explorer.cancelAutopilot();
+  });
+}
+if (btnMap3dFocus) {
+  btnMap3dFocus.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('ui_toggle');
+    const focused = m3d.toggleFocusMode();
+    btnMap3dFocus.classList.toggle('is-active', Boolean(focused));
+  });
+}
+if (btnMap3dOverview) {
+  btnMap3dOverview.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('ui_toggle');
+    m3d.resetOverview(false);
+    if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+  });
+}
+if (btnMap3dZoomIn) {
+  btnMap3dZoomIn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('zoom_in');
+    m3d.zoomByFactor(0.76);
+  });
+}
+if (btnMap3dZoomOut) {
+  btnMap3dZoomOut.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    playUi('zoom_out');
+    m3d.zoomByFactor(1.30);
+  });
+}
+
+// ---- Interactive 3D Map Camera & Pick Controller (Orbit / Pan / Pinch-Zoom / Tap-to-Route) ----
+if (terreno3dPanel) {
+  const pointers3d = new Map();
+  let drag3dMode = 'orbit'; // 'orbit' | 'pan'
+  let drag3dMoved = 0;
+  let tap3dStart = null;
+  let prevPinchDist = 0;
+  let prevPinchMid = null;
+
+  terreno3dPanel.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  terreno3dPanel.addEventListener('pointerdown', (e) => {
+    if (!mapVisible || mapMode !== '3d' || !explorer) return;
+    if (e.target.closest('button, .map2d-tl-dock, .map2d-br-dock, .map-float-tr')) return;
+    e.preventDefault();
+    try { terreno3dPanel.setPointerCapture(e.pointerId); } catch (_) {}
+    pointers3d.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    if (pointers3d.size === 1) {
+      drag3dMode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
+      drag3dMoved = 0;
+      tap3dStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+      prevPinchDist = 0;
+      prevPinchMid = null;
+    } else if (pointers3d.size === 2) {
+      tap3dStart = null;
+      const pts = Array.from(pointers3d.values());
+      prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      prevPinchMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+    }
+  });
+
+  terreno3dPanel.addEventListener('pointermove', (e) => {
+    if (!pointers3d.has(e.pointerId) || !mapVisible || mapMode !== '3d') return;
+    const m3d = explorer?.getOrCreateMap3D?.();
+    if (!m3d) return;
+    const prev = pointers3d.get(e.pointerId);
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    prev.x = e.clientX;
+    prev.y = e.clientY;
+    const rect = terreno3dPanel.getBoundingClientRect();
+
+    if (pointers3d.size === 1) {
+      drag3dMoved += Math.hypot(dx, dy);
+      if (drag3dMode === 'pan') {
+        m3d.panByScreenDelta(dx, dy, rect.width, rect.height);
+        if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+      } else {
+        m3d.orbitByDelta(dx, dy);
+      }
+    } else if (pointers3d.size >= 2) {
+      const pts = Array.from(pointers3d.values());
+      const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const curMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      if (prevPinchDist > 8 && curDist > 8) {
+        m3d.zoomByFactor(prevPinchDist / curDist);
+      }
+      if (prevPinchMid) {
+        m3d.panByScreenDelta(curMid.x - prevPinchMid.x, curMid.y - prevPinchMid.y, rect.width, rect.height);
+        if (btnMap3dFocus) btnMap3dFocus.classList.remove('is-active');
+      }
+      prevPinchDist = curDist;
+      prevPinchMid = curMid;
+    }
+  });
+
+  const end3dPointer = (e, allowTap) => {
+    if (!pointers3d.has(e.pointerId)) return;
+    pointers3d.delete(e.pointerId);
+    if (allowTap && tap3dStart && tap3dStart.pointerId === e.pointerId && drag3dMoved < 8 && pointers3d.size === 0) {
+      const m3d = explorer?.getOrCreateMap3D?.();
+      if (m3d) {
+        const rect = terreno3dPanel.getBoundingClientRect();
+        const hit = m3d.pickAtScreenPoint(e.clientX, e.clientY, rect);
+        if (hit && Number.isFinite(hit.worldX) && Number.isFinite(hit.worldZ)) {
+          playUi('waypoint_set');
+          explorer.startCamperAutopilotTo(selectedAutopilotVehicle, hit.worldX, hit.worldZ, hit.id || 'custom');
+          const vLabel = selectedAutopilotVehicle === 'k11' ? '飛行船 K-11' : (selectedAutopilotVehicle === 'armor' ? 'ARMOR-155' : 'キャンピングカー');
+          showStatusToast(`${vLabel}の目的地を3Dマップで設定しました`, 'ok');
+        }
+      }
+    }
+    if (pointers3d.size < 2) {
+      prevPinchDist = 0;
+      prevPinchMid = null;
+    }
+    if (pointers3d.size === 0) tap3dStart = null;
+  };
+  terreno3dPanel.addEventListener('pointerup', (e) => end3dPointer(e, true));
+  terreno3dPanel.addEventListener('pointercancel', (e) => end3dPointer(e, false));
+  terreno3dPanel.addEventListener('lostpointercapture', (e) => end3dPointer(e, false));
+
+  terreno3dPanel.addEventListener('wheel', (e) => {
+    if (!mapVisible || mapMode !== '3d' || !explorer) return;
+    const m3d = explorer.getOrCreateMap3D?.();
+    if (!m3d) return;
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.12 : 0.89;
+    m3d.zoomByFactor(factor);
+  }, { passive: false });
+}
 
 if (inputSens) {
   inputSens.addEventListener('input', () => applySensitivity(Number(inputSens.value), true));
@@ -641,10 +1433,43 @@ if (toggleAutoWeather) {
     if (explorer && explorer.setAutoWeather) explorer.setAutoWeather(toggleAutoWeather.checked);
   });
 }
+if (toggleJetFlight) {
+  toggleJetFlight.addEventListener('change', () => {
+    playUi('ui_toggle');
+    applyJetFlight(toggleJetFlight.checked, false);
+  });
+}
 if (toggleStorm) {
   toggleStorm.addEventListener('change', () => {
     playUi('ui_toggle');
     applyStorm(toggleStorm.checked, false);
+  });
+}
+if (toggleNullFire) {
+  toggleNullFire.addEventListener('change', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.setNullFireEnabled) {
+      explorer.setNullFireEnabled(toggleNullFire.checked);
+    }
+  });
+}
+if (btnNullFireSpawn) {
+  btnNullFireSpawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.spawnNullFire) {
+      if (isPlayerDead) explorer.respawnPlayer();
+      explorer.audio?.init?.();
+      explorer.spawnNullFire();
+      toggleSettings(false);
+    }
+  });
+}
+if (btnNullFireRespawn) {
+  btnNullFireRespawn.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && explorer.respawnPlayer) {
+      explorer.respawnPlayer();
+    }
   });
 }
 if (toggleLight) {
@@ -681,6 +1506,15 @@ installDevLiteKeyTrigger((via) => {
   if (!explorer) return;
   applyDevLite(!explorer.devLiteMode, true, via);
 });
+if (btnSummonNf) {
+  btnSummonNf.addEventListener('click', () => {
+    playUi('ui_toggle');
+    if (explorer && typeof explorer.summonNullForceToPlayer === 'function') {
+      explorer.summonNullForceToPlayer();
+      toggleSettings(false);
+    }
+  });
+}
 if (btnFullscreen) {
   btnFullscreen.addEventListener('click', () => {
     playUi('ui_toggle');
@@ -733,6 +1567,51 @@ if (btnAiReset) {
   });
 }
 
+let npcAiImporting = false;
+if (btnNpcAiImport && inputNpcAiWeights) {
+  btnNpcAiImport.addEventListener('click', () => {
+    if (!npcAiImporting) inputNpcAiWeights.click();
+  });
+  inputNpcAiWeights.addEventListener('change', async () => {
+    const file = inputNpcAiWeights.files && inputNpcAiWeights.files[0];
+    inputNpcAiWeights.value = '';
+    if (!file || !explorer || npcAiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`NPC重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    npcAiImporting = true;
+    try {
+      const text = await file.text();
+      explorer.loadBioWalkerWeights(text);
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPC重み読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      npcAiImporting = false;
+    }
+  });
+}
+if (btnNpcAiReset) {
+  btnNpcAiReset.addEventListener('click', () => {
+    if (!explorer) return;
+    try {
+      explorer.resetBioWalkerWeights();
+      syncNpcAiUi();
+    } catch (err) {
+      showStatusToast(`NPCリセットエラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+
+if (btnDriveJetPerm) {
+  btnDriveJetPerm.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    const cur = explorer && typeof explorer.isJetFlightPermitted === 'function' ? explorer.isJetFlightPermitted() : false;
+    applyJetFlight(!cur, false);
+  });
+}
 if (btnDriveAuto) {
   btnDriveAuto.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -753,7 +1632,84 @@ if (btnDriveExit) {
   });
 }
 
-function bindClimbHold(btn, dir) {
+if (btnNfDest) {
+  btnNfDest.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleNfDestPanel();
+  });
+}
+if (btnCloseNfDest) {
+  btnCloseNfDest.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleNfDestPanel(false);
+  });
+}
+if (nfCatBar) {
+  nfCatBar.addEventListener('click', (e) => {
+    const chip = e.target.closest?.('.nf-cat-chip');
+    if (!chip) return;
+    e.stopPropagation();
+    playUi('ui_toggle');
+    nfActiveCategory = chip.dataset.cat || 'all';
+    nfCatBar.querySelectorAll('.nf-cat-chip').forEach((el) => {
+      el.classList.toggle('active', el === chip);
+    });
+    renderNfDestGrid();
+  });
+}
+if (btnNfOrbit) {
+  btnNfOrbit.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    if (explorer) explorer.toggleNullForceOrbit();
+  });
+}
+if (btnNfLand) {
+  btnNfLand.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    if (explorer) explorer.commandNullForceLand(false);
+  });
+}
+if (btnCloseNfGuide) {
+  btnCloseNfGuide.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hideNfGuideCard();
+  });
+}
+if (btnNfGuideNext) {
+  btnNfGuideNext.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hideNfGuideCard();
+    toggleNfDestPanel(true);
+  });
+}
+if (btnNfGuideOrbit) {
+  btnNfGuideOrbit.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    if (explorer) explorer.toggleNullForceOrbit();
+  });
+}
+if (btnNfGuideLand) {
+  btnNfGuideLand.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hideNfGuideCard();
+    if (explorer) explorer.commandNullForceLand(false);
+  });
+}
+
+if (btnNfAscent) {
+  btnNfAscent.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playUi('ui_toggle');
+    if (explorer && typeof explorer.commandNullForceAutoAscent === 'function') {
+      explorer.commandNullForceAutoAscent();
+    }
+  });
+}
+
+function bindClimbHold(btn, dir, mode = 'k11') {
   if (!btn) return;
   const start = (e) => {
     if (activeClimbPointerId !== null && activeClimbPointerId !== e.pointerId) return;
@@ -763,7 +1719,15 @@ function bindClimbHold(btn, dir) {
     activeClimbBtn = btn;
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('active');
-    if (explorer) explorer.setK11ClimbInput(dir);
+    if (explorer) {
+      if (mode === 'vehJet' && typeof explorer.setVehicleJetClimbInput === 'function') {
+        explorer.setVehicleJetClimbInput(dir);
+      } else if (mode === 'nullForce' && typeof explorer.setNullForceClimbInput === 'function') {
+        explorer.setNullForceClimbInput(dir);
+      } else if (typeof explorer.setK11ClimbInput === 'function') {
+        explorer.setK11ClimbInput(dir);
+      }
+    }
   };
   const stop = (e) => {
     if (e && e.pointerId !== activeClimbPointerId) return;
@@ -775,8 +1739,12 @@ function bindClimbHold(btn, dir) {
   btn.addEventListener('pointercancel', stop);
   btn.addEventListener('lostpointercapture', stop);
 }
-bindClimbHold(btnK11Up, 1);
-bindClimbHold(btnK11Down, -1);
+bindClimbHold(btnK11Up, 1, 'k11');
+bindClimbHold(btnK11Down, -1, 'k11');
+bindClimbHold(btnVehJetUp, 1, 'vehJet');
+bindClimbHold(btnVehJetDown, -1, 'vehJet');
+bindClimbHold(btnNfUp, 1, 'nullForce');
+bindClimbHold(btnNfDown, -1, 'nullForce');
 
 if (btnK11Silo) {
   btnK11Silo.addEventListener('click', (e) => {
@@ -817,8 +1785,19 @@ if (mobCrouch) {
 
 // ---- Overlay Dismiss & Lifecycle Guards (Desktop Escape / Outside Tap / Blur / Pagehide) ----
 window.addEventListener('keydown', (e) => {
+  if (isPlayerDead) {
+    const k = e.key.toLowerCase();
+    if (!e.repeat && (k === 'r' || k === 'enter' || k === ' ') && (performance.now() - deathShownAtMs) > 850) {
+      e.preventDefault();
+      if (explorer && explorer.respawnPlayer) explorer.respawnPlayer();
+    }
+    return;
+  }
   if (e.key !== 'Escape') return;
-  if (settingsVisible) {
+  if (nfDestVisible) {
+    e.preventDefault();
+    toggleNfDestPanel(false);
+  } else if (settingsVisible) {
     e.preventDefault();
     toggleSettings(false);
   } else if (mapVisible) {
@@ -843,6 +1822,10 @@ window.addEventListener('pagehide', (e) => {
     clearTimeout(toastTimer);
     toastTimer = null;
   }
+  if (hitFlashTimer) {
+    clearTimeout(hitFlashTimer);
+    hitFlashTimer = null;
+  }
   releaseAllTouchInputs();
   if (!e.persisted && explorer && typeof explorer.dispose === 'function') {
     explorer.dispose();
@@ -854,7 +1837,7 @@ const getJoyMaxR = () => Math.max(48, ((joyBase && joyBase.offsetWidth) || 285) 
 
 if (joyZone && joyBase && joyKnob) {
   joyZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || settingsVisible || joyTouchId !== null || !explorer) return;
+    if (mapVisible || settingsVisible || isPlayerDead || joyTouchId !== null || !explorer) return;
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const rect = joyZone.getBoundingClientRect();
     if (!(rect.width > 0) || !(rect.height > 0)) return;
@@ -906,7 +1889,7 @@ if (joyZone && joyBase && joyKnob) {
 
 if (lookZone) {
   lookZone.addEventListener('pointerdown', (e) => {
-    if (mapVisible || lookTouchId !== null || !explorer) return;
+    if (mapVisible || isPlayerDead || lookTouchId !== null || !explorer) return;
     if (settingsVisible) {
       toggleSettings(false);
       return;
@@ -963,10 +1946,16 @@ async function bootExplorer() {
       prebakedGeomorph,
       onPoseUpdate: (pose) => {
         lastPose = pose;
-        if (mapVisible && terrenoMap2d) {
+        if (mapVisible && mapMode === '2d' && terrenoMap2d) {
           terrenoMap2d.render(pose);
         }
       },
+      onMap3DFrame: (m3d, pose) => {
+        if (mapVisible && mapMode === '3d') {
+          renderMap3DLabels(m3d, pose);
+        }
+      },
+      onHyperPodChange: (active, state) => updatePodHUD(active, state),
       onAimChange: (aim) => {
         if (isDriving || mapVisible) {
           if (reticleEl) reticleEl.classList.remove('aiming');
@@ -982,6 +1971,18 @@ async function bootExplorer() {
       },
       onDriveChange: (driving, state) => updateDriveHUD(driving, state),
       onStatusToast: (msg, kind) => showStatusToast(msg, kind),
+      onNullForceSelectReady: () => {
+        hideNfGuideCard();
+        toggleNfDestPanel(true);
+      },
+      onNullForceArrival: (dest) => {
+        toggleNfDestPanel(false);
+        showNfGuideCard(dest);
+      },
+      onNullForceOverlayClose: () => {
+        if (nfDestVisible) toggleNfDestPanel(false);
+        hideNfGuideCard();
+      },
       onFlashlightChange: (on) => {
         if (!isDriving && toggleLight) toggleLight.checked = Boolean(on);
       },
@@ -997,8 +1998,29 @@ async function bootExplorer() {
       onDevLiteChange: (on) => {
         if (toggleDevLite) toggleDevLite.checked = Boolean(on);
       },
+      onJetPermissionChange: (on) => {
+        const enabled = Boolean(on);
+        if (toggleJetFlight) toggleJetFlight.checked = enabled;
+        if (terrenoMap2d && terrenoMap2d.setJetPermitted) terrenoMap2d.setJetPermitted(enabled);
+      },
       onStormChange: (on) => {
         if (toggleStorm) toggleStorm.checked = Boolean(on);
+      },
+      onNullFireEnabledChange: (on) => {
+        if (toggleNullFire) toggleNullFire.checked = Boolean(on);
+      },
+      onNullFireUpdate: (st) => {
+        renderNullFireUI(st);
+      },
+      onNullFireHit: () => {
+        triggerNullFireHitFlash();
+      },
+      onPlayerDeath: (st) => {
+        showNullFireDeath(st);
+      },
+      onPlayerRespawn: (st) => {
+        hideNullFireDeath();
+        renderNullFireUI(st);
       },
       onWeatherChange: (st) => {
         if (!st) return;
@@ -1038,6 +2060,7 @@ async function bootExplorer() {
     const sensParam = parseFiniteParam(params.get('sens'));
     if (sensParam !== null) applySensitivity(sensParam, false);
     if (params.get('sm11s') === '1' && !explorer.devLiteMode) applySm11s(true, false);
+    if (params.get('jet') === '1') applyJetFlight(true, true);
     if (params.get('storm') === '1' && !explorer.devLiteMode) applyStorm(true, true);
 
     const floorParam = parseFiniteParam(params.get('floor'));
@@ -1047,6 +2070,8 @@ async function bootExplorer() {
     const needDeep = (floorParam !== null && floorParam <= 0 && floorParam > -40) || (ef !== null && ef <= 0);
     const needNull = params.get('b40') === '1'
       || params.get('nullErea') === '1'
+      || params.get('hyperNull') === '1'
+      || (params.get('hyperPod') === '1' && params.get('hyperPodStation') === 'null')
       || params.get('boardK11') === '1'
       || params.get('flyK11') === '1'
       || params.get('siloOpen') === '1'
@@ -1119,7 +2144,51 @@ async function bootExplorer() {
     if (params.get('shutters') === '1') explorer.toggleArmorShutters(true);
     const yawParam = parseFiniteParam(params.get('yaw'));
     const pitchParam = parseFiniteParam(params.get('pitch'));
-    if (params.get('b40') === '1') {
+    if (params.get('hyperHome') === '1') {
+      explorer.snapHyperElevator('home', 1, true);
+      explorer.setPose(
+        HYPER_HOME_STATION.cx + 5.8,
+        HYPER_HOME_STATION.cz + 2.0,
+        yawParam !== null ? yawParam : 1.24,
+        pitchParam !== null ? pitchParam : 0.02,
+        1,
+      );
+    } else if (params.get('hyperB60') === '1') {
+      explorer.snapHyperElevator('home', -60, true);
+      explorer.snapHyperPod('home', true);
+      explorer.setPose(
+        HYPER_HOME_STATION.platform.minX + 1.15,
+        HYPER_HOME_STATION.cz,
+        yawParam !== null ? yawParam : -Math.PI * 0.5,
+        pitchParam !== null ? pitchParam : -0.02,
+        -60,
+      );
+    } else if (params.get('hyperPod') === '1') {
+      const startAtNull = params.get('hyperPodStation') === 'null';
+      explorer.snapHyperElevator(startAtNull ? 'null' : 'home', -60, true);
+      explorer.snapHyperPod(startAtNull ? 'null' : 'home', true);
+      const px = startAtNull ? HYPER_POD_LINE.endX : HYPER_POD_LINE.startX;
+      const pz = (startAtNull ? HYPER_POD_LINE.endZ : HYPER_POD_LINE.startZ) + (startAtNull ? -0.55 : 0.55);
+      explorer.setPose(
+        px,
+        pz,
+        yawParam !== null ? yawParam : (startAtNull ? 0 : Math.PI),
+        pitchParam !== null ? pitchParam : -0.05,
+        -60,
+      );
+      if (params.get('hyperPodGo') === '1') {
+        explorer.launchHyperPod(!startAtNull);
+      }
+    } else if (params.get('hyperNull') === '1') {
+      explorer.snapHyperElevator('null', 1, true);
+      explorer.setPose(
+        HYPER_NULL_STATION.cx - 4.8,
+        HYPER_NULL_STATION.cz + 6.8,
+        yawParam !== null ? yawParam : -1.12,
+        pitchParam !== null ? pitchParam : 0.02,
+        1,
+      );
+    } else if (params.get('b40') === '1') {
       explorer.snapNullElevator(-40, true);
       explorer.setPose(
         -16.5,
@@ -1198,20 +2267,53 @@ async function bootExplorer() {
       explorer.snapElevatorMidShaft(my, 1);
     }
     if (params.get('doors') === 'open') explorer.openDoors();
+    if (params.get('nfPose')) {
+      const parts = params.get('nfPose').split(',');
+      const nx = parseFiniteParam(parts[0]);
+      const ny = parseFiniteParam(parts[1]);
+      const nz = parseFiniteParam(parts[2]);
+      const nyaw = parseFiniteParam(parts[3]);
+      if (nx !== null && nz !== null) {
+        explorer.setNullForcePose(nx, ny, nz, nyaw !== null ? nyaw : 0);
+      }
+    }
     if (params.get('drive') === '1') explorer.toggleCamperDrive(true);
     if (params.get('driveKei') === '1') explorer.toggleKeiDrive(true);
     if (params.get('driveArmor') === '1') explorer.toggleArmorDrive(true);
     if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
+    if (params.get('boardNullForce') === '1') {
+      explorer.toggleNullForce(true, { autoAscent: params.get('nfAutoAscent') === '1' });
+      if (params.get('nfCam')) explorer.cycleDriveCameraMode(params.get('nfCam'));
+      if (params.get('nfDest')) explorer.selectNullForceDestination(params.get('nfDest'));
+    }
     if (params.get('flash') === '1') explorer.toggleFlashlight(true);
+    const npcParam = params.get('npc');
+    if (npcParam !== null) {
+      const nIdx = parseFiniteParam(npcParam);
+      // ?npc=1 -> NPC #0 (健太), ?npc=2 -> NPC #1 (美咲), ?npc=3 -> NPC #2 (蓮), ?npc=0 -> NPC #0
+      const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
+      explorer.teleportNearNpc(targetIdx);
+    }
+    if (params.get('nullFire') === 'off' || params.get('nullFire') === '0') {
+      explorer.setNullFireEnabled(false);
+    } else if (params.get('nullFire') === '1') {
+      const nfAlt = parseFiniteParam(params.get('nullFireAlt'));
+      const nfHoriz = parseFiniteParam(params.get('nullFireHoriz'));
+      const opts = {};
+      if (nfAlt !== null) opts.altitudeOffsetM = nfAlt;
+      if (nfHoriz !== null) opts.horizOffsetM = nfHoriz;
+      explorer.spawnNullFire(opts);
+    }
   }
   syncAllSettingsUi();
 
   if (params.get('perf') === '1') togglePerf(true);
   if (params.get('settings') === '1') toggleSettings(true);
+  if (params.get('mapMode') === '3d') setMapMode('3d');
   if (params.get('map') === '1') {
     toggleMap(true);
     const mz = parseFiniteParam(params.get('mapZoom'));
-    if (mz !== null) {
+    if (mz !== null && mapMode === '2d') {
       const mcParts = params.get('mapCenter') ? params.get('mapCenter').split(',') : null;
       const mcx = mcParts ? parseFiniteParam(mcParts[0]) : null;
       const mcz = mcParts ? parseFiniteParam(mcParts[1]) : null;
@@ -1229,14 +2331,29 @@ async function bootExplorer() {
     explorer,
     toggleSettings,
     toggleMap,
+    toggleNfDestPanel,
+    setMapMode,
     applySensitivity,
     applySm11s,
+    applyJetFlight,
     applyStorm,
     applyDevLite,
     showStatusToast,
+    getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
+    teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
     getMap2D: () => terrenoMap2d,
     ensureMap2D,
+    getMap3D: () => explorer?.getOrCreateMap3D?.() || null,
     setMapZoom: async (z, wx = null, wz = null) => (await ensureMap2D())?.setView(z, wx, wz),
+    launchHyperPod: (toNull = null) => explorer?.launchHyperPod?.(toNull),
+    skipHyperPodApproach: () => explorer?.skipHyperPodApproach?.(),
+    nullFire: {
+      spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
+      dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
+      setEnabled: (on) => explorer?.setNullFireEnabled?.(on) ?? false,
+      getState: () => explorer?.getNullFireState?.() ?? null,
+      respawn: () => explorer?.respawnPlayer?.() ?? false,
+    },
   };
 }
 
