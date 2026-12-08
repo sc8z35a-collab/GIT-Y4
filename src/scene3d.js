@@ -31,6 +31,14 @@ import {
   evalExactTrunkAtHeight,
 } from './physics/realEngine.js';
 import { NULL_FORCE, buildNullForceScenicLocations } from './nullForceData.js';
+import {
+  HYPER_ELEVATOR_SPEC,
+  HYPER_HOME_STATION,
+  HYPER_NULL_STATION,
+  HYPER_POD_LINE,
+  HYPER_POD,
+  getHyperSectorLabelJp,
+} from './hyperPodData.js';
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 
@@ -148,6 +156,18 @@ const STATIC_VEHICLE_OBSTACLES = [
   { minX: -7.62, maxX: -2.58, minZ: 0.98, maxZ: 9.02 },   // Neighbor Annex exact ground footprint (excludes high 3F balconies!)
   { minX: -4.75, maxX: -2.58, minZ: 0.15, maxZ: 1.00 },   // Neighbor Annex north entry step
   { minX: 6.58, maxX: 9.42, minZ: -1.22, maxZ: 0.84 },    // Concrete Warehouse + exterior stair ground footprint
+  {
+    minX: HYPER_HOME_STATION.pavilion.minX - 0.1,
+    maxX: HYPER_HOME_STATION.pavilion.maxX + 0.1,
+    minZ: HYPER_HOME_STATION.pavilion.minZ - 0.1,
+    maxZ: HYPER_HOME_STATION.pavilion.maxZ + 0.1,
+  },
+  {
+    minX: HYPER_NULL_STATION.pavilion.minX - 0.1,
+    maxX: HYPER_NULL_STATION.pavilion.maxX + 0.1,
+    minZ: HYPER_NULL_STATION.pavilion.minZ - 0.1,
+    maxZ: HYPER_NULL_STATION.pavilion.maxZ + 0.1,
+  },
 ];
 const LANTERN_OBSTACLES = [
   { x: -2.25, z: 0.25, r: 0.30 },
@@ -171,6 +191,14 @@ export class FirstPersonHouseExplorer {
     this.inNullElevator = false;
     this.nearNullElevator = false;
     this.onNullLift = false;
+    this.inHyperHomeElv = false;
+    this.nearHyperHomeElv = false;
+    this.inHyperNullElv = false;
+    this.nearHyperNullElv = false;
+    this.inHyperPod = false;
+    this._lastSyncedPodX = null;
+    this._lastSyncedPodZ = null;
+    this._lastHyperPodHudSig = '';
     this.lastElvHudSig = '';
     this.playerPos = new THREE.Vector3(1.62, 0.0, 6.25);
     this.playerVel = new THREE.Vector3();
@@ -222,6 +250,8 @@ export class FirstPersonHouseExplorer {
 
     this.flashlightOn = false;
     this.mapOpen = false;
+    this.mapMode = '2d'; // '2d' | '3d'
+    this.map3d = null;
     this.telemetryTimer = 0.25;
     this._prevLightning = 0;
     this._prevBridgeJointTime = 0;
@@ -467,8 +497,14 @@ export class FirstPersonHouseExplorer {
     const outdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && !this.drivingVehicle;
     const inNullForce = this.drivingVehicle === 'null_force';
     const targetNear = this.currentFloor <= 0 ? 0.08 : (inNullForce ? 0.10 : (outdoors ? 0.22 : 0.16));
-    const targetFar = underground ? 140 : 95000;
-    let targetFov = this.drivingVehicle ? (this.driveCamMode === 'chase' ? 68 : 74) : 64;
+    const targetFar = this.currentFloor === -60 ? 280 : (underground ? 140 : 95000);
+    const podSpeedKmh = (this.inHyperPod && this.house?.hyperPodSystem?.pod)
+      ? (this.house.hyperPodSystem.pod.speedKmh || 0)
+      : 0;
+    const podFovBoost = podSpeedKmh > 1 ? Math.min(14.0, (podSpeedKmh / HYPER_POD.maxSpeedKmh) * 14.0) : 0;
+    let targetFov = this.drivingVehicle
+      ? (this.driveCamMode === 'chase' ? 68 : 74)
+      : (64 + podFovBoost);
     if (inNullForce && this.house?.nullForce) {
       const spdNorm = Math.max(0, Math.min(1, (this.house.nullForce.horizSpeedKmh || 0) / NULL_FORCE.flight.maxCruiseSpeedKmh));
       targetFov += Math.pow(spdNorm, 1.35) * (this.driveCamMode === 'chase' ? 6.0 : 8.5);
@@ -494,6 +530,11 @@ export class FirstPersonHouseExplorer {
     this.inExtElevator = false;
     this.inNullElevator = false;
     this.onNullLift = false;
+    this.inHyperHomeElv = false;
+    this.inHyperNullElv = false;
+    this.inHyperPod = false;
+    this._lastSyncedPodX = null;
+    this._lastSyncedPodZ = null;
     this.activeFlight = null;
     this.currentFloor = 1;
     this.playerVel.set(0, 0, 0);
@@ -588,7 +629,13 @@ export class FirstPersonHouseExplorer {
       this.toggleVehicleDrive(this.drivingVehicle, false);
       return true;
     }
-    return this._interactAimed();
+    if (this._interactAimed()) return true;
+    if (this.inHyperPod && this.house?.hyperPodSystem?.pod) {
+      const pod = this.house.hyperPodSystem.pod;
+      if (pod.isMoving()) return this.skipHyperPodApproach();
+      if (pod.phase === 'DOCKED_HOME' || pod.phase === 'DOCKED_NULL') return this.launchHyperPod();
+    }
+    return false;
   }
 
   interactAtScreenPoint(clientX, clientY) {
@@ -5489,10 +5536,36 @@ export class FirstPersonHouseExplorer {
   }
 
   setMapOpen(open) {
-    this.mapOpen = open;
-    if (open && document.pointerLockElement === this.renderer.domElement) {
+    this.mapOpen = Boolean(open);
+    if (this.mapOpen && document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock();
     }
+    if (this.mapOpen && this.mapMode === '3d') {
+      this.getOrCreateMap3D();
+    }
+  }
+
+  setMapMode(mode) {
+    this.mapMode = mode === '3d' ? '3d' : '2d';
+    if (this.mapMode === '3d') {
+      const m3 = this.getOrCreateMap3D();
+      if (m3) {
+        const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+        const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+        m3.resize(w, h);
+      }
+    }
+    return this.mapMode;
+  }
+
+  getOrCreateMap3D() {
+    if (!this.map3d && this.terreno && typeof this.terreno.getOrCreateMap3D === 'function') {
+      this.map3d = this.terreno.getOrCreateMap3D();
+      const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+      this.map3d.resize(w, h);
+    }
+    return this.map3d;
   }
 
   _isPointInElevatorCab(x, z, floorIdx) {
@@ -5505,6 +5578,20 @@ export class FirstPersonHouseExplorer {
     if (floorIdx !== 1 && floorIdx !== 7) return false;
     const C = EXT_ELEVATOR.cab;
     return x >= C.minX - 0.14 && x <= C.maxX + 0.14 && z >= C.minZ - 0.06 && z <= C.maxZ + 0.06;
+  }
+
+  _isPointInHyperElevatorCab(stationSpec, x, z, floorIdx) {
+    if (floorIdx !== 1 && floorIdx !== -60) return false;
+    const C = stationSpec.cab;
+    return x >= C.minX - 0.06 && x <= C.maxX + 0.06 && z >= C.minZ - 0.06 && z <= C.maxZ + 0.06;
+  }
+
+  _isPointInHyperPodCabin(x, z, floorIdx) {
+    if (floorIdx !== -60 || !this.house?.hyperPodSystem?.pod) return false;
+    const pod = this.house.hyperPodSystem.pod;
+    const PC = HYPER_POD.cabin;
+    return x >= pod.x + PC.minX - 0.25 && x <= pod.x + PC.maxX + 0.12
+      && z >= pod.z + PC.minZ - 0.08 && z <= pod.z + PC.maxZ + 0.08;
   }
 
   selectElevatorFloor(floor) {
@@ -5567,9 +5654,90 @@ export class FirstPersonHouseExplorer {
     }
   }
 
+  snapHyperElevator(key = 'home', floor = 1, open = true) {
+    const hps = this.house?.hyperPodSystem;
+    if (!hps) return;
+    const elv = key === 'null' ? hps.nullElevator : hps.homeElevator;
+    if (!elv) return;
+    elv.snapToFloor(floor, open);
+    if ((key === 'home' && this.inHyperHomeElv) || (key === 'null' && this.inHyperNullElv)) {
+      this.currentFloor = floor;
+      this.floorY = elv.cabY;
+      this._updateCameraTransform(0);
+    }
+  }
+
+  snapHyperPod(stationKey = 'home', open = true) {
+    const hps = this.house?.hyperPodSystem;
+    if (!hps || !hps.pod) return;
+    const prevX = hps.pod.x;
+    const prevZ = hps.pod.z;
+    hps.pod.snapToStation(stationKey, open);
+    if (this.inHyperPod) {
+      this.playerPos.x += (hps.pod.x - prevX);
+      this.playerPos.z += (hps.pod.z - prevZ);
+      this._lastSyncedPodX = hps.pod.x;
+      this._lastSyncedPodZ = hps.pod.z;
+      this.floorY = hps.pod.y + hps.pod.levLiftY + HYPER_POD.cabin.floorOffsetY;
+      this._updateCameraTransform(0);
+    }
+  }
+
+  launchHyperPod(toNull = null) {
+    const hps = this.house?.hyperPodSystem;
+    if (!hps || !hps.pod) return false;
+    this.audio.init();
+    const ok = hps.pod.startTrip(toNull);
+    if (ok && this.callbacks.onStatusToast) {
+      if (hps.pod.isMoving()) {
+        this.callbacks.onStatusToast('巡航スキップ → 目的地へ回生ブレーキ減速接近中', 'ok');
+      } else {
+        const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近 (B60F)' : '自宅地下60m駅 (HOME B60F)';
+        this.callbacks.onStatusToast(`超高速リニアポッド発進！最大500km/h → ${dest}`, 'ok');
+      }
+    }
+    return ok;
+  }
+
+  skipHyperPodApproach() {
+    const hps = this.house?.hyperPodSystem;
+    if (!hps || !hps.pod) return false;
+    const prevX = hps.pod.x;
+    const prevZ = hps.pod.z;
+    const ok = hps.pod.skipToApproach();
+    if (ok) {
+      if (this.inHyperPod) {
+        this.playerPos.x += (hps.pod.x - prevX);
+        this.playerPos.z += (hps.pod.z - prevZ);
+        this._lastSyncedPodX = hps.pod.x;
+        this._lastSyncedPodZ = hps.pod.z;
+        this.floorY = hps.pod.y + hps.pod.levLiftY + HYPER_POD.cabin.floorOffsetY;
+        this._updateCameraTransform(0);
+      }
+      if (this.callbacks.onStatusToast) {
+        const dest = hps.pod.direction > 0 ? 'NULL EREA 100m付近' : '自宅地下60m駅';
+        this.callbacks.onStatusToast(`${dest}へ接近！500km/hから回生減速を開始します`, 'ok');
+      }
+    }
+    return ok;
+  }
+
+  callHyperPodTo(stationKey = 'home') {
+    const hps = this.house?.hyperPodSystem;
+    if (!hps || !hps.pod) return false;
+    this.audio.init();
+    const ok = hps.pod.summonToStation(stationKey);
+    if (ok && this.callbacks.onStatusToast) {
+      this.callbacks.onStatusToast('超高速リニアポッドを当駅へ500km/hで回送呼出中...', 'info');
+    } else if (!ok && this.callbacks.onStatusToast) {
+      this.callbacks.onStatusToast('ポッドは当駅ホームに停車中です（乗車できます）', 'ok');
+    }
+    return ok;
+  }
+
   setPose(x, z, yaw, pitch = -0.04, floorIdx = null) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    if (floorIdx !== null && ((floorIdx >= -3 && floorIdx < FLOORS.length) || floorIdx === -40)) {
+    if (floorIdx !== null && ((floorIdx >= -3 && floorIdx < FLOORS.length) || floorIdx === -40 || floorIdx === -60)) {
       this.currentFloor = floorIdx;
       this.activeFlight = null;
     }
@@ -5577,12 +5745,26 @@ export class FirstPersonHouseExplorer {
     this.jumpOffset = 0;
     this.jumpVelY = 0;
     this.playerPos.set(x, 0, z);
-    if (this.currentFloor === -40 && this.house.nullErea) {
+    if (this.currentFloor === -60 && this.house.hyperPodSystem) {
+      const hps = this.house.hyperPodSystem;
+      this.floorY = z > 15000 ? hps.nullB60Y : hps.homeB60Y;
+    } else if (this.currentFloor === -40 && this.house.nullErea) {
       this.floorY = this.house.nullErea.b40Y;
     } else if (this.currentFloor === 1 && this.terreno) {
       this.floorY = this.terreno.getHeightAt(x, z);
     } else {
       this.floorY = getFloorByPhysicalIndex(this.currentFloor).baseY;
+    }
+    this.inHyperHomeElv = this._isPointInHyperElevatorCab(HYPER_HOME_STATION, x, z, this.currentFloor);
+    this.inHyperNullElv = this._isPointInHyperElevatorCab(HYPER_NULL_STATION, x, z, this.currentFloor);
+    this.inHyperPod = this._isPointInHyperPodCabin(x, z, this.currentFloor);
+    this._lastHyperPodHudSig = '';
+    if (this.inHyperPod && this.house.hyperPodSystem?.pod) {
+      this._lastSyncedPodX = this.house.hyperPodSystem.pod.x;
+      this._lastSyncedPodZ = this.house.hyperPodSystem.pod.z;
+    } else {
+      this._lastSyncedPodX = null;
+      this._lastSyncedPodZ = null;
     }
     this.activeBuilding = this._getBuildingAt(x, z);
     this.inElevator = this._isPointInElevatorCab(x, z, this.currentFloor);
@@ -5765,6 +5947,7 @@ export class FirstPersonHouseExplorer {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.postfx) this.postfx.resize();
+    if (this.map3d) this.map3d.resize(w, h);
   }
 
   dispose() {
@@ -5840,6 +6023,16 @@ export class FirstPersonHouseExplorer {
     if (this.house.nullElevator && (this.inNullElevator || this.nearNullElevator)) {
       this.house.nullElevator.cabGroup.updateMatrixWorld(true);
     }
+    const hps = this.house.hyperPodSystem;
+    if (hps) {
+      if (this.inHyperHomeElv || this.nearHyperHomeElv || (this.currentFloor === -60 && hps.homeRoot?.visible)) {
+        hps.homeRoot.updateMatrixWorld(true);
+      }
+      if (this.inHyperNullElv || this.nearHyperNullElv || (this.currentFloor === -60 && hps.nullRoot?.visible)) {
+        hps.nullRoot.updateMatrixWorld(true);
+      }
+      if (this.inHyperPod || this.currentFloor === -60) hps.podRoot.updateMatrixWorld(true);
+    }
     const px = this.playerPos.x;
     const pz = this.playerPos.z;
     const k11 = this.house.airshipK11;
@@ -5868,6 +6061,12 @@ export class FirstPersonHouseExplorer {
           || (p.isExtElevatorCall && p.floor === this.currentFloor)
           || (p.isNullElevatorBtn && (this.inNullElevator || this.nearNullElevator))
           || (p.isNullElevatorCall && p.floor === this.currentFloor)
+          || (p.isHyperElevatorBtn && (
+            (p.hyperElvKey === 'home' && (this.inHyperHomeElv || this.nearHyperHomeElv))
+            || (p.hyperElvKey === 'null' && (this.inHyperNullElv || this.nearHyperNullElv))
+          ))
+          || (p.isHyperElevatorCall && p.floor === this.currentFloor)
+          || ((p.isHyperPodLaunch || p.isHyperPodDoor || p.isHyperPodCall) && this.currentFloor === -60)
           || (p.isNullSiloBtn && (p.floor === this.currentFloor))
           || (p.isK11RefuelBtn && (p.floor === this.currentFloor))
           || (p.isK11Prop && this.activeBuilding === 'k11')
@@ -5883,7 +6082,7 @@ export class FirstPersonHouseExplorer {
         : []),
     ];
     this.raycaster.setFromCamera(ndc, this.camera);
-    this.raycaster.far = nearNf ? 4.8 : 3.6;
+    this.raycaster.far = (nearNf || this.inHyperPod) ? 4.8 : 3.6;
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
     const hit0 = hits[0];
@@ -5899,6 +6098,8 @@ export class FirstPersonHouseExplorer {
         else if (
           prop.isK11Prop || prop.isNullSiloBtn || prop.isK11RefuelBtn
           || prop.isNullElevatorBtn || prop.isNullElevatorCall || prop.isNullForceProp
+          || prop.isHyperElevatorBtn || prop.isHyperElevatorCall
+          || prop.isHyperPodLaunch || prop.isHyperPodDoor || prop.isHyperPodCall
           || pid === 'armor_shutter' || pid === 'armor_hitch' || pid === 'armor_hitch_cab'
           || pid.startsWith('b30') || pid.startsWith('b31') || pid.startsWith('lab_')
         ) {
@@ -5944,6 +6145,34 @@ export class FirstPersonHouseExplorer {
         this.summonCamperToK11('armor');
       } else if (hit.item.isK11RefuelBtn) {
         this.refuelK11();
+      } else if (hit.item.isHyperElevatorBtn && this.house.hyperPodSystem) {
+        const elv = hit.item.hyperElvKey === 'null'
+          ? this.house.hyperPodSystem.nullElevator
+          : this.house.hyperPodSystem.homeElevator;
+        if (elv) {
+          if (hit.item.elvAction === 'open') elv.openDoorsNow();
+          else if (hit.item.elvAction === 'close') elv.closeDoorsNow();
+          else elv.selectFloor(hit.item.targetFloor);
+          this.audio.playElevatorButton();
+        }
+      } else if (hit.item.isHyperElevatorCall && this.house.hyperPodSystem) {
+        const elv = hit.item.hyperElvKey === 'null'
+          ? this.house.hyperPodSystem.nullElevator
+          : this.house.hyperPodSystem.homeElevator;
+        if (elv) {
+          elv.callToFloor(hit.item.callFloor);
+          this.audio.playElevatorButton();
+        }
+      } else if (hit.item.isHyperPodLaunch && this.house.hyperPodSystem?.pod) {
+        if (this.house.hyperPodSystem.pod.isMoving()) this.skipHyperPodApproach();
+        else this.launchHyperPod();
+        this.audio.playElevatorButton();
+      } else if (hit.item.isHyperPodDoor && this.house.hyperPodSystem?.pod) {
+        this.house.hyperPodSystem.pod.toggleDoor();
+        this.audio.playElevatorButton();
+      } else if (hit.item.isHyperPodCall && this.house.hyperPodSystem?.pod) {
+        this.callHyperPodTo(hit.item.targetStation);
+        this.audio.playElevatorButton();
       } else if (hit.item.isNullElevatorBtn && this.house.nullElevator) {
         if (hit.item.elvAction === 'open') this.house.nullElevator.openDoorsNow();
         else if (hit.item.elvAction === 'close') this.house.nullElevator.closeDoorsNow();
@@ -6019,6 +6248,7 @@ export class FirstPersonHouseExplorer {
         return 'k11';
       }
     }
+    if (this.currentFloor === -60) return this.inHyperPod ? 'hyper_pod' : 'hyper_station';
     if (this.currentFloor === -40) return 'null_hangar';
     if (this.currentFloor < 0) return 'main';
     if (this.activeFlight !== null) return this.activeStairBuilding;
@@ -6072,7 +6302,12 @@ export class FirstPersonHouseExplorer {
     if (this.drivingVehicle === 'kei') return 1.04;
     if (this.drivingVehicle === 'camper') return 1.44;
     if (this.drivingVehicle === 'armor') return 1.54;
-    if (this.inElevator || this.inExtElevator || this.inNullElevator) return this.crouching ? 1.04 : 1.54;
+    if (this.inElevator || this.inExtElevator || this.inNullElevator || this.inHyperHomeElv || this.inHyperNullElv) {
+      return this.crouching ? 1.04 : 1.56;
+    }
+    if (this.activeBuilding === 'hyper_pod' || this.activeBuilding === 'hyper_station') {
+      return this.crouching ? 1.04 : 1.56;
+    }
     if (this.activeBuilding === 'k11') return this.crouching ? 1.04 : 1.58;
     if (this.activeBuilding === 'null_hangar') return this.crouching ? 1.04 : 1.58;
     if (this.activeBuilding === 'kei' && this.currentFloor === 1) {
@@ -6141,6 +6376,16 @@ export class FirstPersonHouseExplorer {
     if (this.inNullElevator && this.house.nullElevator) {
       return this.house.nullElevator.cabY;
     }
+    if (this.inHyperHomeElv && this.house.hyperPodSystem?.homeElevator) {
+      return this.house.hyperPodSystem.homeElevator.cabY;
+    }
+    if (this.inHyperNullElv && this.house.hyperPodSystem?.nullElevator) {
+      return this.house.hyperPodSystem.nullElevator.cabY;
+    }
+    if (this.inHyperPod && this.house.hyperPodSystem?.pod) {
+      const pod = this.house.hyperPodSystem.pod;
+      return pod.y + pod.levLiftY + HYPER_POD.cabin.floorOffsetY;
+    }
     if (this.house.airshipK11) {
       const k11 = this.house.airshipK11;
       const kl11 = this.worldToK11Local(x, z);
@@ -6208,6 +6453,18 @@ export class FirstPersonHouseExplorer {
       return y0 + (y1 - y0) * t;
     }
 
+    if (this.currentFloor === -60 && this.house.hyperPodSystem) {
+      const hps = this.house.hyperPodSystem;
+      const pod = hps.pod;
+      const st = z > 15000 ? HYPER_NULL_STATION : HYPER_HOME_STATION;
+      const baseB60 = z > 15000 ? hps.nullB60Y : hps.homeB60Y;
+      if (pod && Math.abs(z - pod.z) < 4.0 && x >= st.platform.screenDoorX - 0.1) {
+        const podEdgeX = pod.x + HYPER_POD.cabin.minX;
+        const stepT = Math.max(0, Math.min(1, (x - st.platform.screenDoorX) / Math.max(0.1, podEdgeX - st.platform.screenDoorX)));
+        return baseB60 + (HYPER_POD.cabin.floorOffsetY + pod.levLiftY) * stepT;
+      }
+      return baseB60;
+    }
     if (this.currentFloor === -40 && this.house.nullErea) {
       return this.house.nullErea.b40Y;
     }
@@ -6282,6 +6539,18 @@ export class FirstPersonHouseExplorer {
       if (x >= -2.30 && x <= -1.42 && z >= 0.45 && z <= 1.75) {
         const t = Math.max(0, Math.min(1, (x + 2.30) / 0.88));
         return -0.18 + 0.18 * t;
+      }
+      // Hyper-Pod 60m Express Elevator Surface Pavilions & NULL 100m Connecting Walkway
+      if (this.house.hyperPodSystem) {
+        const hps = this.house.hyperPodSystem;
+        const hpv = HYPER_HOME_STATION.pavilion;
+        if (x >= hpv.minX - 0.4 && x <= hpv.maxX + 4.4 && z >= hpv.minZ - 0.4 && z <= hpv.maxZ + 0.4) {
+          return hps.homeGroundY;
+        }
+        const npv = HYPER_NULL_STATION.pavilion;
+        if (x >= npv.minX - 0.4 && x <= -47.5 && z >= npv.minZ - 0.4 && z <= npv.maxZ + 0.4) {
+          return hps.nullGroundY;
+        }
       }
       // NULL EREA Surface Titanium Launch Apron & Raised Silo Deck
       if (this.house.nullErea) {
@@ -6367,7 +6636,8 @@ export class FirstPersonHouseExplorer {
   }
 
   _getSurfaceMaterial(x, z) {
-    if (this.inElevator || this.inExtElevator || this.inNullElevator || this.onNullLift) return 'metal';
+    if (this.inElevator || this.inExtElevator || this.inNullElevator || this.inHyperHomeElv || this.inHyperNullElv || this.onNullLift) return 'metal';
+    if (this.currentFloor === -60 || this.activeBuilding === 'hyper_pod' || this.activeBuilding === 'hyper_station') return 'tile';
     if (this.activeBuilding === 'k11') return 'wood';
     if (this.currentFloor === -40 || this.activeBuilding === 'null_hangar') return 'metal';
     if (this.activeFlight !== null) {
@@ -6735,9 +7005,62 @@ export class FirstPersonHouseExplorer {
       }
     }
 
+    // Dynamic Safety Door Interlock for BOTH 60m High-Speed Elevators (ELV-HYPER-HOME & ELV-HYPER-NULL!)
+    if ((this.currentFloor === 1 || this.currentFloor === -60) && this.house.hyperPodSystem) {
+      const hps = this.house.hyperPodSystem;
+      const elvPairs = [
+        { elv: hps.homeElevator, spec: HYPER_HOME_STATION, inside: this.inHyperHomeElv },
+        { elv: hps.nullElevator, spec: HYPER_NULL_STATION, inside: this.inHyperNullElv },
+      ];
+      for (let i = 0; i < elvPairs.length; i++) {
+        const { elv, spec, inside } = elvPairs[i];
+        if (!elv) continue;
+        if (!inside && Math.abs(z - spec.cz) > 40.0) continue;
+        const doorPassable = elv.currentStopFloor === this.currentFloor && elv.phase !== 'RUNNING' && elv.doorProgress > 0.58;
+        const C = spec.cab;
+        const D = spec.door;
+        if (!doorPassable) {
+          const bx1 = D.x - 0.14; const bx2 = D.x + 0.18;
+          const cx = x < bx1 ? bx1 : (x > bx2 ? bx2 : x);
+          const cz = z < D.minZ ? D.minZ : (z > D.maxZ ? D.maxZ : z);
+          if ((x - cx) * (x - cx) + (z - cz) * (z - cz) < r2) return true;
+        }
+        if (inside) {
+          if (x < C.minX + r || z < C.minZ + r || z > C.maxZ - r) return true;
+          const inDoorZ = z >= D.minZ + r * 0.5 && z <= D.maxZ - r * 0.5;
+          if (x > C.maxX - r && (!doorPassable || !inDoorZ)) return true;
+        }
+      }
+    }
+
     const inSubCavern = this.currentFloor === 1 && this._isInSubterraneanCavern(x, z, this.floorY);
 
-    if (this.currentFloor === -40) {
+    if (this.currentFloor === -60 && this.house.hyperPodSystem) {
+      const pod = this.house.hyperPodSystem.pod;
+      const PC = HYPER_POD.cabin;
+      const PD = HYPER_POD.door;
+      if (this.inHyperPod && pod) {
+        const canExit = pod.canBoard();
+        const inDoorZ = z >= pod.z + PD.minZ + r * 0.5 && z <= pod.z + PD.maxZ - r * 0.5;
+        if (x > pod.x + PC.maxX - r || z < pod.z + PC.minZ + r || z > pod.z + PC.maxZ - r) return true;
+        if (x < pod.x + PC.minX + r && (!canExit || !inDoorZ)) return true;
+        // Front/rear control console pedestals inside pod (avoid stepping inside console)
+        if (Math.abs(x - pod.x) < 0.68 && (z > pod.z + PC.maxZ - 0.85 || z < pod.z + PC.minZ + 0.85)) return true;
+        return false;
+      }
+      const isNullSide = z > 15000;
+      const st = isNullSide ? HYPER_NULL_STATION : HYPER_HOME_STATION;
+      const PL = st.platform;
+      const S = st.shaft;
+      const podHere = Boolean(pod && pod.canBoard() && (isNullSide ? pod.isDockedAtNull() : pod.isDockedAtHome()));
+      const inGateZ = z >= PL.screenDoorMinZ + r * 0.5 && z <= PL.screenDoorMaxZ - r * 0.5;
+      if (x < S.minX + r || z < PL.minZ + r || z > PL.maxZ - r) return true;
+      if (x > PL.screenDoorX - r) {
+        if (!podHere || !inGateZ) return true;
+        // Allow stepping across threshold directly into pod cabin interior!
+        if (x > pod.x + PC.maxX - r) return true;
+      }
+    } else if (this.currentFloor === -40) {
       if (x < -26.2 || x > 23.5 - r || z < 29883.0 + r || z > 29937.0 - r) return true;
       const silo = this.house.nullErea ? this.house.nullErea.silo : null;
       const sa = NULL_EREA.siloAperture;
@@ -7457,6 +7780,53 @@ export class FirstPersonHouseExplorer {
       this.onNullLift = false;
     }
 
+    // Update BOTH 60m High-Speed Elevators (ELV-HYPER-HOME & ELV-HYPER-NULL) Presence & Proximity
+    const hps = this.house.hyperPodSystem;
+    if (hps && (this.currentFloor === 1 || this.currentFloor === -60)) {
+      const hElv = hps.homeElevator;
+      if (hElv) {
+        const inH = this._isPointInHyperElevatorCab(HYPER_HOME_STATION, this.playerPos.x, this.playerPos.z, this.currentFloor);
+        if (inH && (this.inHyperHomeElv || Math.abs(this.floorY - hElv.cabY) < 1.8)) this.inHyperHomeElv = true;
+        else if (!inH) this.inHyperHomeElv = false;
+        this.nearHyperHomeElv = !this.inHyperHomeElv
+          && Math.hypot(this.playerPos.x - HYPER_HOME_STATION.cx, this.playerPos.z - HYPER_HOME_STATION.cz) < 6.5;
+      }
+      const nElv = hps.nullElevator;
+      if (nElv) {
+        const inN = this._isPointInHyperElevatorCab(HYPER_NULL_STATION, this.playerPos.x, this.playerPos.z, this.currentFloor);
+        if (inN && (this.inHyperNullElv || Math.abs(this.floorY - nElv.cabY) < 1.8)) this.inHyperNullElv = true;
+        else if (!inN) this.inHyperNullElv = false;
+        this.nearHyperNullElv = !this.inHyperNullElv
+          && Math.hypot(this.playerPos.x - HYPER_NULL_STATION.cx, this.playerPos.z - HYPER_NULL_STATION.cz) < 6.5;
+      }
+    } else {
+      this.inHyperHomeElv = false;
+      this.nearHyperHomeElv = false;
+      this.inHyperNullElv = false;
+      this.nearHyperNullElv = false;
+    }
+
+    // Update Hyper-Pod X-500 Walk-In Cabin Presence!
+    const hPod = hps ? hps.pod : null;
+    if (hPod && this.currentFloor === -60 && !this.inHyperHomeElv && !this.inHyperNullElv) {
+      const inPodFootprint = this._isPointInHyperPodCabin(this.playerPos.x, this.playerPos.z, this.currentFloor);
+      if (inPodFootprint) {
+        if (!this.inHyperPod) {
+          this.inHyperPod = true;
+          this._lastSyncedPodX = hPod.x;
+          this._lastSyncedPodZ = hPod.z;
+        }
+      } else if (!hPod.isMoving()) {
+        this.inHyperPod = false;
+        this._lastSyncedPodX = null;
+        this._lastSyncedPodZ = null;
+      }
+    } else {
+      this.inHyperPod = false;
+      this._lastSyncedPodX = null;
+      this._lastSyncedPodZ = null;
+    }
+
     if (this.inElevator && elv) {
       this.floorY = elv.cabY;
       this.jumpOffset = 0;
@@ -7467,6 +7837,18 @@ export class FirstPersonHouseExplorer {
       this.jumpVelY = 0;
     } else if (this.inNullElevator && nullElv) {
       this.floorY = nullElv.cabY;
+      this.jumpOffset = 0;
+      this.jumpVelY = 0;
+    } else if (this.inHyperHomeElv && hps?.homeElevator) {
+      this.floorY = hps.homeElevator.cabY;
+      this.jumpOffset = 0;
+      this.jumpVelY = 0;
+    } else if (this.inHyperNullElv && hps?.nullElevator) {
+      this.floorY = hps.nullElevator.cabY;
+      this.jumpOffset = 0;
+      this.jumpVelY = 0;
+    } else if (this.inHyperPod && hPod) {
+      this.floorY = hPod.y + hPod.levLiftY + HYPER_POD.cabin.floorOffsetY;
       this.jumpOffset = 0;
       this.jumpVelY = 0;
     } else if (this.onNullLift && silo) {
@@ -7649,18 +8031,36 @@ export class FirstPersonHouseExplorer {
     const bobY = Math.sin(this.bobPhase) * 0.023 * this.bobAmount;
     const bobSide = Math.cos(this.bobPhase * 0.5) * 0.010 * this.bobAmount;
     const idleBreath = Math.sin(elapsed * 1.35) * 0.004;
-    const elvRideMotion = (this.inElevator && this.house.elevator)
+    let elvRideMotion = (this.inElevator && this.house.elevator)
       ? (this.house.elevator.cabSettleOffset + this.house.elevator.railVibration)
       : 0;
+    let podVibSide = 0;
+    const hps = this.house.hyperPodSystem;
+    if (hps) {
+      if (this.inHyperPod && hps.pod && hps.pod.isMoving()) {
+        const spdN = hps.pod.speedMs / HYPER_POD.maxSpeedMs;
+        const accBoost = Math.min(1, Math.abs(hps.pod.accelMs2 || 0) / HYPER_POD.accelMs2);
+        const amp = (0.0018 + spdN * 0.0038 + accBoost * 0.0032);
+        elvRideMotion += Math.sin(elapsed * 42.0) * amp;
+        podVibSide = Math.cos(elapsed * 31.0) * amp * 0.75;
+      } else if (
+        (this.inHyperHomeElv && hps.homeElevator?.phase === 'RUNNING')
+        || (this.inHyperNullElv && hps.nullElevator?.phase === 'RUNNING')
+      ) {
+        const activeHE = this.inHyperHomeElv ? hps.homeElevator : hps.nullElevator;
+        const vNorm = Math.min(1, Math.abs(activeHE.velY || 0) / HYPER_ELEVATOR_SPEC.maxSpeed);
+        elvRideMotion += Math.sin(elapsed * 38.0) * (0.0015 + vNorm * 0.0028);
+      }
+    }
     const deathDropY = -this.eyeHeight * 0.72 * deathEase;
 
     const rightX = Math.cos(this.yaw);
     const rightZ = -Math.sin(this.yaw);
 
     this.camera.position.set(
-      this.playerPos.x + rightX * bobSide,
+      this.playerPos.x + rightX * (bobSide + podVibSide),
       this.floorY + this.jumpOffset + this.eyeHeight + deathDropY + bobY + idleBreath + elvRideMotion,
-      this.playerPos.z + rightZ * bobSide,
+      this.playerPos.z + rightZ * (bobSide + podVibSide),
     );
     _euler.set(Math.max(-1.22, Math.min(1.48, this.pitch + shakePitch + deathPitch)), this.yaw + shakeYaw, shakeRoll + deathRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
@@ -8283,41 +8683,54 @@ export class FirstPersonHouseExplorer {
     };
 
     const inHouseBasement = this.currentFloor <= 0 && this.currentFloor > -40;
-    const showCompound = (distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || inHouseBasement || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage';
+    const inHyperUnder = this.currentFloor === -60 || this.inHyperPod;
+    const showCompound = !inHyperUnder && ((distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || inHouseBasement || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage');
     setZoneVis(this.house.root, showCompound, 110);
-    setZoneVis(this.house.garage?.root, (distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage', 100);
-    setZoneVis(this.house.extElevator?.root, (distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator, 95);
-    setZoneVis(this.house.elevator?.root, distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator), 95);
+    setZoneVis(this.house.garage?.root, !inHyperUnder && ((distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage'), 100);
+    setZoneVis(this.house.extElevator?.root, !inHyperUnder && ((distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator), 95);
+    setZoneVis(this.house.elevator?.root, !inHyperUnder && distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator), 95);
     setZoneVis(this.house.deepBasement?.root, inHouseBasement || this.inElevator, 115);
-    setZoneVis(this.house.village?.root, distVillage < 550.0 || this.activeBuilding === 'village', 110);
-    setZoneVis(this.house.nullErea?.root, distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift, 110);
-    setZoneVis(this.house.airshipK11?.root, distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11', 105);
-    setZoneVis(this.house.nullForce?.root, distNf < 1800.0 || this.activeBuilding === 'null_force' || this.drivingVehicle === 'null_force', 105);
+    setZoneVis(this.house.village?.root, !inHyperUnder && (distVillage < 550.0 || this.activeBuilding === 'village'), 110);
+    setZoneVis(this.house.nullErea?.root, !inHyperUnder && (distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift), 110);
+    setZoneVis(this.house.airshipK11?.root, !inHyperUnder && (distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11'), 105);
+    setZoneVis(this.house.nullForce?.root, !inHyperUnder && (distNf < 1800.0 || this.activeBuilding === 'null_force' || this.drivingVehicle === 'null_force'), 105);
+
+    const hps = this.house.hyperPodSystem;
+    if (hps) {
+      setZoneVis(hps.root, true);
+      const distHyperHome = Math.hypot(cx - HYPER_HOME_STATION.cx, cz - HYPER_HOME_STATION.cz);
+      const distHyperNull = Math.hypot(cx - HYPER_NULL_STATION.cx, cz - HYPER_NULL_STATION.cz);
+      const distHyperPod = hps.pod ? Math.hypot(cx - hps.pod.x, cz - hps.pod.z) : 99999;
+      setZoneVis(hps.homeRoot, distHyperHome < 460.0 || this.inHyperHomeElv || (inHyperUnder && distHyperHome < 550.0), 110);
+      setZoneVis(hps.nullRoot, distHyperNull < 920.0 || this.inHyperNullElv || (inHyperUnder && distHyperNull < 550.0), 110);
+      setZoneVis(hps.podRoot, this.inHyperPod || (inHyperUnder && distHyperPod < 450.0), 110);
+      setZoneVis(hps.tunnelRoot, this.inHyperPod || this.currentFloor === -60);
+    }
     if (this.house.camper?.root) {
       const p = this.house.camper.pose;
       const py = this.house.camper.root.position.y + 1.8;
-      setZoneVis(this.house.camper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper', 95);
+      setZoneVis(this.house.camper.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper'), 95);
     }
     if (this.house.kei?.root) {
       const p = this.house.kei.pose;
       const py = this.house.kei.root.position.y + 1.1;
-      setZoneVis(this.house.kei.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei', 95);
+      setZoneVis(this.house.kei.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei'), 95);
     }
     if (this.house.armorCamper?.root) {
       const p = this.house.armorCamper.pose;
       const py = this.house.armorCamper.root.position.y + 2.2;
-      setZoneVis(this.house.armorCamper.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor', 95);
+      setZoneVis(this.house.armorCamper.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor'), 95);
     }
     if (this.house.towContainer?.root) {
       const p = this.house.towContainer.pose;
       const py = this.house.towContainer.root.position.y + 1.8;
-      setZoneVis(this.house.towContainer.root, (Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container', 95);
+      setZoneVis(this.house.towContainer.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container'), 95);
     }
     if (this.house.fireflies) {
-      this.house.fireflies.visible = distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
+      this.house.fireflies.visible = !inHyperUnder && distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
     }
     if (this.atmosphere?.group) {
-      const inIndoorComp = this.currentFloor >= 1 && (this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.currentTodId === 'night');
+      const inIndoorComp = !inHyperUnder && this.currentFloor >= 1 && (this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.currentTodId === 'night');
       setZoneVis(this.atmosphere.group, inIndoorComp && distComp < 48.0);
     }
   }
@@ -8368,6 +8781,9 @@ export class FirstPersonHouseExplorer {
     }
 
     let liftCamDirty = false;
+    let elvMotorActive = false;
+    let elvMotorSpeedNorm = 0;
+
     // Real-Time Mark II MRL Traction Elevator (ELV-1: B4F..1F)
     const elv = this.house.elevator;
     if (elv) {
@@ -8397,7 +8813,10 @@ export class FirstPersonHouseExplorer {
         elv.chimePending = false;
       }
       const hearMotor = (this.inElevator || this.nearElevator) && (elv.phase === 'RUNNING' || elv.phase === 'RELEVELING');
-      this.audio.updateElevatorMotor(hearMotor, Math.abs(elv.velocity) / ELEVATOR.maxSpeed);
+      if (hearMotor) {
+        elvMotorActive = true;
+        elvMotorSpeedNorm = Math.max(elvMotorSpeedNorm, Math.abs(elv.velocity) / ELEVATOR.maxSpeed);
+      }
 
       if (this.inElevator) {
         if (Math.abs(this.floorY - elv.cabY) > 1e-5) liftCamDirty = true;
@@ -8428,6 +8847,10 @@ export class FirstPersonHouseExplorer {
       } else if (prevPhase !== 'DOOR_CLOSING' && extElv.phase === 'DOOR_CLOSING') {
         this.audio.playElevatorDoor(false);
       }
+      if (this.inExtElevator && extElv.phase === 'RUNNING') {
+        elvMotorActive = true;
+        elvMotorSpeedNorm = Math.max(elvMotorSpeedNorm, Math.min(1, Math.abs(extElv.velY || 0) / 5.0));
+      }
       if (this.inExtElevator) {
         if (Math.abs(this.floorY - extElv.cabY) > 1e-5) liftCamDirty = true;
         this.floorY = extElv.cabY;
@@ -8451,6 +8874,10 @@ export class FirstPersonHouseExplorer {
       } else if (prevPhase !== 'DOOR_CLOSING' && nullElv.phase === 'DOOR_CLOSING') {
         this.audio.playElevatorDoor(false);
       }
+      if (this.inNullElevator && nullElv.phase === 'RUNNING') {
+        elvMotorActive = true;
+        elvMotorSpeedNorm = Math.max(elvMotorSpeedNorm, Math.min(1, Math.abs(nullElv.velY || 0) / 14.0));
+      }
       if (this.inNullElevator) {
         if (Math.abs(this.floorY - nullElv.cabY) > 1e-5) liftCamDirty = true;
         this.floorY = nullElv.cabY;
@@ -8461,6 +8888,116 @@ export class FirstPersonHouseExplorer {
         }
       }
     }
+
+    // HYPER-POD 60m High-Speed Elevators (Home GL <-> B60F & NULL 100m GL <-> B60F) + 500 km/h Maglev Pod!
+    const hps = this.house.hyperPodSystem;
+    if (hps) {
+      const updateHyperElv = (hElv, inFlag, nearFlag) => {
+        if (!hElv) return;
+        const prevPhase = hElv.phase;
+        const active = hElv.update(dt);
+        if (active) anyDoorAnimating = true;
+        if (inFlag || nearFlag) {
+          if (prevPhase === 'RUNNING' && hElv.phase === 'DOOR_OPENING') {
+            this.audio.playElevatorChime(hElv.currentStopFloor === 1 ? 1 : -1);
+            this.audio.playElevatorDoor(true);
+          } else if (prevPhase !== 'DOOR_CLOSING' && hElv.phase === 'DOOR_CLOSING') {
+            this.audio.playElevatorDoor(false);
+          }
+          if (hElv.phase === 'RUNNING') {
+            elvMotorActive = true;
+            elvMotorSpeedNorm = Math.max(elvMotorSpeedNorm, Math.min(1.0, Math.abs(hElv.velY || 0) / HYPER_ELEVATOR_SPEC.maxSpeed));
+          }
+        }
+        if (inFlag) {
+          if (Math.abs(this.floorY - hElv.cabY) > 1e-5) liftCamDirty = true;
+          this.floorY = hElv.cabY;
+          if (hElv.phase === 'DOOR_OPENING' || hElv.phase === 'IDLE_OPEN') {
+            this.currentFloor = hElv.currentStopFloor;
+          } else if (hElv.phase === 'RUNNING') {
+            this.currentFloor = hElv.cabY < hElv.groundY - 12.0 ? -60 : 1;
+          }
+        }
+      };
+
+      updateHyperElv(hps.homeElevator, this.inHyperHomeElv, this.nearHyperHomeElv);
+      updateHyperElv(hps.nullElevator, this.inHyperNullElv, this.nearHyperNullElv);
+
+      const hPod = hps.pod;
+      if (hPod) {
+        const podActive = hPod.update(dt, elapsed, this.inHyperPod);
+        if (podActive) anyDoorAnimating = true;
+
+        if (this.inHyperPod) {
+          if (this._lastSyncedPodX === null || this._lastSyncedPodZ === null) {
+            this._lastSyncedPodX = hPod.x;
+            this._lastSyncedPodZ = hPod.z;
+          }
+          const dx = hPod.x - this._lastSyncedPodX;
+          const dz = hPod.z - this._lastSyncedPodZ;
+          this._lastSyncedPodX = hPod.x;
+          this._lastSyncedPodZ = hPod.z;
+          if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
+            this.playerPos.x += dx;
+            this.playerPos.z += dz;
+            liftCamDirty = true;
+          }
+          const targetPodFloorY = hPod.y + hPod.levLiftY + HYPER_POD.cabin.floorOffsetY;
+          if (Math.abs(this.floorY - targetPodFloorY) > 1e-5) liftCamDirty = true;
+          this.floorY = targetPodFloorY;
+          this.currentFloor = -60;
+        }
+
+        const distPod = Math.hypot(this.playerPos.x - hPod.x, this.playerPos.z - hPod.z);
+        const hearPod = this.inHyperPod || (this.currentFloor === -60 && distPod < 42.0);
+        if (hPod.pendingEvent) {
+          const ev = hPod.pendingEvent;
+          hPod.pendingEvent = null;
+          if (hearPod && this.audio.playHyperPodEvent) {
+            this.audio.playHyperPodEvent(ev);
+          }
+          if (ev === 'arrive_chime' && hearPod && this.callbacks.onStatusToast) {
+            const msg = hPod.progress > 0.5
+              ? 'NULL EREA 100m 地下駅に到着しました（60m高速エレベーターで地上へ）'
+              : '自宅 B60F 地下駅に到着しました（60m高速エレベーターで地上へ）';
+            this.callbacks.onStatusToast(msg, 'ok');
+          }
+        }
+
+        if (this.audio.updateHyperPodAudio) {
+          const podSpdNorm = hPod.speedMs / HYPER_POD.maxSpeedMs;
+          const podAccNorm = Math.max(-1, Math.min(1, (hPod.accelMs2 || 0) / HYPER_POD.accelMs2));
+          const podLev = hPod.phase === 'LEVITATING' || hPod.isMoving();
+          this.audio.updateHyperPodAudio(hearPod && (hPod.isMoving() || hPod.phase === 'LEVITATING'), podSpdNorm, podAccNorm, podLev);
+        }
+
+        if (this.callbacks.onHyperPodChange) {
+          const showHud = this.inHyperPod;
+          const spd = Math.round(hPod.speedKmh || 0);
+          const remKm = (hPod.remainingDistM || 0) / 1000;
+          const sig = showHud
+            ? `${hPod.phase}|${spd}|${remKm.toFixed(1)}|${hPod.direction}|${Math.round((hPod.progress || 0) * 1000)}`
+            : 'off';
+          if (sig !== this._lastHyperPodHudSig) {
+            this._lastHyperPodHudSig = sig;
+            this.callbacks.onHyperPodChange(showHud, {
+              phase: hPod.phase,
+              speedKmh: spd,
+              remainingDistM: hPod.remainingDistM || 0,
+              etaSec: hPod.etaSec || 0,
+              progress: hPod.progress || 0,
+              direction: hPod.direction,
+              isMoving: hPod.isMoving(),
+              canSkip: hPod.isMoving() && (hPod.remainingDistM || 0) > HYPER_POD.skipApproachDistM + 150.0,
+              sectorJp: getHyperSectorLabelJp(hPod.progress || 0),
+              destinationJp: hPod.direction > 0 ? 'NULL EREA 100m駅' : '自宅 B60F駅',
+            });
+          }
+        }
+      }
+    }
+
+    this.audio.updateElevatorMotor(elvMotorActive, elvMotorSpeedNorm);
 
     // NULL EREA SILO-40: 44-Plate Multi-Layer Articulated Roof & 40m Giant Hydraulic Mega-Lift!
     const nullSilo = this.house.nullErea ? this.house.nullErea.silo : null;
@@ -8614,8 +9151,20 @@ export class FirstPersonHouseExplorer {
         if (this.house.nullErea?.root?.visible) this.house.nullErea.root.updateMatrixWorld(true);
         if (this.house.extElevator?.root?.visible) this.house.extElevator.root.updateMatrixWorld(true);
         if (this.house.elevator?.root?.visible) this.house.elevator.root.updateMatrixWorld(true);
-        // Real-time severe storm darkening + subterranean cavern darkening + volumetric lightning illumination!
-        if (deepSub) {
+        if (this.house.hyperPodSystem?.root?.visible) {
+          const hSys = this.house.hyperPodSystem;
+          if (hSys.homeRoot?.visible) hSys.homeRoot.updateMatrixWorld(true);
+          if (hSys.nullRoot?.visible) hSys.nullRoot.updateMatrixWorld(true);
+          if (hSys.podRoot?.visible) hSys.podRoot.updateMatrixWorld(true);
+          if (hSys.tunnelRoot?.visible) hSys.tunnelRoot.updateMatrixWorld(true);
+        }
+        // Real-time severe storm darkening + subterranean cavern darkening + futuristic B60F white-station fill + lightning!
+        const inHyperB60 = this.currentFloor === -60 || this.inHyperPod;
+        if (inHyperB60) {
+          this.moonLight.intensity = 0.08;
+          this.hemiLight.intensity = 0.72;
+          if (this.northMoon) this.northMoon.intensity = 0.04;
+        } else if (deepSub) {
           this.moonLight.intensity = 0.03;
           this.hemiLight.intensity = 0.08;
           if (this.northMoon) this.northMoon.intensity = 0.02;
@@ -8628,7 +9177,9 @@ export class FirstPersonHouseExplorer {
           }
         }
         if (this.scene.background) {
-          if (deepSub) {
+          if (inHyperB60) {
+            this.scene.background.setHex(0x050c18);
+          } else if (deepSub) {
             this.scene.background.setHex(0x05070c);
           } else {
             const sh = this.terreno.atmoUniforms.uSkyHorizon.value;
@@ -8644,7 +9195,9 @@ export class FirstPersonHouseExplorer {
           }
         }
         if (this.scene.fog) {
-          if (deepSub) {
+          if (inHyperB60) {
+            this.scene.fog.color.setHex(0x050c18);
+          } else if (deepSub) {
             this.scene.fog.color.setHex(0x05070c);
           } else {
             const af = this.terreno.atmoUniforms.uAerialFogColor.value;
@@ -8669,7 +9222,10 @@ export class FirstPersonHouseExplorer {
       // Spatial Storm Rain, Roof-Material Resonance, Thunder & Wind Howl Audio!
       let stormMuffle = 1.0;
       let roofKind = 'outdoor';
-      if (deepSub) {
+      if (this.currentFloor === -60 || this.inHyperPod) {
+        stormMuffle = 0.01;
+        roofKind = 'underground';
+      } else if (deepSub) {
         stormMuffle = 0.02;
         roofKind = 'underground';
       } else if (this.currentFloor === -40) {
@@ -8757,7 +9313,10 @@ export class FirstPersonHouseExplorer {
     // Acoustic occlusion & Full 4-Space 3D Spatial Soundscape Environment State!
     let isFullyOutdoors = false;
     let acousticZone = 'wood_room';
-    if (deepSub) {
+    if (this.currentFloor === -60 || this.inHyperPod) {
+      this.audio.updateOcclusion(0.01);
+      acousticZone = this.inHyperPod ? 'vehicle_cabin' : 'basement_lab';
+    } else if (deepSub) {
       this.audio.updateOcclusion(0.015);
       acousticZone = 'silo_cavern';
     } else if (this.currentFloor === -40) {
@@ -9001,6 +9560,37 @@ export class FirstPersonHouseExplorer {
   _detectCurrentRoom() {
     const x = this.playerPos.x;
     const z = this.playerPos.z;
+    const hps = this.house.hyperPodSystem;
+    if (this.inHyperPod && hps?.pod) {
+      const p = hps.pod;
+      const kmh = Math.round(p.speedKmh || 0);
+      const remKm = ((p.remainingDistM || 0) / 1000).toFixed(1);
+      const label = p.isMoving()
+        ? `HYPER-POD X-500 超高速走行中 (${kmh} km/h・残${remKm}km)`
+        : (p.progress > 0.5 ? 'HYPER-POD X-500 (NULL EREA 100m 地下駅停車中)' : 'HYPER-POD X-500 (自宅 B60F 地下駅停車中)');
+      return { id: 'hyper_pod_cabin', code: 'POD-500', floor: -60, building: 'hyper_pod', nameJp: label };
+    }
+    if ((this.inHyperHomeElv && hps?.homeElevator) || (this.inHyperNullElv && hps?.nullElevator)) {
+      const isHome = this.inHyperHomeElv;
+      const he = isHome ? hps.homeElevator : hps.nullElevator;
+      const relDepth = Math.min(0, he.cabY - he.groundY);
+      const kmh = Math.round(Math.abs(he.velY || 0) * 3.6);
+      const stLabel = isHome ? '自宅 60m超高速ELV' : 'NULL 100m 60m超高速ELV';
+      const label = he.phase === 'RUNNING'
+        ? `${stLabel} 昇降中 (${relDepth.toFixed(1)}m / ${kmh}km/h)`
+        : `${stLabel} (${he.currentStopFloor === -60 ? 'B60F -60.0m' : 'GL ±0.0m'})`;
+      return { id: isHome ? 'hyper_home_elv' : 'hyper_null_elv', code: 'ELV-60', floor: this.currentFloor, building: 'hyper_station', nameJp: label };
+    }
+    if (this.currentFloor === -60) {
+      const atNull = Math.hypot(x - HYPER_NULL_STATION.cx, z - HYPER_NULL_STATION.cz) < 100.0;
+      return {
+        id: atNull ? 'hyper_null_b60' : 'hyper_home_b60',
+        code: 'B60F',
+        floor: -60,
+        building: 'hyper_station',
+        nameJp: atNull ? 'NULL EREA 100m 地下60m リニア駅 (ST-02)' : '自宅近接 地下60m 超高速ポッド駅 (ST-01)',
+      };
+    }
     if (this.inNullElevator && this.house.nullElevator) {
       const ne = this.house.nullElevator;
       const relDepth = Math.min(0, ne.cabY - ne.groundY);
@@ -9265,7 +9855,9 @@ export class FirstPersonHouseExplorer {
         const stormInt = this.terreno && this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
         const outdoorFog = 0.00018 + stormInt * 0.0018;
         let targetFog = outdoorFog;
-        if (deepSub) {
+        if (this.currentFloor === -60 || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv) {
+          targetFog = 0.00075;
+        } else if (deepSub) {
           targetFog = 0.0028;
         } else if (this.currentFloor === -40) {
           const roofOpen = this.house.nullErea ? this.house.nullErea.silo.roofProgress : 0;
@@ -9280,6 +9872,7 @@ export class FirstPersonHouseExplorer {
       const outdoorExp = todPreset ? todPreset.exposure : 1.12;
       let targetExposure = 1.15;
       if (this.flashlightOn) targetExposure = 1.06;
+      else if (this.currentFloor === -60 || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv) targetExposure = 1.16;
       else if (deepSub) targetExposure = 1.22;
       else if (this.inElevator || this.inExtElevator || this.inNullElevator) targetExposure = 1.18;
       else if (this.currentFloor === -40) targetExposure = 1.18;
@@ -9294,15 +9887,12 @@ export class FirstPersonHouseExplorer {
       else if (room && (room.id === 'exterior_mountain' || room.id === 'exterior')) targetExposure = outdoorExp;
       else if (room && (room.id.includes('passage') || room.id.includes('gallery') || room.id.includes('stair'))) targetExposure = 1.24;
       else targetExposure = outdoorExp;
-      this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
-      this._stepGpuPrewarmer();
-
-      const aim = (this.mapOpen || this.playerDead) ? null : this._raycastInteractable();
-      if (this.callbacks.onAimChange) this.callbacks.onAimChange(aim);
-
-      if (this.callbacks.onPoseUpdate) {
+      const renderMap3DNow = Boolean(this.mapOpen && this.mapMode === '3d');
+      let posePayload = null;
+      if (this.callbacks.onPoseUpdate || renderMap3DNow) {
         this.camera.getWorldDirection(_lookDir);
         const inK11 = this.activeBuilding === 'k11';
+        const inHyper = this.currentFloor === -60 || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv;
         const inNullHangar = this.currentFloor === -40 || this.activeBuilding === 'null_hangar' || this.inNullElevator;
         const inKei = this.activeBuilding === 'kei';
         const inCamper = this.activeBuilding === 'camper';
@@ -9317,14 +9907,16 @@ export class FirstPersonHouseExplorer {
         const farOutdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && distFromComp > 28.0 && !nearNullSurface;
 
         // 0..24 = CAD Blueprints (incl. 23=NULL車庫, 24=K-11), 30 = 3D Map, 31 = 2D Authentic Autopilot Map
-        let sheetIndex = farOutdoors ? 30 : (nearNullSurface ? SHEET_OFFSETS.nullHangar : (this.currentFloor + 3));
-        let floorCode = farOutdoors
-          ? '平野'
-          : (nearNullSurface
-            ? 'NULL EREA'
-            : (this.activeBuilding === 'courtyard'
-              ? '中庭'
-              : (this.inExtElevator ? 'ELV-EXT' : (this.inElevator ? 'ELV-1' : getFloorByPhysicalIndex(this.currentFloor).code))));
+        let sheetIndex = inHyper ? 30 : (farOutdoors ? 30 : (nearNullSurface ? SHEET_OFFSETS.nullHangar : (this.currentFloor + 3)));
+        let floorCode = inHyper
+          ? (this.inHyperPod ? 'HYPER-POD' : (this.inHyperHomeElv || this.inHyperNullElv ? 'ELV-60' : 'B60F'))
+          : (farOutdoors
+            ? '平野'
+            : (nearNullSurface
+              ? 'NULL EREA'
+              : (this.activeBuilding === 'courtyard'
+                ? '中庭'
+                : (this.inExtElevator ? 'ELV-EXT' : (this.inElevator ? 'ELV-1' : getFloorByPhysicalIndex(this.currentFloor).code)))));
         let localX = nearNullSurface ? (this.playerPos.x - NULL_EREA.originX + 23.5) : this.playerPos.x;
         let localZ = nearNullSurface ? (this.playerPos.z - NULL_EREA.originZ + 27.0) : this.playerPos.z;
         let localDx = _lookDir.x;
@@ -9416,7 +10008,8 @@ export class FirstPersonHouseExplorer {
           : null;
         const activeRoute = this.autopilotRoutes[this.selectedAutopilotVehicle] || this.autopilotRoutes.k11 || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.kei;
         const hasAnyAuto = Boolean(this.autopilotRoutes.kei || this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11);
-        this.callbacks.onPoseUpdate({
+        const hPod = this.house.hyperPodSystem?.pod || null;
+        posePayload = {
           x: this.playerPos.x,
           z: this.playerPos.z,
           yaw: this.yaw,
@@ -9435,6 +10028,15 @@ export class FirstPersonHouseExplorer {
           armorPose: this.house.armorCamper.pose,
           k11Pose: this.house.airshipK11 ? this.house.airshipK11.pose : null,
           nullForcePose: nfObj ? nfObj.pose : null,
+          hyperPodPose: hPod ? {
+            x: hPod.x,
+            y: hPod.y,
+            z: hPod.z,
+            speedKmh: hPod.speedKmh || 0,
+            isMoving: hPod.isMoving(),
+            progress: hPod.progress || 0,
+            phase: hPod.phase,
+          } : null,
           containerPose: this.house.towContainer.pose,
           containerHitched: this.house.towContainer.hitched,
           floodRise: storm ? storm.getFloodRise() : 0,
@@ -9459,7 +10061,28 @@ export class FirstPersonHouseExplorer {
           weatherState: this.terreno?.weather ? this.terreno.weather.getState(this.floorY) : null,
           npcs: this.npcSystem ? this.npcSystem.getNpcMapData() : [],
           nullFire: this.getNullFireState(),
-        });
+        };
+      }
+
+      if (renderMap3DNow) {
+        const m3d = this.getOrCreateMap3D();
+        if (m3d) {
+          if (posePayload) m3d.syncPlayerPose(posePayload);
+          m3d.render(this.renderer, dt, elapsed);
+          if (this.callbacks.onMap3DFrame) this.callbacks.onMap3DFrame(m3d, posePayload);
+        } else {
+          this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
+          this._stepGpuPrewarmer();
+        }
+      } else {
+        this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
+        this._stepGpuPrewarmer();
+      }
+
+      const aim = (this.mapOpen || this.playerDead) ? null : this._raycastInteractable();
+      if (this.callbacks.onAimChange) this.callbacks.onAimChange(aim);
+      if (posePayload && this.callbacks.onPoseUpdate) {
+        this.callbacks.onPoseUpdate(posePayload);
       }
 
       this.telemetryTimer += dt;

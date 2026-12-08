@@ -8,6 +8,12 @@ import { CAMPER } from '../camperData.js';
 import { KEI } from '../keiData.js';
 import { ARMOR_CAMPER } from '../warehouseAndArmorData.js';
 import { NULL_EREA } from '../airshipData.js';
+import {
+  HYPER_HOME_STATION,
+  HYPER_NULL_STATION,
+  HYPER_POD_LINE,
+  evalHyperLineWorldPos,
+} from '../hyperPodData.js';
 
 /**
  * TERRENO High-Precision Real-Time 3D Topographic Map Renderer (60 km × 60 km = 3,600 km²).
@@ -613,6 +619,90 @@ export function createTerrenoMap3D(geomorph) {
   nullMini.add(nullRing);
   scene.add(nullMini);
 
+  // HYPER-POD LINE 01 (Home B60F <-> NULL EREA 100m B60F — 29.92 km 500 km/h Underground Maglev Corridor!)
+  const hyperHomeB60Y = HYPER_POD_LINE.homeB60Y;
+  const hyperNullB60Y = geomorph.southRectY - 60.0;
+  const hyperLinePts = [];
+  const hyperSurfPts = [];
+  const HYPER_MAP_SEGS = 48;
+  for (let i = 0; i <= HYPER_MAP_SEGS; i++) {
+    const u = i / HYPER_MAP_SEGS;
+    const wp = evalHyperLineWorldPos(u, hyperHomeB60Y, hyperNullB60Y);
+    const mpSub = worldToMap3D(wp.x, wp.z, wp.y);
+    // Offset slightly below terrain surface or exact scaled Y so the subterranean tube reads clearly in 3D!
+    hyperLinePts.push(new THREE.Vector3(mpSub.x, mpSub.y, mpSub.z));
+    const sy = geomorph.sampleGeoBilinear(wp.x, wp.z).hMacro;
+    const mpSurf = worldToMap3D(wp.x, wp.z, sy);
+    hyperSurfPts.push(new THREE.Vector3(mpSurf.x, mpSurf.y + 0.34, mpSurf.z));
+  }
+  // X-ray subterranean luminous maglev line (visible even through mountain ridges!)
+  const hyperXrayGeo = new THREE.BufferGeometry().setFromPoints(hyperLinePts);
+  const hyperXrayLine = new THREE.Line(
+    hyperXrayGeo,
+    new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      depthTest: false,
+      depthWrite: false,
+    })
+  );
+  hyperXrayLine.renderOrder = 10;
+  scene.add(hyperXrayLine);
+
+  // Surface-draped crisp white/cyan route trace indicating the underground maglev path
+  const hyperSurfGeo = new THREE.BufferGeometry().setFromPoints(hyperSurfPts);
+  const hyperSurfLine = new THREE.Line(
+    hyperSurfGeo,
+    new THREE.LineBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.85 })
+  );
+  scene.add(hyperSurfLine);
+
+  // Twin 60m Vertical High-Speed Elevator Shaft Columns at Home & NULL EREA 100m Terminals!
+  const hyperStations3D = [
+    { st: HYPER_HOME_STATION, gy: HYPER_POD_LINE.homeGroundY, by: hyperHomeB60Y },
+    { st: HYPER_NULL_STATION, gy: geomorph.southRectY, by: hyperNullB60Y },
+  ];
+  hyperStations3D.forEach(({ st, gy, by }) => {
+    const topP = worldToMap3D(st.cx, st.cz, gy);
+    const botP = worldToMap3D(st.cx, st.cz, by);
+    const shaftH = Math.max(0.45, Math.abs(topP.y - botP.y));
+    const shaftMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, shaftH, 10),
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.90, depthTest: false })
+    );
+    shaftMesh.position.set(topP.x, (topP.y + botP.y) * 0.5, topP.z);
+    shaftMesh.renderOrder = 11;
+    scene.add(shaftMesh);
+
+    const pavDot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.34, 0.44),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+    );
+    pavDot.position.set(topP.x, topP.y + 0.25, topP.z);
+    scene.add(pavDot);
+  });
+
+  // Live Animated Pure-White Maglev Hyper-Pod 3D Capsule Marker (tracks real-time 500 km/h transit!)
+  const hyperPodMarker = new THREE.Group();
+  const podCapsule = new THREE.Mesh(
+    new THREE.SphereGeometry(0.55, 14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })
+  );
+  podCapsule.scale.set(0.75, 0.72, 2.35);
+  podCapsule.renderOrder = 12;
+  const podHalo = new THREE.Mesh(
+    new THREE.RingGeometry(0.85, 1.38, 24),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false })
+  );
+  podHalo.rotation.x = -Math.PI * 0.5;
+  podHalo.renderOrder = 12;
+  hyperPodMarker.add(podCapsule, podHalo);
+  const initPodMp = worldToMap3D(HYPER_POD_LINE.startX, HYPER_POD_LINE.startZ, hyperHomeB60Y);
+  hyperPodMarker.position.set(initPodMp.x, initPodMp.y + 0.4, initPodMp.z);
+  scene.add(hyperPodMarker);
+  let lastHyperPodState = { x: HYPER_POD_LINE.startX, y: hyperHomeB60Y, z: HYPER_POD_LINE.startZ, speedKmh: 0, isMoving: false };
+
   const villPos = worldToMap3D(VILLAGE.centerX, VILLAGE.centerZ, VILLAGE.groundY);
   const villageMini = new THREE.Group();
   villageMini.position.set(villPos.x, villPos.y, villPos.z);
@@ -866,6 +956,20 @@ export function createTerrenoMap3D(geomorph) {
     clampCameraTargets();
   }
 
+  function focusWorld(wx, wz, dist = 46, instant = false) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    focusedOnPlayer = false;
+    const wy = geomorph.sampleGeoBilinear(wx, wz).hMacro;
+    const mp = worldToMap3D(wx, wz, wy);
+    camTarget.set(mp.x, mp.y, mp.z);
+    targetDist = dist;
+    clampCameraTargets();
+    if (instant) {
+      camCurTarget.copy(camTarget);
+      curDist = targetDist;
+    }
+  }
+
   function syncPlayerPose(pose) {
     if (!pose) return;
     const wx = Number.isFinite(pose.x) ? pose.x : TERRENO_WORLD.compoundCenterX;
@@ -878,6 +982,21 @@ export function createTerrenoMap3D(geomorph) {
     if (focusedOnPlayer) {
       camTarget.copy(lastPlayerMapPos);
       clampCameraTargets();
+    }
+
+    if (pose.hyperPodPose && Number.isFinite(pose.hyperPodPose.x) && Number.isFinite(pose.hyperPodPose.z)) {
+      const hp = pose.hyperPodPose;
+      const pSurfY = geomorph.sampleGeoBilinear(hp.x, hp.z).hMacro;
+      const pUseY = Number.isFinite(hp.y) ? hp.y : (pSurfY - 60.0);
+      const pm = worldToMap3D(hp.x, hp.z, pUseY);
+      hyperPodMarker.position.set(pm.x, pm.y + 0.45, pm.z);
+      lastHyperPodState = {
+        x: hp.x,
+        y: pUseY,
+        z: hp.z,
+        speedKmh: Math.round(hp.speedKmh || 0),
+        isMoving: Boolean(hp.isMoving),
+      };
     }
 
     if (pose.camperPose && Number.isFinite(pose.camperPose.cx) && Number.isFinite(pose.camperPose.cz)) {
@@ -1058,6 +1177,11 @@ export function createTerrenoMap3D(geomorph) {
     playerRing.scale.set(ringScale, ringScale, 1);
     playerRing.material.opacity = (1.0 - pulse) * 0.82;
 
+    const podPulse = (safeElapsed * (lastHyperPodState.isMoving ? 2.6 : 0.9)) % 1.0;
+    const podHaloScale = 0.85 + podPulse * (lastHyperPodState.isMoving ? 2.4 : 1.15);
+    podHalo.scale.set(podHaloScale, podHaloScale, 1);
+    podHalo.material.opacity = (1.0 - podPulse) * 0.85;
+
     for (let i = 0; i < beaconMeshes.length; i++) {
       const bm = beaconMeshes[i];
       bm.orb.rotation.y = safeElapsed * 1.4 + i * 0.9;
@@ -1104,6 +1228,70 @@ export function createTerrenoMap3D(geomorph) {
     }
   }
 
+  const _projV = new THREE.Vector3();
+  const LABEL_POINTS = [
+    ...TERRENO_LANDMARKS.map((lm) => {
+      const wy = geomorph.sampleGeoBilinear(lm.x, lm.z).hMacro;
+      const mp = worldToMap3D(lm.x, lm.z, wy);
+      const isBase = lm.id === 'home' || lm.id === 'compound';
+      const isNull = lm.id === 'null_erea';
+      const isVill = lm.id === 'village';
+      const asl = Math.round(TERRENO_WORLD.baseElevationASL + wy);
+      const aslStr = `EL ${asl >= 0 ? '+' : ''}${asl}m`;
+      return {
+        id: lm.id,
+        text: isBase ? '自宅 NARROW-50' : (isNull ? 'NULL EREA' : (isVill ? '杉ノ郷' : (lm.code || lm.nameJp))),
+        sub: isBase ? 'B60F リニア発駅' : (isNull ? 'SILO-40 / K-11' : aslStr),
+        color: isBase ? '#38bdf8' : (isNull ? '#22d3ee' : (isVill ? '#34d399' : '#fde68a')),
+        mx: mp.x,
+        my: mp.y + (isBase || isNull ? 6.4 : (isVill ? 5.6 : 4.6)),
+        mz: mp.z,
+        priority: isBase || isNull ? 0.5 : (isVill ? 1 : 2),
+      };
+    }),
+  ];
+
+  function getProjectedLabels(width, height) {
+    if (!(width > 0) || !(height > 0)) return [];
+    camera.updateMatrixWorld();
+    const out = [];
+    const pushProjected = (mx, my, mz, text, sub, color, priority) => {
+      _projV.set(mx, my, mz).project(camera);
+      if (_projV.z < -1 || _projV.z > 1) return;
+      const sx = (_projV.x * 0.5 + 0.5) * width;
+      const sy = (-_projV.y * 0.5 + 0.5) * height;
+      if (sx < -80 || sx > width + 80 || sy < -40 || sy > height + 40) return;
+      out.push({ x: sx, y: sy, text, sub, color, priority });
+    };
+
+    for (let i = 0; i < LABEL_POINTS.length; i++) {
+      const lp = LABEL_POINTS[i];
+      pushProjected(lp.mx, lp.my, lp.mz, lp.text, lp.sub, lp.color, lp.priority);
+    }
+
+    // Live Moving Hyper-Pod Label when in transit (or midpoint label when docked)
+    if (lastHyperPodState.isMoving) {
+      pushProjected(
+        hyperPodMarker.position.x,
+        hyperPodMarker.position.y + 3.2,
+        hyperPodMarker.position.z,
+        `HYPER-POD ${lastHyperPodState.speedKmh} km/h`,
+        '地下リニア走行中',
+        '#ffffff',
+        0
+      );
+    } else {
+      const midP = worldToMap3D(
+        (HYPER_POD_LINE.startX + HYPER_POD_LINE.endX) * 0.5,
+        (HYPER_POD_LINE.startZ + HYPER_POD_LINE.endZ) * 0.5,
+        (hyperHomeB60Y + hyperNullB60Y) * 0.5
+      );
+      pushProjected(midP.x, midP.y + 3.2, midP.z, '超高速ポッド線 (500km/h)', '地下60m直結 29.9km', '#7dd3fc', 1);
+    }
+
+    return out;
+  }
+
   function dispose() {
     const geos = new Set();
     const mats = new Set();
@@ -1135,12 +1323,14 @@ export function createTerrenoMap3D(geomorph) {
     camera,
     resetOverview,
     focusPlayer,
+    focusWorld,
     toggleFocusMode,
     panByScreenDelta,
     orbitByDelta,
     zoomByFactor,
     syncPlayerPose,
     pickAtScreenPoint,
+    getProjectedLabels,
     resize,
     render,
     dispose,

@@ -155,6 +155,7 @@ export class SpatialForestAudio {
     this.elvNodes = null;
     this.airNodes = null;
     this.nullForceNodes = null;
+    this.hyperPodNodes = null;
     this.nullFireNodes = null;
 
     // State Tracking & Organic Living World Timers
@@ -541,6 +542,7 @@ export class SpatialForestAudio {
     this.elvNodes = null;
     this.airNodes = null;
     this.nullForceNodes = null;
+    this.hyperPodNodes = null;
     this.nullFireNodes = null;
 
     if (oldCtx && oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
@@ -3192,6 +3194,239 @@ export class SpatialForestAudio {
     src.connect(bp); bp.connect(g);
     this._connectAndTrack(src, g, [src, bp, g], safePan, 0.40, 'valley');
     this._startBufferSafe(src, buf, t, 1.45);
+  }
+
+  updateHyperPodAudio(active, speedNorm = 0, accelNorm = 0, levitating = false) {
+    if (!this._isAudioReady() || !this.pinkBuf) return;
+    const isOn = Boolean(active);
+    if (!this.hyperPodNodes) {
+      if (!isOn) return;
+      const ctx = this.ctx;
+      const outBus = this.vehicleBus || this.sfxBus;
+
+      // 1) Superconducting Maglev Levitation Sub-Bass Hum (38..76 Hz)
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'sine';
+      subOsc.frequency.value = 44;
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.0;
+      subOsc.connect(subGain); subGain.connect(outBus);
+      subOsc.start();
+
+      // 2) Linear Synchronous Motor Primary Drive Tone (Warm Triangle -> Resonant Lowpass)
+      const fundOsc = ctx.createOscillator();
+      fundOsc.type = 'triangle';
+      fundOsc.frequency.value = 62;
+      const fundFilt = ctx.createBiquadFilter();
+      fundFilt.type = 'lowpass';
+      fundFilt.frequency.value = this._safeFreq(380);
+      fundFilt.Q.value = 2.4;
+      const fundGain = ctx.createGain();
+      fundGain.gain.value = 0.0;
+      fundOsc.connect(fundFilt); fundFilt.connect(fundGain); fundGain.connect(outBus);
+      fundOsc.start();
+
+      // 3) Futuristic Perfect-Fifth Harmonic Linear Inverter Chorus (fund * 1.503)
+      const fifthOsc = ctx.createOscillator();
+      fifthOsc.type = 'sine';
+      fifthOsc.frequency.value = 93;
+      const fifthGain = ctx.createGain();
+      fifthGain.gain.value = 0.0;
+      fifthOsc.connect(fifthGain); fifthGain.connect(outBus);
+      fifthOsc.start();
+
+      // 4) High-Torque Acceleration / Regenerative Braking Upper Harmonic (fund * 2.005, silky LPF <= 1.25kHz)
+      const octOsc = ctx.createOscillator();
+      octOsc.type = 'sine';
+      octOsc.frequency.value = 124;
+      const octFilt = ctx.createBiquadFilter();
+      octFilt.type = 'lowpass';
+      octFilt.frequency.value = this._safeFreq(1180);
+      const octGain = ctx.createGain();
+      octGain.gain.value = 0.0;
+      octOsc.connect(octFilt); octFilt.connect(octGain); octGain.connect(outBus);
+      octOsc.start();
+
+      // 5) Electromagnetic Induction Coil Pass-By Pulse (Speed-synced LFO modulated resonant band)
+      const coilSrc = ctx.createBufferSource();
+      coilSrc.buffer = this.pinkBuf;
+      coilSrc.loop = true;
+      const coilFilt = ctx.createBiquadFilter();
+      coilFilt.type = 'bandpass';
+      coilFilt.frequency.value = this._safeFreq(260);
+      coilFilt.Q.value = 3.2;
+      const coilModGain = ctx.createGain();
+      coilModGain.gain.value = 0.65;
+      const coilLfo = ctx.createOscillator();
+      coilLfo.type = 'sine';
+      coilLfo.frequency.value = 4.0;
+      const coilLfoDepth = ctx.createGain();
+      coilLfoDepth.gain.value = 0.35;
+      coilLfo.connect(coilLfoDepth);
+      coilLfoDepth.connect(coilModGain.gain);
+      const coilOutGain = ctx.createGain();
+      coilOutGain.gain.value = 0.0;
+      coilSrc.connect(coilFilt);
+      coilFilt.connect(coilModGain);
+      coilModGain.connect(coilOutGain);
+      coilOutGain.connect(outBus);
+      coilSrc.start();
+      coilLfo.start();
+
+      // 6) Ultra-High-Speed 500 km/h Low-Drag Tube Aerodynamic Slipstream
+      const slipSrc = ctx.createBufferSource();
+      slipSrc.buffer = this.pinkBuf;
+      slipSrc.loop = true;
+      const slipFilt = ctx.createBiquadFilter();
+      slipFilt.type = 'bandpass';
+      slipFilt.frequency.value = this._safeFreq(380);
+      slipFilt.Q.value = 0.85;
+      const slipGain = ctx.createGain();
+      slipGain.gain.value = 0.0;
+      slipSrc.connect(slipFilt); slipFilt.connect(slipGain); slipGain.connect(outBus);
+      slipSrc.start();
+
+      this._trackLoop(subOsc, subGain);
+      this._trackLoop(fundOsc, fundFilt, fundGain);
+      this._trackLoop(fifthOsc, fifthGain);
+      this._trackLoop(octOsc, octFilt, octGain);
+      this._trackLoop(coilSrc, coilFilt, coilModGain, coilOutGain);
+      this._trackLoop(coilLfo, coilLfoDepth);
+      this._trackLoop(slipSrc, slipFilt, slipGain);
+
+      this.hyperPodNodes = {
+        subOsc, subGain,
+        fundOsc, fundFilt, fundGain,
+        fifthOsc, fifthGain,
+        octOsc, octFilt, octGain,
+        coilSrc, coilFilt, coilLfo, coilOutGain,
+        slipSrc, slipFilt, slipGain,
+      };
+    }
+
+    const t = this.ctx.currentTime;
+    const n = this.hyperPodNodes;
+    const s = clamp(speedNorm, 0, 1);
+    const a = clamp(accelNorm, -1, 1);
+    const absA = Math.abs(a);
+    const play = isOn && !this.muted;
+
+    // Futuristic pitch sweep curve: smooth logarithmic-feel rise from 56 Hz -> 340 Hz (+ torque shift on boost/regen!)
+    const driveTorqueShift = a * 26.0;
+    const baseHz = 56.0 + Math.pow(s, 0.88) * 284.0 + driveTorqueShift;
+    const levBoost = levitating ? 1.0 : 0.0;
+
+    n.subOsc.frequency.setTargetAtTime(this._safeFreq(40 + s * 34 + levBoost * 8, 28, 120), t, 0.09);
+    n.subGain.gain.setTargetAtTime(play ? (0.042 + s * 0.036 + levBoost * 0.035) : 0.0, t, 0.11);
+
+    n.fundOsc.frequency.setTargetAtTime(this._safeFreq(baseHz, 42, 480), t, 0.06);
+    n.fundFilt.frequency.setTargetAtTime(this._safeFreq(240 + s * 780 + absA * 240, 160, 1400), t, 0.08);
+    n.fundGain.gain.setTargetAtTime(play ? (0.024 + s * 0.042 + absA * 0.038 + levBoost * 0.014) : 0.0, t, 0.09);
+
+    n.fifthOsc.frequency.setTargetAtTime(this._safeFreq(baseHz * 1.503, 60, 740), t, 0.06);
+    n.fifthGain.gain.setTargetAtTime(play ? (0.012 + s * 0.026 + absA * 0.028 + levBoost * 0.010) : 0.0, t, 0.09);
+
+    n.octOsc.frequency.setTargetAtTime(this._safeFreq(baseHz * 2.005, 80, 960), t, 0.06);
+    n.octGain.gain.setTargetAtTime(play ? (0.004 + s * 0.014 + absA * 0.024) : 0.0, t, 0.09);
+
+    // Induction coil pass-by pulse rate scales linearly with velocity (2.5 Hz -> 22 Hz!)
+    n.coilLfo.frequency.setTargetAtTime(this._safeFreq(2.5 + s * 19.5, 1.5, 28), t, 0.07);
+    n.coilFilt.frequency.setTargetAtTime(this._safeFreq(180 + s * 680, 120, 1100), t, 0.08);
+    n.coilOutGain.gain.setTargetAtTime(play ? (s * 0.065 + absA * 0.018) : 0.0, t, 0.10);
+
+    // Aerodynamic slipstream grows quadratically toward 500 km/h!
+    n.slipFilt.frequency.setTargetAtTime(this._safeFreq(260 + s * 860, 180, 1350), t, 0.10);
+    n.slipGain.gain.setTargetAtTime(play ? (s * s * 0.125) : 0.0, t, 0.12);
+  }
+
+  playHyperPodEvent(kind = 'airlock_open') {
+    if (!this._canSpawnVoice() || !this.pinkBuf) return;
+    const t = this.ctx.currentTime;
+    const ctx = this.ctx;
+
+    if (kind === 'airlock_open' || kind === 'airlock_close') {
+      const opening = kind === 'airlock_open';
+      // Pneumatic sci-fi airlock seal puff + silky servo glide
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(this._safeFreq(opening ? 1450 : 900), t);
+      bp.frequency.exponentialRampToValueAtTime(this._safeFreq(opening ? 620 : 1480), t + 0.42);
+      bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+      src.connect(bp); bp.connect(g);
+      this._connectAndTrack(src, g, [src, bp, g], 0, 0.35, 'cavern');
+      this._startBufferSafe(src, this.pinkBuf, t, 0.52);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(opening ? 220 : 340, t);
+      osc.frequency.exponentialRampToValueAtTime(opening ? 340 : 190, t + 0.45);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.001, t);
+      og.gain.linearRampToValueAtTime(0.042, t + 0.06);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.50);
+      osc.connect(og);
+      this._connectAndTrack(osc, og, [osc, og], 0, 0.32, 'cavern');
+      osc.start(t); osc.stop(t + 0.54);
+      return;
+    }
+
+    if (kind === 'levitate_engage' || kind === 'boost_engage') {
+      const isBoost = kind === 'boost_engage';
+      const dur = isBoost ? 1.15 : 0.85;
+      // Superconducting coil charge sweep (harmonic fifth rise!)
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'triangle';
+      o2.type = 'sine';
+      const f0 = isBoost ? 95 : 54;
+      const f1 = isBoost ? 290 : 128;
+      o1.frequency.setValueAtTime(f0, t);
+      o1.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      o2.frequency.setValueAtTime(f0 * 1.5, t);
+      o2.frequency.exponentialRampToValueAtTime(f1 * 1.5, t + dur);
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.setValueAtTime(this._safeFreq(isBoost ? 360 : 220), t);
+      lpf.frequency.exponentialRampToValueAtTime(this._safeFreq(isBoost ? 1150 : 620), t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(isBoost ? 0.11 : 0.085, t + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.10);
+      o1.connect(lpf); o2.connect(lpf); lpf.connect(g);
+      this._connectAndTrack(o1, g, [o1, o2, lpf, g], 0, 0.42, 'cavern');
+      o1.start(t); o2.start(t);
+      o1.stop(t + dur + 0.14); o2.stop(t + dur + 0.14);
+      return;
+    }
+
+    if (kind === 'arrive_chime') {
+      // Crystal-clear futuristic maglev arrival triad (E5 -> G#5 -> B5 -> E6)
+      const notes = [
+        [659.25, 0.00, 0.48],
+        [830.61, 0.11, 0.48],
+        [987.77, 0.22, 0.56],
+        [1318.51, 0.34, 0.72],
+      ];
+      notes.forEach(([hz, delay, dur]) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = hz;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t + delay);
+        g.gain.linearRampToValueAtTime(0.048, t + delay + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+        osc.connect(g);
+        this._connectAndTrack(osc, g, [osc, g], 0, 0.52, 'cavern');
+        osc.start(t + delay);
+        osc.stop(t + delay + dur + 0.04);
+      });
+    }
   }
 
   playUiSound(kind = 'click') {
