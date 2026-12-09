@@ -8,6 +8,7 @@
 # デフォルト予算: BUDGET_JPY=6000 (為替161円/ドル＋ディスク/GCS安全マージン6%控除 -> 絶対に6,000円超過ゼロ!)
 #
 # MODES (すべて全体予算 6,000円 内で最大計算量を自動計算!):
+#   auto-v5e (超推奨! — 全公式TPU v5eゾーンを自動スキャンし在庫ありの最速TPUを1発で即起動!)
 #   v5e-8  (即起動・推奨! — 8×TPU v5e 1.58 PFLOPS / GCE ct5lp-hightpu-8t / Flex $4.82/h -> 7h10m = 約5,561円! 57.3チップ時間!)
 #   v5e-4  (即起動・安定! — 4×TPU v5e 788 TFLOPS / GCE ct5lp-hightpu-4t / Flex $2.42/h -> 14h20m = 約5,585円! 57.3チップ時間!)
 #   v5e-1  (1チップ長時間 — 1×TPU v5e 197 TFLOPS / GCE ct5lp-hightpu-1t / Flex $0.62/h -> 56h30m = 約5,640円! 56.5チップ時間!)
@@ -17,13 +18,43 @@
 #   g4-2x  (2×RTX PRO 6000 192GB / Flex $4.54/h -> 7h40m = 約5,604円!)
 #
 # オプション:
-#   PROVISIONING=ON_DEMAND bash gcp/gcp_deploy_unstoppable.sh v5e-8   # 待ち時間ゼロ即起動! (3h30m = 約5,421円・自動削除付)
-#   BUDGET_JPY=12000 bash gcp/gcp_deploy_unstoppable.sh v5e-8         # 予算額変更 (GCSから前回続きで自動再開!)
-#   DRY_RUN=1 bash gcp/gcp_deploy_unstoppable.sh v5e-8                # 課金ゼロで事前検算のみ
+#   bash gcp/gcp_deploy_unstoppable.sh auto-v5e                        # 全ゾーン自動探索で即起動!
+#   PROVISIONING=ON_DEMAND bash gcp/gcp_deploy_unstoppable.sh v5e-4    # 待ち時間ゼロ即起動!
+#   BUDGET_JPY=12000 bash gcp/gcp_deploy_unstoppable.sh auto-v5e       # 予算額変更 (GCSから前回続きで自動再開!)
+#   DRY_RUN=1 bash gcp/gcp_deploy_unstoppable.sh v5e-8                 # 課金ゼロで事前検算のみ
 # ==============================================================================
 set -euo pipefail
 
-MODE="${1:-v5e-8}"
+MODE="${1:-auto-v5e}"
+
+# Multi-zone fail-fast auto-hunter for TPU v5e (tries FLEX_START -> SPOT -> ON_DEMAND across all official v5e zones!)
+if [ "$MODE" = "auto-v5e" ]; then
+  ZONES=(us-west4-a us-central1-a us-west1-c us-south1-a europe-west4-b)
+  MODES_TRY=(v5e-8 v5e-4 v5e-1)
+  PROVS_TRY=(FLEX_START SPOT ON_DEMAND)
+  echo "🔎 公式 TPU v5e 全5ゾーン (${ZONES[*]}) を自動スキャンし、在庫ありの最速TPUを1台だけ即起動します..."
+  FIRST=1
+  for prov in "${PROVS_TRY[@]}"; do
+    for m in "${MODES_TRY[@]}"; do
+      for z in "${ZONES[@]}"; do
+        echo "➡️ 試行中: mode=${m} | zone=${z} | provisioning=${prov}"
+        rc=0
+        SKIP_PREFLIGHT=$(( FIRST == 1 ? 0 : 1 )) ZONE="$z" PROVISIONING="$prov" WAIT_DURATION=0s bash "$0" "$m" || rc=$?
+        FIRST=0
+        if [ "$rc" -eq 0 ]; then
+          echo "🏆 自動確保成功! (${m} @ ${z}, ${prov})"
+          exit 0
+        elif [ "$rc" -eq 2 ]; then
+          exit 2
+        fi
+        echo "   ⏭️ 在庫なし/対象外 (${m} @ ${z}, ${prov}) → 次ゾーンへ即切替..."
+      done
+    done
+  done
+  echo "❌ 全 TPU v5e ゾーンで一時的に在庫を確保できませんでした。数分後に再実行してください。"
+  exit 1
+fi
+
 BUDGET_JPY="${BUDGET_JPY:-6000}"
 USD_JPY="${USD_JPY:-161}"
 PROVISIONING="${PROVISIONING:-FLEX_START}"
@@ -39,7 +70,7 @@ GCS_URI="gs://${BUCKET_NAME}/GIT_Y4_Trained_Weights"
 SCHEDULE_MODE="${SCHEDULE_MODE:-ROUND_ROBIN}"
 TRAIN_TARGETS="${TRAIN_TARGETS:-ALL_5}"
 SLICE_SEC="${SLICE_SEC:-900}"  # 15-min slices so ALL 5 CPUs rotate evenly multiple times inside 6,000円!
-WAIT_DURATION="${WAIT_DURATION:-10m}"
+WAIT_DURATION="${WAIT_DURATION:-0s}"
 BOOTSTRAP_URL="https://raw.githubusercontent.com/sc8z35a-collab/GIT-Y4/main/gcp/gcp_vm_bootstrap.sh"
 
 # Exact hourly rate (USD/hr, Dec 2026 official GCP rates incl. tiny disk/storage overhead)
@@ -166,16 +197,18 @@ if [ "${ALLOW_MULTIPLE:-0}" != "1" ]; then
     echo "$EXISTING_GITY4"
     echo "   ・確認: bash gcp/gcp_monitor_and_stop.sh status"
     echo "   ・強制で複数台立てる場合のみ ALLOW_MULTIPLE=1 を付けて実行してください。"
-    exit 1
+    exit 2
   fi
 fi
 
-# 1. Enable required GCP APIs
-echo "⚙️ 必要APIを有効化中 (compute / tpu / storage)..."
-gcloud services enable compute.googleapis.com tpu.googleapis.com storage.googleapis.com --project="$PROJECT_ID" --quiet
+# 1. Enable required GCP APIs (skip repeated calls inside auto-v5e hunt loop)
+if [ "${SKIP_PREFLIGHT:-0}" != "1" ]; then
+  echo "⚙️ 必要APIを有効化中 (compute / tpu / storage)..."
+  gcloud services enable compute.googleapis.com tpu.googleapis.com storage.googleapis.com --project="$PROJECT_ID" --quiet
+fi
 
 # 2. Ensure durable GCS checkpoint bucket exists
-if ! gcloud storage buckets describe "gs://${BUCKET_NAME}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+if [ "${SKIP_PREFLIGHT:-0}" != "1" ] && ! gcloud storage buckets describe "gs://${BUCKET_NAME}" --project="$PROJECT_ID" >/dev/null 2>&1; then
   echo "☁️ GCS チェックポイント用バケット作成中: gs://${BUCKET_NAME}"
   gcloud storage buckets create "gs://${BUCKET_NAME}" --project="$PROJECT_ID" --location=US --uniform-bucket-level-access --quiet
 fi
@@ -218,7 +251,7 @@ case "$MODE" in
       --maintenance-policy=TERMINATE \
       --image-project=ubuntu-os-accelerator-images \
       --image-family=ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e \
-      --boot-disk-size=120GB \
+      --boot-disk-size=200GB \
       --scopes=cloud-platform \
       "${EXTRA_FLAGS[@]}" \
       --metadata="${META_COMMON},gity4-hw-kind=tpu" \
