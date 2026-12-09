@@ -1484,7 +1484,7 @@ function syncColabCpu1Ui(statusOverride = null) {
   const on = Boolean(st && st.connected && st.transportKind === 'ws');
   if (inputColabCpu1Url && !inputColabCpu1Url.value && st?.wsUrl) inputColabCpu1Url.value = st.wsUrl;
   const info = st?.remoteNodeInfo || {};
-  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
+  const trTag = info.trainedLoaded ? ` 🎓RL済(${info.trainedSteps || 0}st)` : '';
   if (colabCpu1MetaEl) {
     if (on) {
       const llmTxt = info.llmActive ? ` + ${info.llmName || 'Qwen2.5'}` : '';
@@ -1508,7 +1508,7 @@ function syncColabCpuUi(statusOverride = null) {
     inputColabCpuUrl.value = st.url;
   }
   const info = st?.nodeInfo || {};
-  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
+  const trTag = info.trainedLoaded ? ` 🎓RL済(${info.trainedSteps || 0}st)` : '';
   if (colabCpuMetaEl) {
     if (on) {
       const llmTxt = info.llmActive ? ` + ${info.llmName || 'LLM'}` : '';
@@ -1533,7 +1533,7 @@ function syncColabCpu3Ui(statusOverride = null) {
   const on = Boolean(st && st.connected);
   if (inputColabCpu3Url && !inputColabCpu3Url.value && st?.url) inputColabCpu3Url.value = st.url;
   const info = st?.nodeInfo || {};
-  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
+  const trTag = info.trainedLoaded ? ` 🎓RL済(${info.trainedSteps || 0}st)` : '';
   if (colabCpu3MetaEl) {
     if (on) {
       colabCpu3MetaEl.textContent = `🟢 稼働中 (${st.activeAnimals || 5000}体・${info.herdCount || 200}群・${info.modelTier || 'ECO-24B'}${trTag}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
@@ -1555,7 +1555,7 @@ function syncColabCpu4Ui(statusOverride = null) {
   const on = Boolean(st && st.connected);
   if (inputColabCpu4Url && !inputColabCpu4Url.value && st?.url) inputColabCpu4Url.value = st.url;
   const info = st?.nodeInfo || {};
-  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
+  const trTag = info.trainedLoaded ? ` 🎓RL済(${info.trainedSteps || 0}st)` : '';
   if (colabCpu4MetaEl) {
     if (on) {
       colabCpu4MetaEl.textContent = `🟢 稼働中 (${st.activeVehicles || 0}車+${st.activeAirships || 0}武装船・${info.modelTier || 'AERO-24B'}${trTag}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
@@ -1577,7 +1577,7 @@ function syncColabCpu5Ui(statusOverride = null) {
   const on = Boolean(st && st.connected);
   if (inputColabCpu5Url && !inputColabCpu5Url.value && st?.url) inputColabCpu5Url.value = st.url;
   const info = st?.nodeInfo || {};
-  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
+  const trTag = info.trainedLoaded ? ` 🎓RAG(${info.ragExamples || 0}例)` : '';
   if (colabCpu5MetaEl) {
     if (on) {
       colabCpu5MetaEl.textContent = `🟢 稼働中 (${info.llmName || 'Qwen2.5-14B/32B'}${trTag}・${info.ramGb || 51}GB独占 / 応答${st.totalReplies || 0}回 / RTT ${st.rttMs ?? 0}ms)`;
