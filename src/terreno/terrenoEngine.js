@@ -194,12 +194,23 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     return objs;
   }
 
+  let terrenoFrameCount = 0;
+  let weatherDtAccum = 0.0;
+  let weatherDirtyImmediate = true;
+
+  function markWeatherDirty() {
+    weatherDirtyImmediate = true;
+  }
+
   function update(cameraPos, elapsed, flashlightState = null, realPhysState = null, opts = null) {
     // Strictly monotonic elapsed time: prevents rewinding or phantom drift when elapsed <= prevElapsed!
     const safeElapsed = (Number.isFinite(elapsed) && elapsed >= prevElapsed) ? elapsed : prevElapsed;
     const dt = safeElapsed > prevElapsed ? Math.min(0.05, safeElapsed - prevElapsed) : 0.0;
     prevElapsed = safeElapsed;
     atmoUniforms.uTime.value = safeElapsed;
+    terrenoFrameCount++;
+    const forceSync = Boolean(opts && opts.forceSync);
+    const isTenthFrame = forceSync || terrenoFrameCount === 1 || (terrenoFrameCount % 10 === 0);
 
     // DEV HYPER-LITE FAST PATH: skip realEngine foliage physics, water, storm, 3D clouds, ecosystems, forest & subterranean!
     if (devLite) {
@@ -213,7 +224,7 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       subterranean.group.visible = false;
       weather.group.visible = false;
       storm.group.visible = false;
-      if (cameraPos && Number.isFinite(cameraPos.x) && Number.isFinite(cameraPos.z)) {
+      if (isTenthFrame && cameraPos && Number.isFinite(cameraPos.x) && Number.isFinite(cameraPos.z)) {
         clipmap.update(cameraPos);
       }
       return;
@@ -252,11 +263,19 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
       realEngine.update(dt, realPhysState);
     }
 
-    // Advance monotonic river flow phase, storm, and weather + storm layered atmosphere in exact order!
+    // Smooth monotonic river shader phase every frame (tiny scalar update)
     if (water && water.update) water.update(dt);
-    const freezingLocalY = weather && weather.getFreezingLocalY ? weather.getFreezingLocalY() : 1e6;
-    storm.update(cameraPos, dt, safeElapsed, freezingLocalY);
-    weather.update(cameraPos, dt, safeElapsed);
+
+    // STRICT 10-FRAME CADENCE for Clouds / Atmosphere / Storm CPU updates (with exact accumulated dt!)
+    weatherDtAccum += dt;
+    if (isTenthFrame || weatherDirtyImmediate) {
+      const stepWeatherDt = Math.min(0.45, Math.max(dt, weatherDtAccum));
+      weatherDtAccum = 0.0;
+      weatherDirtyImmediate = false;
+      const freezingLocalY = weather && weather.getFreezingLocalY ? weather.getFreezingLocalY() : 1e6;
+      storm.update(cameraPos, stepWeatherDt, safeElapsed, freezingLocalY);
+      weather.update(cameraPos, stepWeatherDt, safeElapsed);
+    }
 
     if (!root.visible) return;
 
@@ -291,20 +310,28 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     weather.group.visible = !deepSub;
     if (deepSub) storm.group.visible = false;
 
+    // STRICT 10-FRAME CADENCE for Far-Field Terrain / Forest / Ecosystems / Subterranean streaming!
+    // (Also snap near clipmap every 2 frames when flying/driving > 60 m/s so terrain never pops at high speed!)
+    const highSpeed = Math.hypot(smoothVelX, smoothVelZ) > 60.0;
     if (!deepSub) {
-      const forceSync = Boolean(opts && opts.forceSync);
-      _frameBudget.deadline = forceSync ? Infinity : (performance.now() + 1.5);
-      _frameBudget.committedLayer = false;
-      _frameBudget.velX = smoothVelX;
-      _frameBudget.velZ = smoothVelZ;
-      _frameBudget.forceSync = forceSync;
+      if (isTenthFrame || (highSpeed && (terrenoFrameCount & 1) === 0)) {
+        clipmap.update(cameraPos);
+      }
+      if (isTenthFrame) {
+        _frameBudget.deadline = forceSync ? Infinity : (performance.now() + 2.0);
+        _frameBudget.committedLayer = false;
+        _frameBudget.velX = smoothVelX;
+        _frameBudget.velZ = smoothVelZ;
+        _frameBudget.forceSync = forceSync;
 
-      clipmap.update(cameraPos);
-      naturalLocations.update(cameraPos, forceSync);
-      forest.update(cameraPos, _frameBudget);
-      ecosystems.update(cameraPos, _frameBudget);
+        naturalLocations.update(cameraPos, forceSync);
+        forest.update(cameraPos, _frameBudget);
+        ecosystems.update(cameraPos, _frameBudget);
+      }
     }
-    subterranean.update(cameraPos);
+    if (isTenthFrame) {
+      subterranean.update(cameraPos);
+    }
   }
 
   function getHeightAtWithLandslides(wx, wz) {
@@ -447,8 +474,9 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
     sampleGeoBilinear: geomorph.sampleGeoBilinear,
     getBiomeInfoAt: geomorph.getBiomeInfoAt,
     getActiveEcosystemAt: ecosystems.getActiveEcosystemAt,
-    setWeather: weather.setWeather,
-    cycleWeather: weather.cycleWeather,
+    setWeather: (...args) => { markWeatherDirty(); return weather.setWeather(...args); },
+    cycleWeather: (...args) => { markWeatherDirty(); return weather.cycleWeather(...args); },
+    markWeatherDirty,
     getWeatherState: weather.getState,
     getLocalColliders: getLocalCollidersWithLandslides,
     getCollidersNear: getCollidersNearWithLandslides,

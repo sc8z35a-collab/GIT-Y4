@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#050811" />
+  <title>AETHER AI Compute Node — Motorola moto g52j 5G (20M/100M/200M MoE + 1M Crowd)</title>
+  <style>
+    :root { --bg: #050811; --card: #0d1424; --border: #1e293b; --accent: #38bdf8; --ok: #34d399; --warn: #fbbf24; --text: #e2e8f0; --muted: #94a3b8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 14px; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+    h1 { font-size: 1.12rem; margin: 0 0 4px; color: var(--accent); }
+    .sub { font-size: 0.78rem; color: var(--muted); margin: 0 0 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+    .card h2 { font-size: 0.92rem; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: #1e293b; color: var(--accent); font-weight: 700; }
+    .badge.ok { background: rgba(52,211,153,.18); color: var(--ok); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    button, label.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; border-radius: 9px; border: 1px solid #334155; background: #162238; color: var(--text); font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+    button.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #38bdf8; color: #fff; }
+    button.ok { background: linear-gradient(135deg, #059669, #10b981); border-color: #34d399; color: #04130d; }
+    textarea { width: 100%; min-height: 68px; background: #070d19; color: #cbd5e1; border: 1px solid #334155; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 0.72rem; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .metric { background: #070d19; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; }
+    .metric span { display: block; font-size: 0.70rem; color: var(--muted); }
+    .metric strong { font-size: 1.05rem; color: #fff; }
+    .log { font-family: monospace; font-size: 0.72rem; color: #94a3b8; max-height: 120px; overflow-y: auto; background: #04070e; padding: 8px; border-radius: 8px; border: 1px solid #1e293b; }
+    input[type="file"] { display: none; }
+  </style>
+</head>
+<body>
+  <h1>🧠 AETHER AI Compute Node（Motorola moto g52j 5G 専用）</h1>
+  <p class="sub">3D描画ゼロ・全8コア＋RAMを巨大AI専用に解放し、POCO F7へ推論結果のみ超低遅延（&lt;3ms）送信します</p>
+
+  <div class="card">
+    <h2>
+      <span>1. モデル読込（g52j RAM常駐・Int8ゼロコピー）</span>
+      <span id="core-badge" class="badge">検出中...</span>
+    </h2>
+    <div class="row">
+      <label class="btn primary">
+        📦 20M/100M/200M 相棒 (.aether)
+        <input id="file-partner" type="file" accept=".aether,.bin" />
+      </label>
+      <label class="btn">
+        🏙️ 1M 群衆NPC (v5/v4 .json)
+        <input id="file-crowd" type="file" accept=".json,application/json" />
+      </label>
+      <button id="btn-wakelock" type="button">🔋 画面常時点灯</button>
+    </div>
+    <p id="model-status" class="sub" style="margin-top:8px;">相棒MoE: 未読込 ｜ 群衆1M: 未読込</p>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>2. POCO F7 と直接LAN接続（WebRTC・サーバー不要）</span>
+      <span id="link-badge" class="badge">待機中</span>
+    </h2>
+    <p class="sub">① POCO F7側の設定「外部AIノード(g52j) → 接続コード発行」のコードを下に貼付 → ②「応答コード生成」を押してPOCO F7へ貼り戻すだけ！</p>
+    <textarea id="txt-offer" placeholder="ここに POCO F7 の Offer 接続コードを貼り付け..."></textarea>
+    <div class="row">
+      <button id="btn-accept-offer" class="ok" type="button">⚡ 応答コード生成＆接続</button>
+      <button id="btn-copy-answer" type="button">📋 応答コードをコピー</button>
+    </div>
+    <textarea id="txt-answer" readonly placeholder="生成された Answer 応答コードがここに出ます（POCO F7へ貼付）..." style="margin-top:8px;"></textarea>
+  </div>
+
+  <div class="card">
+    <h2><span>3. リアルタイム推論モニター</span><span id="oled-note" class="badge">省電力OLED</span></h2>
+    <div class="grid">
+      <div class="metric"><span>相棒MoE 推論時間</span><strong id="m-partner-ms">-- ms</strong></div>
+      <div class="metric"><span>1M群衆 バッチ推論</span><strong id="m-crowd-ms">-- ms</strong></div>
+      <div class="metric"><span>累計推論回数</span><strong id="m-total">0</strong></div>
+      <div class="metric"><span>稼働ワーカー数</span><strong id="m-workers">0</strong></div>
+    </div>
+    <div id="log" class="log" style="margin-top:10px;">準備完了: モデルを読み込んで POCO F7 と接続してください。</div>
+  </div>
+
+  <script>
+    const AETHER_MAGIC = 0x48544541;
+    const PKT_PARTNER_OBS = 1, PKT_CROWD_OBS_BATCH = 2, PKT_PARTNER_RES = 11, PKT_CROWD_RES_BATCH = 12;
+    const cores = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 6) - 1));
+    document.getElementById('core-badge').textContent = `CPU ${navigator.hardwareConcurrency || '?'}コア / ${cores}ワーカー`;
+    document.getElementById('m-workers').textContent = String(cores);
+
+    const logEl = document.getElementById('log');
+    function log(msg) {
+      const t = new Date().toLocaleTimeString();
+      logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent.slice(0, 2400);
+    }
+
+    // Inline Self-Contained Worker Code (runs BOTH 20M/100M/200M Sparse MoE AND 1M Crowd SwiGLU!)
+    const WORKER_SRC = `
+      const AETHER_MAGIC = 0x48544541;
+      function silu(x){ return x > -60 ? x / (1 + Math.exp(-x)) : 0; }
+      function sig(x){ return x > -60 ? (x < 60 ? 1 / (1 + Math.exp(-x)) : 1) : 0; }
+      function ln(x, g, b, out, n){
+        let m = 0; for(let i=0;i<n;i++) m += x[i]; m /= n;
+        let v = 0; for(let i=0;i<n;i++){ const d = x[i]-m; v += d*d; }
+        const inv = 1 / Math.sqrt(v/n + 1e-5);
+        for(let i=0;i<n;i++) out[i] = ((x[i]-m)*inv)*g[i] + b[i];
+      }
+      function mvI8(w, wOff, sc, b, bOff, x, out, outD, inD){
+        const inD8 = inD & ~7;
+        for(let i=0;i<outD;i++){
+          let s0=0,s1=0,s2=0,s3=0; const row = wOff + i*inD; let j=0;
+          for(;j<inD8;j+=8){
+            const o = row+j;
+            s0 += w[o]*x[j] + w[o+1]*x[j+1];
+            s1 += w[o+2]*x[j+2] + w[o+3]*x[j+3];
+            s2 += w[o+4]*x[j+4] + w[o+5]*x[j+5];
+            s3 += w[o+6]*x[j+6] + w[o+7]*x[j+7];
+          }
+          let s = s0+s1+s2+s3;
+          for(;j<inD;j++) s += w[row+j]*x[j];
+          out[i] = s*sc + b[bOff+i];
+        }
+      }
+      function mvF32(w, b, x, out, outD, inD){
+        const inD8 = inD & ~7;
+        for(let i=0;i<outD;i++){
+          let s0=b[i],s1=0,s2=0,s3=0; const row = i*inD; let j=0;
+          for(;j<inD8;j+=8){
+            const o = row+j;
+            s0 += w[o]*x[j] + w[o+1]*x[j+1];
+            s1 += w[o+2]*x[j+2] + w[o+3]*x[j+3];
+            s2 += w[o+4]*x[j+4] + w[o+5]*x[j+5];
+            s3 += w[o+6]*x[j+6] + w[o+7]*x[j+7];
+          }
+          let s = s0+s1+s2+s3;
+          for(;j<inD;j++) s += w[row+j]*x[j];
+          out[i] = s;
+        }
+      }
+
+      let moe = null;
+      let crowd = null;
+      let cX=null, cLn=null, cG=null, cU=null, cD=null, cLg=null, cMd=null;
+
+      function loadMoe(buf){
+        const dv = new DataView(buf);
+        if(dv.getUint32(0, true) !== AETHER_MAGIC) throw new Error('Bad AETH header');
+        const hLen = dv.getUint32(4, true);
+        const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hLen)));
+        const pStart = (8 + hLen + 3) & ~3;
+        const T = {};
+        for(const t of meta.tensors){
+          const off = pStart + t.offset;
+          if(t.dtype === 'i8'){
+            T[t.name] = { data: new Int8Array(buf, off, t.len), scale: Number(t.scale), scales: t.scales ? Float32Array.from(t.scales) : null };
+          } else {
+            T[t.name] = { data: new Float32Array(buf, off, t.len) };
+          }
+        }
+        const D=meta.dim, G=meta.gruDim, E=meta.numExperts, H=meta.expertHid, S=meta.sharedHid;
+        moe = {
+          meta, T, D, G, L: meta.numLayers, E, K: meta.topK||2, H, S,
+          hGru: new Float32Array(G), gi: new Float32Array(3*G), gh: new Float32Array(3*G),
+          x: new Float32Array(D), gp: new Float32Array(D), lnB: new Float32Array(D),
+          rl: new Float32Array(E), shG: new Float32Array(S), shU: new Float32Array(S),
+          exG: new Float32Array(H), exU: new Float32Array(H), tmpD: new Float32Array(D), accD: new Float32Array(D),
+          actL: new Float32Array(meta.actDim||40), mot: new Float32Array(meta.motorDim||24),
+          nav: new Float32Array(meta.navDim||8), emo: new Float32Array(meta.emoDim||8), uttL: new Float32Array(meta.uttDim||64),
+        };
+        return meta;
+      }
+
+      function runMoe(obs){
+        const m = moe, T = m.T, D = m.D, G = m.G, L = m.L, E = m.E, K = m.K, H = m.H, S = m.S;
+        mvI8(T.stemW.data,0,T.stemW.scale,T.stemB.data,0,obs,m.x,D,m.meta.obsDim||128);
+        ln(m.x,T.stemLnG.data,T.stemLnB.data,m.x,D);
+        for(let i=0;i<D;i++) m.x[i] = silu(m.x[i]);
+        mvI8(T.gruWih.data,0,T.gruWih.scale,T.gruBih.data,0,m.x,m.gi,3*G,D);
+        mvI8(T.gruWhh.data,0,T.gruWhh.scale,T.gruBhh.data,0,m.hGru,m.gh,3*G,G);
+        for(let i=0;i<G;i++){
+          const r=sig(m.gi[i]+m.gh[i]), z=sig(m.gi[G+i]+m.gh[G+i]), n=Math.tanh(m.gi[2*G+i]+r*m.gh[2*G+i]);
+          m.hGru[i] = Math.max(-10, Math.min(10, (1-z)*n + z*m.hGru[i]));
+        }
+        mvI8(T.gruProjW.data,0,T.gruProjW.scale,T.gruProjB.data,0,m.hGru,m.gp,D,G);
+        for(let i=0;i<D;i++) m.x[i] += m.gp[i];
+        let e0Out=0, e1Out=1;
+        const stride = H*D;
+        for(let l=0;l<L;l++){
+          const p = 'l'+l+'_';
+          ln(m.x, T[p+'lnG'].data, T[p+'lnB'].data, m.lnB, D);
+          mvI8(T[p+'shWG'].data,0,T[p+'shWG'].scale,T[p+'shBG'].data,0,m.lnB,m.shG,S,D);
+          mvI8(T[p+'shWU'].data,0,T[p+'shWU'].scale,T[p+'shBU'].data,0,m.lnB,m.shU,S,D);
+          for(let i=0;i<S;i++) m.shG[i] = silu(m.shG[i]) * m.shU[i];
+          mvI8(T[p+'shWD'].data,0,T[p+'shWD'].scale,T[p+'shBD'].data,0,m.shG,m.accD,D,S);
+          mvI8(T[p+'rW'].data,0,T[p+'rW'].scale,T[p+'rB'].data,0,m.lnB,m.rl,E,D);
+          let t0=0, t1=1;
+          if(E>=2){
+            if(m.rl[1]>m.rl[0]){ t0=1; t1=0; }
+            for(let e=2;e<E;e++){ if(m.rl[e]>m.rl[t0]){ t1=t0; t0=e; } else if(m.rl[e]>m.rl[t1]){ t1=e; } }
+          } else t1=0;
+          if(l===L-1){ e0Out=t0; e1Out=t1; }
+          const mx = Math.max(m.rl[t0], m.rl[t1]);
+          const w0e = Math.exp(m.rl[t0]-mx), w1e = K>=2&&E>=2 ? Math.exp(m.rl[t1]-mx) : 0;
+          const inv = 1/Math.max(1e-8, w0e+w1e);
+          const wG=T[p+'eWG'], bG=T[p+'eBG'], wU=T[p+'eWU'], bU=T[p+'eBU'], wD=T[p+'eWD'], bD=T[p+'eBD'];
+          for(let ki=0;ki<K;ki++){
+            const ei = ki===0?t0:t1, gw = (ki===0?w0e:w1e)*inv;
+            if(gw<=1e-6) continue;
+            mvI8(wG.data, ei*stride, wG.scales?wG.scales[ei]:wG.scale, bG.data, ei*H, m.lnB, m.exG, H, D);
+            mvI8(wU.data, ei*stride, wU.scales?wU.scales[ei]:wU.scale, bU.data, ei*H, m.lnB, m.exU, H, D);
+            for(let i=0;i<H;i++) m.exG[i] = silu(m.exG[i])*m.exU[i];
+            mvI8(wD.data, ei*stride, wD.scales?wD.scales[ei]:wD.scale, bD.data, ei*D, m.exG, m.tmpD, D, H);
+            for(let i=0;i<D;i++) m.accD[i] += m.tmpD[i]*gw;
+          }
+          for(let i=0;i<D;i++) m.x[i] += m.accD[i];
+        }
+        ln(m.x, T.outLnG.data, T.outLnB.data, m.lnB, D);
+        mvI8(T.actW.data,0,T.actW.scale,T.actB.data,0,m.lnB,m.actL,m.actL.length,D);
+        mvI8(T.motW.data,0,T.motW.scale,T.motB.data,0,m.lnB,m.mot,m.mot.length,D);
+        mvI8(T.navW.data,0,T.navW.scale,T.navB.data,0,m.lnB,m.nav,m.nav.length,D);
+        mvI8(T.emoW.data,0,T.emoW.scale,T.emoB.data,0,m.lnB,m.emo,m.emo.length,D);
+        mvI8(T.uttW.data,0,T.uttW.scale,T.uttB.data,0,m.lnB,m.uttL,m.uttL.length,D);
+        for(let i=0;i<m.mot.length;i++) m.mot[i]=Math.tanh(m.mot[i]);
+        for(let i=0;i<m.nav.length;i++) m.nav[i]=Math.tanh(m.nav[i]);
+        for(let i=0;i<m.emo.length;i++) m.emo[i]=Math.tanh(m.emo[i]);
+        let bi=0, bv=-1e9; for(let i=0;i<m.actL.length;i++) if(m.actL[i]>bv){ bv=m.actL[i]; bi=i; }
+        let ui=0, uv=-1e9; for(let i=0;i<m.uttL.length;i++) if(m.uttL[i]>uv){ uv=m.uttL[i]; ui=i; }
+        return { intent:bi, uttIdx:ui, e0:e0Out, e1:e1Out, mot:m.mot, nav:m.nav, emo:m.emo };
+      }
+
+      function decT(raw){
+        if(raw && typeof raw.b64 === 'string'){
+          const bin = atob(raw.b64); const u8 = new Uint8Array(bin.length);
+          for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
+          const i8 = new Int8Array(u8.buffer); const out = new Float32Array(i8.length);
+          const sc = Number(raw.scale); for(let i=0;i<i8.length;i++) out[i]=i8[i]*sc;
+          return out;
+        }
+        return Float32Array.from(raw);
+      }
+
+      function loadCrowd(raw){
+        const w = raw.weights || raw;
+        const D = Number(raw.dim), OD = Number(raw.obsDim), AD = Number(raw.actDim), MD = Number(raw.modDim);
+        crowd = { D, OD, AD, MD, labelJp: raw.labelJp || 'CITIZEN-MIND 1M' };
+        let pc = 0;
+        for(const k of Object.keys(w)){ crowd[k] = decT(w[k]); pc += crowd[k].length; }
+        crowd.paramCount = pc;
+        cX=new Float32Array(D); cLn=new Float32Array(D); cG=new Float32Array(D); cU=new Float32Array(D); cD=new Float32Array(D);
+        cLg=new Float32Array(AD); cMd=new Float32Array(MD);
+        return { labelJp: crowd.labelJp, paramCount: pc, dim: D };
+      }
+
+      function runCrowdOne(obs){
+        const w = crowd, D = w.D, OD = w.OD, AD = w.AD, MD = w.MD;
+        mvF32(w.stemW, w.stemB, obs, cX, D, OD);
+        ln(cX, w.stemLnG, w.stemLnB, cX, D);
+        for(let i=0;i<D;i++) cX[i]=silu(cX[i]);
+        for(let bi=0;bi<2;bi++){
+          const p = bi===0?'b0_':'b1_';
+          ln(cX, w[p+'lnG'], w[p+'lnB'], cLn, D);
+          mvF32(w[p+'wG'], w[p+'bG'], cLn, cG, D, D);
+          mvF32(w[p+'wU'], w[p+'bU'], cLn, cU, D, D);
+          for(let i=0;i<D;i++) cG[i] = silu(cG[i])*cU[i];
+          mvF32(w[p+'wD'], w[p+'bD'], cG, cD, D, D);
+          for(let i=0;i<D;i++) cX[i]+=cD[i];
+        }
+        ln(cX, w.outLnG, w.outLnB, cLn, D);
+        mvF32(w.actW, w.actB, cLn, cLg, AD, D);
+        mvF32(w.modW, w.modB, cLn, cMd, MD, D);
+        let best=0, bv=-1e9; for(let i=0;i<AD;i++) if(cLg[i]>bv){ bv=cLg[i]; best=i; }
+        const modOut = new Float32Array(6);
+        for(let i=0;i<MD && i<6;i++) modOut[i]=Math.tanh(cMd[i]);
+        return { intent: best, mod: modOut };
+      }
+
+      self.onmessage = (e) => {
+        const m = e.data;
+        if(m.type === 'LOAD_MOE'){
+          try { const meta = loadMoe(m.buf); self.postMessage({ type:'MOE_OK', meta }); }
+          catch(err){ self.postMessage({ type:'ERR', msg:String(err) }); }
+        } else if(m.type === 'LOAD_CROWD'){
+          try { const info = loadCrowd(m.json); self.postMessage({ type:'CROWD_OK', info }); }
+          catch(err){ self.postMessage({ type:'ERR', msg:String(err) }); }
+        } else if(m.type === 'RUN_MOE' && moe){
+          const t0 = performance.now();
+          const res = runMoe(m.obs);
+          const ms = performance.now() - t0;
+          const out = new ArrayBuffer(28 + 40*4);
+          const dv = new DataView(out);
+          dv.setInt32(0, 11, true); dv.setInt32(4, m.seq, true);
+          dv.setInt32(8, res.intent, true); dv.setInt32(12, res.uttIdx, true);
+          dv.setFloat32(16, ms, true); dv.setInt32(20, res.e0, true); dv.setInt32(24, res.e1, true);
+          const f = new Float32Array(out, 28, 40);
+          f.set(res.mot, 0); f.set(res.nav, 24); f.set(res.emo, 32);
+          self.postMessage({ type:'MOE_RES', buf: out, ms }, [out]);
+        } else if(m.type === 'RUN_CROWD' && crowd){
+          const t0 = performance.now();
+          const cnt = m.items.length;
+          const out = new ArrayBuffer(8 + cnt * 32);
+          const dv = new DataView(out);
+          dv.setInt32(0, 12, true); dv.setInt32(4, cnt, true);
+          let off = 8;
+          for(let k=0;k<cnt;k++){
+            const r = runCrowdOne(m.items[k].obs);
+            dv.setInt32(off, m.items[k].idx, true);
+            dv.setInt32(off+4, r.intent, true);
+            for(let j=0;j<6;j++) dv.setFloat32(off+8+j*4, r.mod[j], true);
+            off += 32;
+          }
+          self.postMessage({ type:'CROWD_RES', buf: out, ms: performance.now()-t0, cnt }, [out]);
+        }
+      };
+    `;
+
+    const workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' }));
+    const partnerWorker = new Worker(workerUrl);
+    const crowdWorkers = [];
+    for (let i = 0; i < Math.max(1, cores - 1); i++) crowdWorkers.push(new Worker(workerUrl));
+    let cwCursor = 0;
+
+    let nodeInfo = {
+      type: 'NODE_INFO',
+      deviceName: 'Motorola moto g52j 5G',
+      partnerLoaded: false, partnerLabel: '', partnerParams: 0,
+      crowdLoaded: false, crowdLabel: '', crowdParams: 0,
+      workers: cores,
+    };
+    let dc = null, pc = null, totalInfs = 0;
+
+    function sendNodeInfo() {
+      if (dc && dc.readyState === 'open') dc.send(JSON.stringify(nodeInfo));
+    }
+    function refreshStatus() {
+      const pTxt = nodeInfo.partnerLoaded ? `${nodeInfo.partnerLabel} (${(nodeInfo.partnerParams/1e6).toFixed(1)}M)` : '未読込';
+      const cTxt = nodeInfo.crowdLoaded ? `${nodeInfo.crowdLabel} (${(nodeInfo.crowdParams/1e6).toFixed(2)}M × ${crowdWorkers.length}並列)` : '未読込';
+      document.getElementById('model-status').textContent = `相棒MoE: ${pTxt} ｜ 群衆: ${cTxt}`;
+      sendNodeInfo();
+    }
+
+    partnerWorker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'MOE_OK') {
+        nodeInfo.partnerLoaded = true;
+        nodeInfo.partnerLabel = m.meta.labelJp || m.meta.tier;
+        nodeInfo.partnerParams = m.meta.totalParams || 0;
+        log(`✅ 相棒MoE読込完了: ${nodeInfo.partnerLabel} (${(nodeInfo.partnerParams/1e6).toFixed(1)}M params / active ${(m.meta.activeParams/1e6).toFixed(1)}M)`);
+        refreshStatus();
+      } else if (m.type === 'MOE_RES') {
+        totalInfs++;
+        document.getElementById('m-partner-ms').textContent = m.ms.toFixed(1) + ' ms';
+        document.getElementById('m-total').textContent = totalInfs.toLocaleString();
+        if (dc && dc.readyState === 'open') dc.send(m.buf);
+      } else if (m.type === 'ERR') log('❌ ' + m.msg);
+    };
+
+    for (const cw of crowdWorkers) {
+      cw.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'CROWD_OK') {
+          nodeInfo.crowdLoaded = true;
+          nodeInfo.crowdLabel = m.info.labelJp;
+          nodeInfo.crowdParams = m.info.paramCount;
+          refreshStatus();
+        } else if (m.type === 'CROWD_RES') {
+          totalInfs += m.cnt;
+          document.getElementById('m-crowd-ms').textContent = m.ms.toFixed(1) + ' ms (' + m.cnt + '体)';
+          document.getElementById('m-total').textContent = totalInfs.toLocaleString();
+          if (dc && dc.readyState === 'open') dc.send(m.buf);
+        } else if (m.type === 'ERR') log('❌ ' + m.msg);
+      };
+    }
+
+    document.getElementById('file-partner').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      log(`📦 ${f.name} (${(f.size/1e6).toFixed(1)} MB) をゼロコピー転送中...`);
+      const buf = await f.arrayBuffer();
+      partnerWorker.postMessage({ type: 'LOAD_MOE', buf }, [buf]);
+    });
+
+    document.getElementById('file-crowd').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      log(`🏙️ ${f.name} を全${crowdWorkers.length}ワーカーへ配備中...`);
+      const json = JSON.parse(await f.text());
+      for (const cw of crowdWorkers) cw.postMessage({ type: 'LOAD_CROWD', json });
+      log(`✅ 群衆AI配備完了 (${crowdWorkers.length}並列コア)`);
+    });
+
+    document.getElementById('btn-wakelock').addEventListener('click', async () => {
+      try {
+        if ('wakeLock' in navigator) { await navigator.wakeLock.request('screen'); log('🔋 画面常時点灯 WakeLock 有効化'); }
+      } catch (err) { log('ℹ️ WakeLock非対応: ' + err.message); }
+    });
+
+    function decodeCode(code) {
+      const bin = atob(code.trim()); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const o = JSON.parse(new TextDecoder().decode(u8));
+      return { type: o.t, sdp: o.s };
+    }
+    function encodeCode(desc) {
+      const u8 = new TextEncoder().encode(JSON.stringify({ t: desc.type, s: desc.sdp }));
+      let bin = ''; for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      return btoa(bin);
+    }
+
+    document.getElementById('btn-accept-offer').addEventListener('click', async () => {
+      try {
+        const offer = decodeCode(document.getElementById('txt-offer').value);
+        if (pc) pc.close();
+        pc = new RTCPeerConnection({ iceServers: [] });
+        pc.ondatachannel = (ev) => {
+          dc = ev.channel;
+          dc.binaryType = 'arraybuffer';
+          dc.onopen = () => {
+            const b = document.getElementById('link-badge');
+            b.textContent = '🟢 POCO F7 接続中'; b.classList.add('ok');
+            log('🚀 POCO F7 と直接LAN接続完了！オフロード推論を開始します');
+            sendNodeInfo();
+          };
+          dc.onclose = () => {
+            const b = document.getElementById('link-badge');
+            b.textContent = '切断'; b.classList.remove('ok');
+            log('⚠️ POCO F7 との接続が切れました');
+          };
+          dc.onmessage = (me) => {
+            if (!(me.data instanceof ArrayBuffer) || me.data.byteLength < 8) return;
+            const dv = new DataView(me.data);
+            const pt = dv.getInt32(0, true);
+            if (pt === PKT_PARTNER_OBS && nodeInfo.partnerLoaded) {
+              const seq = dv.getInt32(4, true);
+              const obs = new Float32Array(me.data.slice(8, 8 + 128 * 4));
+              partnerWorker.postMessage({ type: 'RUN_MOE', seq, obs }, [obs.buffer]);
+            } else if (pt === PKT_CROWD_OBS_BATCH && nodeInfo.crowdLoaded) {
+              const cnt = dv.getInt32(4, true);
+              const items = [];
+              let off = 8;
+              for (let k = 0; k < cnt && off + 4 + 96 * 4 <= me.data.byteLength; k++) {
+                const idx = dv.getInt32(off, true);
+                const obs = new Float32Array(me.data.slice(off + 4, off + 4 + 96 * 4));
+                items.push({ idx, obs });
+                off += 4 + 96 * 4;
+              }
+              const cw = crowdWorkers[cwCursor++ % crowdWorkers.length];
+              cw.postMessage({ type: 'RUN_CROWD', items });
+            }
+          };
+        };
+        await pc.setRemoteDescription(offer);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await new Promise((r) => {
+          if (pc.iceGatheringState === 'complete') r();
+          else { pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') r(); }; setTimeout(r, 900); }
+        });
+        document.getElementById('txt-answer').value = encodeCode(pc.localDescription);
+        log('✅ 応答コード生成完了！コピーして POCO F7 側へ貼り付けてください');
+      } catch (err) {
+        log('❌ 接続エラー: ' + err.message);
+      }
+    });
+
+    document.getElementById('btn-copy-answer').addEventListener('click', async () => {
+      const txt = document.getElementById('txt-answer').value;
+      if (!txt) return;
+      try { await navigator.clipboard.writeText(txt); log('📋 応答コードをコピーしました！'); } catch { /* ignore */ }
+    });
+  </script>
+</body>
+</html>

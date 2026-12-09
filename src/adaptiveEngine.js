@@ -13,6 +13,24 @@ const DRS_STEPS = [0.85, 1.0, 1.25, 1.5, 1.75, 2.0];
 const DEV_LITE_PIXEL_RATIO = 0.36;
 const POINT_LIGHT_POOL_SIZE = 8;
 const SPOT_LIGHT_POOL_SIZE = 2;
+const SHADOW_CADENCE_FRAMES = 10;
+const RES_STORAGE_KEY = 'terreno_resolution_preset_v1';
+const RES_SHORT_SIDE_PX = { SD: 540, HD: 720, FHD: 1080 };
+
+function normalizeResPreset(val) {
+  const s = String(val || 'SD').toUpperCase();
+  return (s === 'SD' || s === 'HD' || s === 'FHD') ? s : 'SD';
+}
+
+function loadSavedResPreset() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const v = localStorage.getItem(RES_STORAGE_KEY);
+      if (v) return normalizeResPreset(v);
+    }
+  } catch { /* ignore */ }
+  return 'SD';
+}
 
 const _tmpWorldPos = new THREE.Vector3();
 const _tmpTargetPos = new THREE.Vector3();
@@ -34,22 +52,26 @@ export class AdaptiveMobileEngine {
 
     this.devLite = isDevLiteActive();
     this.surfaceSuper = false;
+    this.resolutionPreset = loadSavedResPreset(); // 'SD' (540p + Interp ON) | 'HD' (720p) | 'FHD' (1080p)
     this.baseMaxPR = Math.min(window.devicePixelRatio || 1, 2.0);
     this.maxPR = this.baseMaxPR;
     this.stepIdx = this._findStepForPR(Math.min(this.maxPR, 1.5));
     this._appliedPR = -1;
 
-    this.emaFrameMs = 8.33;
+    this.emaFrameMs = 16.67;
     this.detectedHz = 120;
     this.targetFrameMs = 8.8;
     this.sampleCount = 0;
     this.steadySamples = 0;
     this.fastFrameStreak = 0;
     this.cooldownFrames = 0;
+    this.shadowFrameCounter = 0;
+    this.shadowDirtyPending = true;
     this.shadowUpdatesThisSec = 0;
     this.shadowSecTimer = 0;
     this.lastShadowRate = 0;
     this.activePointLightCount = 0;
+    this.interpTelemetry = { active: false, simHz: 30, ratio: 1.0, phaseSplit: false };
 
     this.pointPool = [];
     this.spotPool = [];
@@ -333,24 +355,83 @@ export class AdaptiveMobileEngine {
     if (!next) this.markShadowsDirty();
   }
 
+  getResolutionPreset() {
+    return this.resolutionPreset;
+  }
+
+  setResolutionPreset(preset, persist = true) {
+    const next = normalizeResPreset(preset);
+    this.resolutionPreset = next;
+    if (persist) {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(RES_STORAGE_KEY, next);
+      } catch { /* ignore */ }
+    }
+    this._appliedPR = -1;
+    this._applyPixelRatio();
+    this.markShadowsDirty(true);
+    return next;
+  }
+
+  isFrameInterpActive() {
+    return this.resolutionPreset === 'SD' && !this.devLite;
+  }
+
+  onViewportResize() {
+    this._appliedPR = -1;
+    this._applyPixelRatio();
+  }
+
+  setInterpTelemetry(info) {
+    if (!info) return;
+    this.interpTelemetry.active = Boolean(info.active);
+    this.interpTelemetry.simHz = Number(info.simHz || 30);
+    this.interpTelemetry.ratio = Number(info.ratio || 1.0);
+    this.interpTelemetry.phaseSplit = Boolean(info.phaseSplit);
+  }
+
+  _computePresetPixelRatio() {
+    const dom = this.renderer?.domElement;
+    const cssW = Math.max(1, dom?.clientWidth || window.innerWidth || 960);
+    const cssH = Math.max(1, dom?.clientHeight || window.innerHeight || 540);
+    const shortSide = Math.max(1, Math.min(cssW, cssH));
+    const targetShort = RES_SHORT_SIDE_PX[this.resolutionPreset] || 540;
+    const nativeDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const maxAllowed = Math.max(nativeDpr, 1.0) * (this.surfaceSuper ? 1.1 : 1.0);
+    // Exact aspect-preserving pixel ratio for SD (540p) / HD (720p) / FHD (1080p)
+    return Math.max(0.42, Math.min(maxAllowed, targetShort / shortSide));
+  }
+
   _applyPixelRatio() {
     let targetPR;
     if (this.devLite) {
       targetPR = DEV_LITE_PIXEL_RATIO;
     } else {
-      const baseScale = DRS_STEPS[this.stepIdx];
-      targetPR = this.surfaceSuper ? Math.min(baseScale * 1.1, this.maxPR) : Math.min(baseScale, this.maxPR);
+      const presetPR = this._computePresetPixelRatio();
+      if (this.resolutionPreset === 'SD') {
+        // Lock crisp exact SD (540p) so frame interpolation runs at maximum smoothness with zero resolution wobble!
+        targetPR = presetPR;
+      } else {
+        // Honor exact HD (720p) / FHD (1080p) preset (with optional SM1.1S +10% supersample, capped to native DPR)
+        const nativeDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const capPR = Math.max(nativeDpr, 1.0) * (this.surfaceSuper ? 1.1 : 1.0);
+        targetPR = Math.min(capPR, this.surfaceSuper ? presetPR * 1.1 : presetPR);
+      }
     }
-    if (Math.abs(targetPR - this._appliedPR) < 0.015) return;
+    if (Math.abs(targetPR - this._appliedPR) < 0.012) return;
     this._appliedPR = targetPR;
     this.renderer.setPixelRatio(targetPR);
     if (this.postfx) this.postfx.resize();
   }
 
-  markShadowsDirty() {
+  markShadowsDirty(forceImmediate = false) {
     if (this.devLite || !this.renderer.shadowMap.enabled) return;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.shadowUpdatesThisSec++;
+    this.shadowDirtyPending = true;
+    if (forceImmediate) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirtyPending = false;
+      this.shadowUpdatesThisSec++;
+    }
   }
 
   _isPropLightForcedOff(entryName, propStates) {
@@ -574,8 +655,18 @@ export class AdaptiveMobileEngine {
       }
     }
 
-    if (context.anyDoorAnimating || (context.flashlightOn && context.cameraMoved)) {
-      this.markShadowsDirty();
+    if (context.anyDoorAnimating || (context.flashlightOn && context.cameraMoved) || context.cameraMoved) {
+      this.shadowDirtyPending = true;
+    }
+
+    // STRICT 10-FRAME SHADOW MAP CADENCE (シャドウマップ更新は10フレームに1回!)
+    this.shadowFrameCounter++;
+    if (this.shadowFrameCounter === 1 || (this.shadowFrameCounter % SHADOW_CADENCE_FRAMES) === 0) {
+      if (this.shadowDirtyPending && this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowDirtyPending = false;
+        this.shadowUpdatesThisSec++;
+      }
     }
 
     this.shadowSecTimer += safeDtSec;
@@ -784,6 +875,10 @@ export class AdaptiveMobileEngine {
       frameMs: safeEma.toFixed(1),
       targetHz: this.detectedHz,
       scale: this.renderer.getPixelRatio().toFixed(2),
+      resolutionPreset: this.resolutionPreset,
+      frameInterp: this.isFrameInterpActive(),
+      simHz: Math.round(this.interpTelemetry.simHz || 30),
+      interpRatio: Number((this.interpTelemetry.ratio || 1.0).toFixed(2)),
       surfaceSuper: this.surfaceSuper,
       devLite: this.devLite,
       drawCalls: (this.postfx && this.postfx.lastMainCalls) ? this.postfx.lastMainCalls : info.render.calls,

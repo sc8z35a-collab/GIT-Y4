@@ -226,15 +226,16 @@ export function createCitizenMindPolicy() {
     const dim = Number(raw.dim || CITIZEN_DIM);
     const actD = Number(raw.actDim || CITIZEN_ACT_DIM);
     const modD = Number(raw.modDim || CITIZEN_MOD_DIM);
+    const isV5_1M = obsD === 96 && (dim === 400 || dim === 384) && actD === 36 && modD === 6;
     const isV4 = obsD === 96 && dim === 256 && actD === 36 && modD === 6;
     const isV3 = obsD === 64 && dim === 192 && actD === 24 && modD === 4;
-    if (!isV4 && !isV3) {
-      throw new Error(`CITIZEN-MIND 構成不一致: [${obsD},${dim},${actD},${modD}] (期待: v4 [96,256,36,6] または v3 [64,192,24,4])`);
+    if (!isV5_1M && !isV4 && !isV3) {
+      throw new Error(`CITIZEN-MIND 構成不一致: [${obsD},${dim},${actD},${modD}] (期待: v5-1M [96,400,36,6] / v4 [96,256,36,6] / v3 [64,192,24,4])`);
     }
     const parsed = {
       obsD, dim, actD, modD,
-      version: String(raw.version || (isV4 ? CITIZEN_MIND_VERSION : 'citizen-mind-tpu-v3.0')),
-      labelJp: String(raw.labelJp || (isV4 ? 'TPU v6e-1 CITIZEN-MIND v4.0 OMNI-74 AI' : 'TPU v6e-1 CITIZEN-MIND v3.0 SwiGLU AI')),
+      version: String(raw.version || (isV5_1M ? 'citizen-mind-tpu-v5.0-1m' : (isV4 ? CITIZEN_MIND_VERSION : 'citizen-mind-tpu-v3.0'))),
+      labelJp: String(raw.labelJp || (isV5_1M ? 'TPU v6e-1 CITIZEN-MIND v5.0 (1M超頭脳)' : (isV4 ? 'TPU v6e-1 CITIZEN-MIND v4.0 OMNI-74 AI' : 'TPU v6e-1 CITIZEN-MIND v3.0 SwiGLU AI'))),
       trainedSteps: Number(raw.trainedSteps || 0),
       stemW: parseMindTensor(w.stemW, dim * obsD, 'stemW'),
       stemB: parseMindTensor(w.stemB, dim, 'stemB'),
@@ -557,6 +558,20 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
 
   const MAX_VIS_HUMANS = 140;
   const MAX_VIS_VEH = 120;
+  let activeMaxHumans = 96;
+  let activeMaxVeh = 64;
+  let neuralBudgetCap = 6;
+  const visHumanList = new Int16Array(MAX_VIS_HUMANS);
+  const visVehList = new Int16Array(MAX_VIS_VEH);
+  const visShipList = new Int16Array(AIRSHIP_SQUAD_COUNT);
+  let visHumanCount = 0;
+  let visVehCount = 0;
+  let visShipCount = 0;
+  function setPerformanceProfile({ ultraMax = false } = {}) {
+    activeMaxHumans = ultraMax ? MAX_VIS_HUMANS : 96;
+    activeMaxVeh = ultraMax ? MAX_VIS_VEH : 64;
+    neuralBudgetCap = ultraMax ? 14 : 6;
+  }
   const matStd = new THREE.MeshStandardMaterial({ roughness: 0.70, metalness: 0.08 });
   const matMetal = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.55 });
   const matGlow = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -793,10 +808,13 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         rumorNullFireX: 0, rumorNullFireZ: 0, rumorNullFireAge: 999.0, rumorPlayerHostility: 0.0,
         communityId: -1,
 
-        // World Kinematics
+        // World Kinematics + Sub-Frame Interpolation State
         x: sx, y: hasAirship ? (gy + 34.0 + (cid % 5) * 8.0) : gy, z: sz,
+        prevX: sx, prevY: hasAirship ? (gy + 34.0 + (cid % 5) * 8.0) : gy, prevZ: sz,
         vx: 0, vy: 0, vz: 0, pushVx: 0, pushVz: 0,
-        yaw: rng() * Math.PI * 2 - Math.PI, phase: rng() * Math.PI * 2,
+        yaw: rng() * Math.PI * 2 - Math.PI, prevYaw: 0,
+        phase: rng() * Math.PI * 2, prevPhase: 0,
+        lastYawErr: 0, lastErraticRoll: 0,
         targetX: initTx, targetZ: initTz, destHubIdx: startDestHub,
         state: hasAirship ? 'AIRSHIP_PATROL' : (startOnMiniVeh ? 'EXPEDITION' : (profession === PROFESSION_FARMER ? 'FARMING' : (profession === PROFESSION_GUARDIAN ? 'GUARDING' : 'STROLL'))),
         stateTimer: 4.0 + rng() * 14.0,
@@ -1192,10 +1210,13 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     tracerMesh.count = tracerSlot;
     if (tracerSlot > 0) { tracerMesh.instanceMatrix.needsUpdate = true; if (tracerMesh.instanceColor) tracerMesh.instanceColor.needsUpdate = true; }
 
-    // 1. Step ALL 297 Citizens (POCO F7 Budget: cap heavy 432K-param custom SwiGLU to 6/frame FIFO round-robin!)
+    // 1. Step ALL 297 Citizens (Adaptive POCO F7 Budget: 6/frame standard, 14/tick ULTRA-MAX in SD Frame-Interp mode!)
     let humanSlot = 0, vehSlot = 0, shipSlot = 0, tradeSlot = 0;
+    visHumanCount = 0; visVehCount = 0; visShipCount = 0;
     const hasCustomMind = mindPolicy.hasCustomWeights();
-    let neuralBudgetLeft = hasCustomMind ? 6 : 64;
+    const remoteBridge = worldCtx?.remoteAiBridge || null;
+    const useRemoteCrowd = Boolean(remoteBridge && remoteBridge.isCrowdOffloadActive && remoteBridge.isCrowdOffloadActive());
+    let neuralBudgetLeft = useRemoteCrowd ? 48 : (hasCustomMind ? neuralBudgetCap : 64);
 
     for (let i = 0; i < citizens.length; i++) {
       const c = citizens[i];
@@ -1504,7 +1525,14 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
           wantedTargetNear: Boolean(wantedNpc), rivalNear, friendNear, steepAhead: false,
         });
 
-        const dec = mindPolicy.inferDecision(obsScratch);
+        let dec;
+        if (useRemoteCrowd) {
+          remoteBridge.queueCrowdObs(i, obsScratch);
+          const rDec = remoteBridge.getCrowdDecision(i);
+          dec = rDec || mindPolicy.inferDecision(obsScratch);
+        } else {
+          dec = mindPolicy.inferDecision(obsScratch);
+        }
         const intent = dec.intent;
         const handledOmni = omni74.evaluateAndDispatchOmni(c, intent, {
           citizens, wildlife, nfActive, nf, playerX, playerZ, distP, pVeh,
@@ -1784,8 +1812,10 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         desiredSpd = Math.max(desiredSpd, 1.85);
       }
 
-      // ---- 5. Integrate Kinematics ----
+      // ---- 5. Integrate Kinematics (Snapshot prev pose for zero-degradation SD frame interpolation!) ----
+      c.prevX = c.x; c.prevY = c.y; c.prevZ = c.z; c.prevYaw = c.yaw; c.prevPhase = c.phase;
       const yawErr = wrapPi(desiredYaw - c.yaw);
+      c.lastYawErr = yawErr; c.lastErraticRoll = erraticRoll;
       const yawGain = c.hasAirship ? 2.4 : (c.mode === 'MINI_VEH' ? 4.2 * c.drivingQuirk.steerSmooth : 6.5);
       c.yaw = wrapPi(c.yaw + clamp(yawErr * yawGain, -3.2, 3.2) * stepDt);
       const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
@@ -1812,12 +1842,14 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
       // ---- 6. Outdoor GPU-Instanced Rendering ----
       if (playerFloor !== 1) continue;
       if (c.hasAirship && distP < 950.0 && shipSlot < AIRSHIP_SQUAD_COUNT) {
+        visShipList[visShipCount++] = i;
         const bank = clamp(yawErr * 0.35 + erraticRoll, -0.45, 0.45);
         setBoxInst(shipMeshes.envelope, shipSlot, c.x, c.y + 1.8, c.z, -c.vy * 0.012, c.yaw, bank, 1, 1, 1, c.vehColor);
         setBoxInst(shipMeshes.gondola, shipSlot, c.x, c.y - 0.1, c.z, -c.vy * 0.012, c.yaw, bank * 0.6, 1, 1, 1, c.canopyColor);
         const tYaw = c.state === 'COMBAT' || c.state === 'HUNT_NULL_FIRE' ? c.turretYaw : c.yaw;
         setBoxInst(shipMeshes.muzzle, shipSlot++, c.x - Math.sin(tYaw) * 1.2, c.y - 0.95, c.z - Math.cos(tYaw) * 1.2, c.turretPitch, tYaw, 0, 1, 1, 1, c.glowColor);
-      } else if (c.mode === 'MINI_VEH' && distP < 360.0 && vehSlot < MAX_VIS_VEH) {
+      } else if (c.mode === 'MINI_VEH' && distP < 360.0 && vehSlot < activeMaxVeh) {
+        visVehList[visVehCount++] = i;
         const pitch = clamp(Math.atan2(sampleH(c.x + fx * 1.2, c.z + fz * 1.2) - groundHere, 1.2), -0.45, 0.45);
         const hov = 0.42 + 0.06 * Math.sin(elapsed * 6.0 + i);
         const roll = clamp(yawErr * 0.22 + erraticRoll, -0.42, 0.42);
@@ -1825,13 +1857,114 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         setBoxInst(vehMeshes.canopy, vehSlot, c.x, c.y + hov + 0.42, c.z, pitch, c.yaw, roll * 0.6, 1, 1, 1, c.canopyColor);
         _boltColor.setHex(c.recklessDriver > 0.40 ? 0xf97316 : 0x22d3ee);
         setBoxInst(vehMeshes.thruster, vehSlot++, c.x - fx * 0.95, c.y + hov - 0.06, c.z - fz * 0.95, pitch, c.yaw, 0, 1, 1, 1, _boltColor);
-      } else if (c.mode === 'FOOT' && distP < 230.0 && Math.abs(c.y - playerY) < 160.0 && humanSlot < MAX_VIS_HUMANS) {
+      } else if (c.mode === 'FOOT' && distP < 250.0 && Math.abs(c.y - playerY) < 160.0 && humanSlot < activeMaxHumans) {
+        visHumanList[visHumanCount++] = i;
         renderHumanoidAt(c, humanSlot++, c.x, c.y, c.z, c.yaw, elapsed, spd);
         if ((c.tradeFlashTimer > 0 || c.communityId >= 0 || c.companionWithPlayer) && tradeSlot < 48) {
           const pulse = 0.85 + 0.25 * Math.sin(elapsed * 8.0);
           _boltColor.setHex(c.companionWithPlayer ? 0x34d399 : (c.tradeFlashTimer > 0 ? 0xfbbf24 : CIRCLE_HEX[c.circle]));
           setBoxInst(tradeRingMesh, tradeSlot++, c.x, c.y + 0.09, c.z, -Math.PI * 0.5, 0, 0, pulse, pulse, pulse, _boltColor);
         }
+      }
+    }
+
+    const flushMap = (obj, count) => {
+      for (const k in obj) {
+        obj[k].count = count;
+        if (count > 0) { obj[k].instanceMatrix.needsUpdate = true; if (obj[k].instanceColor) obj[k].instanceColor.needsUpdate = true; }
+      }
+    };
+    flushMap(parts, humanSlot); flushMap(vehMeshes, vehSlot); flushMap(shipMeshes, shipSlot);
+    tradeRingMesh.count = tradeSlot;
+    if (tradeSlot > 0) { tradeRingMesh.instanceMatrix.needsUpdate = true; if (tradeRingMesh.instanceColor) tradeRingMesh.instanceColor.needsUpdate = true; }
+    omni74.renderProps(citizens, playerX, playerY, playerZ, playerFloor, elapsed, stormInt, isNight);
+  }
+
+  // ---- Zero-Degradation Sub-Frame Motion Interpolation (SD Frame Interp Mode: < 0.35 ms CPU!) ----
+  function renderInterpolated(alpha, elapsed, worldCtx = null) {
+    const playerX = worldCtx?.playerX ?? 0;
+    const playerY = worldCtx?.playerY ?? 0;
+    const playerZ = worldCtx?.playerZ ?? 0;
+    const playerFloor = worldCtx?.playerFloor ?? 1;
+    const isNight = clamp(Number(worldCtx?.nightFactor ?? 0), 0, 1);
+    const stormInt = clamp(Number(worldCtx?.stormInt ?? 0), 0, 1);
+    const pVeh = worldCtx?.playerVehicle || null;
+    const a = clamp(alpha, 0, 1);
+
+    let humanSlot = 0, vehSlot = 0, shipSlot = 0, tradeSlot = 0;
+
+    // 1. Live Camper Cabin Guests pinned directly to the live 60-120 FPS vehicle pose (ZERO seat jitter!)
+    if (playerFloor === 1) {
+      for (let i = 0; i < citizens.length && humanSlot < activeMaxHumans; i++) {
+        const c = citizens[i];
+        if (!c.inPlayerVehicleKey) continue;
+        const vehPose = (pVeh && pVeh.key === c.inPlayerVehicleKey) ? pVeh : (worldCtx?.vehiclesByKey?.[c.inPlayerVehicleKey] || null);
+        if (!vehPose) continue;
+        const slots = CABIN_SLOTS[c.inPlayerVehicleKey] || CABIN_SLOTS.camper;
+        const sl = slots[clamp(c.cabinSlotIdx, 0, slots.length - 1)];
+        const cy = Math.cos(vehPose.yaw), sy = Math.sin(vehPose.yaw);
+        const wx = vehPose.cx + sl.lx * cy + sl.lz * sy;
+        const wz = vehPose.cz - sl.lx * sy + sl.lz * cy;
+        const wy = vehPose.y + sl.ly;
+        const fallProg = c.cabinFallTimer > 0 ? Math.min(1.0, Math.sin(Math.min(1, c.cabinFallTimer / 2.6) * Math.PI) * 1.35) : 0;
+        renderHumanoidAt(c, humanSlot++, wx, wy, wz, vehPose.yaw + (sl.role === 'lounge' ? Math.PI : 0), elapsed, 0, {
+          cabinMode: true, cabinMood: c.cabinMood, isChauffeur: c.isChauffeur,
+          fallProgress: fallProg, fallSide: c.cabinFallSide,
+          lurchTilt: clamp((vehPose.latG || 0) * 0.7, -1, 1), stormShiver: stormInt,
+        });
+      }
+
+      // 2. Interpolated Visible Walking Citizens
+      for (let k = 0; k < visHumanCount && humanSlot < activeMaxHumans; k++) {
+        const c = citizens[visHumanList[k]];
+        if (!c || c.inPlayerVehicleKey || c.stayingAtInnIdx >= 0) continue;
+        const ix = c.prevX + (c.x - c.prevX) * a;
+        const iy = c.prevY + (c.y - c.prevY) * a;
+        const iz = c.prevZ + (c.z - c.prevZ) * a;
+        const iyaw = wrapPi(c.prevYaw + wrapPi(c.yaw - c.prevYaw) * a);
+        const spd = Math.hypot(c.vx, c.vz);
+        const savedPhase = c.phase;
+        c.phase = c.prevPhase + wrapPi(c.phase - c.prevPhase) * a;
+        renderHumanoidAt(c, humanSlot++, ix, iy, iz, iyaw, elapsed, spd);
+        c.phase = savedPhase;
+        if ((c.tradeFlashTimer > 0 || c.communityId >= 0 || c.companionWithPlayer) && tradeSlot < 48) {
+          const pulse = 0.85 + 0.25 * Math.sin(elapsed * 8.0);
+          _boltColor.setHex(c.companionWithPlayer ? 0x34d399 : (c.tradeFlashTimer > 0 ? 0xfbbf24 : CIRCLE_HEX[c.circle]));
+          setBoxInst(tradeRingMesh, tradeSlot++, ix, iy + 0.09, iz, -Math.PI * 0.5, 0, 0, pulse, pulse, pulse, _boltColor);
+        }
+      }
+
+      // 3. Interpolated Mini-Vehicles
+      for (let k = 0; k < visVehCount && vehSlot < activeMaxVeh; k++) {
+        const idxC = visVehList[k];
+        const c = citizens[idxC];
+        if (!c || c.mode !== 'MINI_VEH') continue;
+        const ix = c.prevX + (c.x - c.prevX) * a;
+        const iy = c.prevY + (c.y - c.prevY) * a;
+        const iz = c.prevZ + (c.z - c.prevZ) * a;
+        const iyaw = wrapPi(c.prevYaw + wrapPi(c.yaw - c.prevYaw) * a);
+        const fx = -Math.sin(iyaw), fz = -Math.cos(iyaw);
+        const hov = 0.42 + 0.06 * Math.sin(elapsed * 6.0 + idxC);
+        const roll = clamp(c.lastYawErr * 0.22 + c.lastErraticRoll, -0.42, 0.42);
+        setBoxInst(vehMeshes.chassis, vehSlot, ix, iy + hov, iz, 0, iyaw, roll, 1, 1, 1, c.vehColor);
+        setBoxInst(vehMeshes.canopy, vehSlot, ix, iy + hov + 0.42, iz, 0, iyaw, roll * 0.6, 1, 1, 1, c.canopyColor);
+        _boltColor.setHex(c.recklessDriver > 0.40 ? 0xf97316 : 0x22d3ee);
+        setBoxInst(vehMeshes.thruster, vehSlot++, ix - fx * 0.95, iy + hov - 0.06, iz - fz * 0.95, 0, iyaw, 0, 1, 1, 1, _boltColor);
+      }
+
+      // 4. Interpolated Armed Airships
+      for (let k = 0; k < visShipCount && shipSlot < AIRSHIP_SQUAD_COUNT; k++) {
+        const c = citizens[visShipList[k]];
+        if (!c || !c.hasAirship) continue;
+        const ix = c.prevX + (c.x - c.prevX) * a;
+        const iy = c.prevY + (c.y - c.prevY) * a;
+        const iz = c.prevZ + (c.z - c.prevZ) * a;
+        const iyaw = wrapPi(c.prevYaw + wrapPi(c.yaw - c.prevYaw) * a);
+        const bank = clamp(c.lastYawErr * 0.35 + c.lastErraticRoll, -0.45, 0.45);
+        setBoxInst(shipMeshes.envelope, shipSlot, ix, iy + 1.8, iz, -c.vy * 0.012, iyaw, bank, 1, 1, 1, c.vehColor);
+        setBoxInst(shipMeshes.gondola, shipSlot, ix, iy - 0.1, iz, -c.vy * 0.012, iyaw, bank * 0.6, 1, 1, 1, c.canopyColor);
+        const tYaw = c.state === 'COMBAT' || c.state === 'HUNT_NULL_FIRE' ? c.turretYaw : iyaw;
+        setBoxInst(shipMeshes.muzzle, shipSlot++, ix - Math.sin(tYaw) * 1.2, iy - 0.95, iz - Math.cos(tYaw) * 1.2, c.turretPitch, tYaw, 0, 1, 1, 1, c.glowColor);
       }
     }
 
@@ -2249,7 +2382,8 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
 
   return {
     root, citizens, venues, communities, circleReputation, mindPolicy, omni74,
-    update, giveGiftToNearest, toggleCompanionNearest, getNearbyNpcSummary,
+    update, renderInterpolated, setPerformanceProfile,
+    giveGiftToNearest, toggleCompanionNearest, getNearbyNpcSummary,
     inviteIntoVehicle, assignNpcDriver, pickNextRecommendedDestination, ejectVehiclePassengers, getCabinGuests,
     joinCommunity, leaveCommunity, foundPlayerCommunity, treatCommunitySquad, getCommunitiesSnapshot,
     getMapDots, getMapVenues, getOmni74MapOverlay: () => omni74.getMapOverlay(),

@@ -49,6 +49,8 @@ import {
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
 import { createCrowd300System } from './npc/crowd300System.js';
 import { createWildlife2500System } from './npc/wildlife2500System.js';
+import { createPartnerApexSystem } from './npc/partnerApexSystem.js';
+import { createRemoteAiBridge } from './npc/remoteAiBridge.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -439,8 +441,42 @@ export class FirstPersonHouseExplorer {
     this._vehKinPrev = { vx: 0, vy: 0, vz: 0, yaw: 0, key: null };
     this._lastElapsedSec = 0;
 
-    // WILD-ECOSYSTEM 2500 + WILD-MIND v1.0 — 2,500 SoA Living Animals (10 Draw Calls, < 1ms CPU!)
+    // WILD-ECOSYSTEM 4500 + WILD-MIND v1.0 — 4,500 SoA Living Animals (10 Draw Calls, < 1ms CPU!)
     this.wildlife2500 = createWildlife2500System(this.scene, this.terreno);
+
+    // Dual-Phone Offload Bridge (POCO F7 <-> Motorola moto g52j 5G via zero-server LAN WebRTC DataChannel)
+    this.remoteAiBridge = createRemoteAiBridge((status) => {
+      if (this.callbacks.onRemoteAiStatusChange) this.callbacks.onRemoteAiStatusChange(status);
+    });
+
+    // AETHER-BUDDY MoE 20M/100M/200M — Bespoke 28-DOF Articulated Partner NPC ("アイラ")
+    this.partnerApex = createPartnerApexSystem(this.scene, this.terreno, {
+      onPartnerShotNullFire: () => {
+        if (this.audio && !this.audio.muted && !this.devLiteMode && typeof this.audio.playClick === 'function') {
+          this.audio.playClick(true, 'flashlight');
+        }
+      },
+      onPartnerSpeech: (lineJp) => {
+        if (this.callbacks.onPartnerSpeech) this.callbacks.onPartnerSpeech(lineJp);
+      },
+    });
+
+    // Sync ULTRA-MAX AI caps strictly with SD Frame-Interpolation mode (100% 30FPS AI budget!)
+    const initialUltraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
+    if (this.crowd300?.setPerformanceProfile) this.crowd300.setPerformanceProfile({ ultraMax: initialUltraMax });
+    if (this.wildlife2500?.setPerformanceProfile) this.wildlife2500.setPerformanceProfile({ ultraMax: initialUltraMax });
+
+    // SD-Only Phase-Split Zero-Degradation Frame Interpolation State (staggered Phase A / Phase B!)
+    this._aiInterp = {
+      simInterval: 1 / 25, // 25 Hz adaptive (20..30 Hz) -> uses 100% 30FPS AI budget while rendering 40..120 FPS uncapped!
+      crowdAccum: 1 / 25,
+      wildAccum: 0.5 / 25,
+      emaRawDtMs: 16.67,
+    };
+    this._loopFrameCounter = 0;
+    this._forceMapPoseSync = true;
+    this._lastPoseFloor = this.currentFloor;
+    this._lastPoseBuilding = this.activeBuilding;
 
     this.house.onZoneLoaded = (zoneKey, built) => {
       this._rebuildInteractableMaps();
@@ -729,6 +765,9 @@ export class FirstPersonHouseExplorer {
     if (this.wildlife2500?.root) {
       this.wildlife2500.root.visible = !on;
     }
+    if (this.partnerApex?.root) {
+      this.partnerApex.root.visible = !on;
+    }
     if (on && this.nullFire?.isActive && this.nullFire.isActive()) {
       this.nullFire.dismiss(false);
     }
@@ -745,6 +784,9 @@ export class FirstPersonHouseExplorer {
     if (this.adaptive && this.adaptive.setDevLite) {
       this.adaptive.setDevLite(on);
     }
+    const ultraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
+    if (this.crowd300?.setPerformanceProfile) this.crowd300.setPerformanceProfile({ ultraMax });
+    if (this.wildlife2500?.setPerformanceProfile) this.wildlife2500.setPerformanceProfile({ ultraMax });
     if (this.terreno && this.terreno.setDevLite) {
       this.terreno.setDevLite(on);
     }
@@ -835,7 +877,8 @@ export class FirstPersonHouseExplorer {
     this._lastShadowTargetX = Number.NaN;
     this._lastShadowTargetZ = Number.NaN;
     this._forceDevLiteRender = true;
-    if (this.adaptive) this.adaptive.markShadowsDirty();
+    this._forceMapPoseSync = true;
+    if (this.adaptive) this.adaptive.markShadowsDirty(true);
   }
 
   teleportToLandmark(id) {
@@ -1292,6 +1335,9 @@ export class FirstPersonHouseExplorer {
         this.terreno.weather.setWeather(restoreId, instant);
       }
     }
+    if (this.terreno && typeof this.terreno.markWeatherDirty === 'function') {
+      this.terreno.markWeatherDirty();
+    }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
     if (this.callbacks.onWeatherChange && this.terreno?.weather) {
       this.callbacks.onWeatherChange(this.terreno.weather.getState(this.floorY));
@@ -1310,6 +1356,9 @@ export class FirstPersonHouseExplorer {
     this.stormEnabled = isStorm;
     if (this.terreno.storm && this.terreno.storm.setStormEnabled) {
       this.terreno.storm.setStormEnabled(this.stormEnabled, instant);
+    }
+    if (typeof this.terreno.markWeatherDirty === 'function') {
+      this.terreno.markWeatherDirty();
     }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
     if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(st);
@@ -1330,6 +1379,9 @@ export class FirstPersonHouseExplorer {
     this.stormEnabled = isStorm;
     if (this.terreno.storm && this.terreno.storm.setStormEnabled) {
       this.terreno.storm.setStormEnabled(this.stormEnabled, instant);
+    }
+    if (typeof this.terreno.markWeatherDirty === 'function') {
+      this.terreno.markWeatherDirty();
     }
     if (this.callbacks.onStormChange) this.callbacks.onStormChange(this.stormEnabled);
     if (this.callbacks.onWeatherChange) this.callbacks.onWeatherChange(st);
@@ -5583,6 +5635,8 @@ export class FirstPersonHouseExplorer {
     return {
       ...this.crowd300.getCommunitiesSnapshot(),
       wildlife: this.wildlife2500 ? this.wildlife2500.getStats() : null,
+      partner: this.partnerApex ? this.partnerApex.getSummary() : null,
+      remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
         destNameJp: this.npcChauffeur.destNameJp,
@@ -5601,6 +5655,88 @@ export class FirstPersonHouseExplorer {
 
   getWildlife2500Stats() {
     return this.wildlife2500 ? this.wildlife2500.getStats() : null;
+  }
+
+  // Resolution Preset ('SD' 540p + Frame Interp ON | 'HD' 720p | 'FHD' 1080p)
+  getResolutionPreset() {
+    return this.adaptive?.getResolutionPreset ? this.adaptive.getResolutionPreset() : 'SD';
+  }
+
+  setResolutionPreset(preset, persist = true) {
+    const next = this.adaptive?.setResolutionPreset ? this.adaptive.setResolutionPreset(preset, persist) : 'SD';
+    const ultraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
+    if (this.crowd300?.setPerformanceProfile) this.crowd300.setPerformanceProfile({ ultraMax });
+    if (this.wildlife2500?.setPerformanceProfile) this.wildlife2500.setPerformanceProfile({ ultraMax });
+    if (this._aiInterp) {
+      this._aiInterp.crowdAccum = this._aiInterp.simInterval;
+      this._aiInterp.wildAccum = this._aiInterp.simInterval * 0.5;
+    }
+    this._notifyStatus(
+      next === 'SD'
+        ? '解像度: SD (540p) — フレーム補間 ON + 100% 30FPS超最大AI稼働'
+        : `解像度: ${next} (${next === 'FHD' ? '1080p' : '720p'}) — フレーム補間 OFF (ネイティブ1:1)`,
+      'info',
+    );
+    if (this.callbacks.onResolutionChange) this.callbacks.onResolutionChange(next, ultraMax);
+    return next;
+  }
+
+  // AETHER-BUDDY MoE 20M/100M/200M Partner ("アイラ") APIs
+  async loadPartnerApexWeights(arrayBuffer) {
+    if (!this.partnerApex) return null;
+    const meta = await this.partnerApex.loadWeightsFromArrayBuffer(arrayBuffer);
+    if (meta && meta.loaded) {
+      const mTotal = ((meta.totalParams || 0) / 1e6).toFixed(1);
+      const mAct = ((meta.activeParams || 0) / 1e6).toFixed(1);
+      this._notifyStatus(`✨ 相棒AI「アイラ」${meta.tier || 'MoE'} (${mTotal}M総 / ${mAct}M活性) をロード完了！`, 'ok');
+    }
+    return meta;
+  }
+
+  resetPartnerApexWeights() {
+    if (!this.partnerApex) return null;
+    const meta = this.partnerApex.resetWeights();
+    this._notifyStatus('相棒AI「アイラ」を内蔵軽量モデルに戻しました', 'info');
+    return meta;
+  }
+
+  getPartnerApexMeta() {
+    return this.partnerApex ? this.partnerApex.getMeta() : null;
+  }
+
+  getPartnerApexSummary() {
+    return this.partnerApex ? this.partnerApex.getSummary() : null;
+  }
+
+  setPartnerCommandMode(mode) {
+    if (!this.partnerApex) return null;
+    const m = this.partnerApex.setCommandMode(mode);
+    const sum = this.partnerApex.getSummary();
+    if (sum?.speechJp) this._notifyStatus(`アイラ: 「${sum.speechJp}」`, 'ok');
+    return m;
+  }
+
+  // Dual-Phone Offload Bridge (Motorola moto g52j 5G AI Compute Node)
+  getRemoteAiBridgeStatus() {
+    return this.remoteAiBridge ? this.remoteAiBridge.getStatus() : { connected: false };
+  }
+
+  async createRemoteAiOfferCode() {
+    if (!this.remoteAiBridge) throw new Error('Remote AI Bridge unavailable');
+    return this.remoteAiBridge.createWebRtcOfferCode();
+  }
+
+  async applyRemoteAiAnswerCode(code) {
+    if (!this.remoteAiBridge) throw new Error('Remote AI Bridge unavailable');
+    const ok = await this.remoteAiBridge.applyWebRtcAnswerCode(code);
+    this._notifyStatus('📱 Motorola moto g52j 5G AI計算ノードへ接続しました！', 'ok');
+    return ok;
+  }
+
+  disconnectRemoteAiBridge() {
+    if (!this.remoteAiBridge) return;
+    this.remoteAiBridge.disconnect();
+    this._notifyStatus('外部AI計算ノード (g52j) を切断しました（ローカル推論へ自動切替）', 'info');
   }
 
   joinNpcCommunity(commId) {
@@ -6555,6 +6691,7 @@ export class FirstPersonHouseExplorer {
 
   setMapOpen(open) {
     this.mapOpen = Boolean(open);
+    this._forceMapPoseSync = true;
     if (this.mapOpen && document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock();
     }
@@ -6565,6 +6702,7 @@ export class FirstPersonHouseExplorer {
 
   setMapMode(mode) {
     this.mapMode = mode === '3d' ? '3d' : '2d';
+    this._forceMapPoseSync = true;
     if (this.mapMode === '3d') {
       const m3 = this.getOrCreateMap3D();
       if (m3) {
@@ -6980,6 +7118,7 @@ export class FirstPersonHouseExplorer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.adaptive?.onViewportResize) this.adaptive.onViewportResize();
     if (this.postfx) this.postfx.resize();
     this._forceDevLiteRender = true;
     if (this.map3d) this.map3d.resize(w, h);
@@ -7011,6 +7150,8 @@ export class FirstPersonHouseExplorer {
       try { document.exitPointerLock(); } catch (_) {}
     }
     this._disposeGpuPrewarmer();
+    if (this.partnerApex?.dispose) this.partnerApex.dispose();
+    if (this.remoteAiBridge?.disconnect) this.remoteAiBridge.disconnect();
     if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
@@ -10420,12 +10561,75 @@ export class FirstPersonHouseExplorer {
         }
 
         nctx.wildlife = this.wildlife2500 || null;
-        this.npcSystem.update(dt, elapsed, nctx);
-        if (this.crowd300) {
-          this.crowd300.update(dt, elapsed, nctx);
-        }
-        if (this.wildlife2500) {
-          this.wildlife2500.update(dt, elapsed, nctx);
+        nctx.remoteAiBridge = this.remoteAiBridge || null;
+
+        const interpActive = Boolean(this.adaptive?.isFrameInterpActive && this.adaptive.isFrameInterpActive());
+        if (interpActive && this._aiInterp) {
+          const st = this._aiInterp;
+          // Adapt sim tick interval between 20 Hz (50ms) and 30 Hz (33.3ms) so POCO F7 holds 40..120 FPS uncapped
+          // while spending 100% of the 30FPS AI budget on ULTRA-MAX crowd + wildlife + 20M/100M/200M partner!
+          const targetSimHz = st.emaRawDtMs > 20.5 ? 20 : (st.emaRawDtMs > 16.5 ? 24 : 28);
+          st.simInterval += ((1 / targetSimHz) - st.simInterval) * Math.min(1, dt * 3.0);
+          const simInt = st.simInterval;
+          st.crowdAccum = Math.min(simInt * 2.0, st.crowdAccum + dt);
+          st.wildAccum = Math.min(simInt * 2.0, st.wildAccum + dt);
+
+          let steppedCrowd = false;
+          if (st.crowdAccum >= simInt) {
+            const stepDt = Math.min(0.065, st.crowdAccum);
+            st.crowdAccum = Math.max(0, st.crowdAccum - simInt);
+            if (this.crowd300) this.crowd300.update(stepDt, elapsed, nctx);
+            if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
+            steppedCrowd = true;
+          } else if (this.crowd300?.renderInterpolated) {
+            this.crowd300.renderInterpolated(Math.max(0, Math.min(1, st.crowdAccum / simInt)), elapsed, nctx);
+          }
+
+          // Stagger Phase B (wildlife 4500 + 3 heroes + partner MoE) onto a DIFFERENT frame than Phase A!
+          if (st.wildAccum >= simInt && (!steppedCrowd || st.wildAccum >= simInt * 1.45)) {
+            const stepDt = Math.min(0.065, st.wildAccum);
+            st.wildAccum = Math.max(0, st.wildAccum - simInt);
+            this.npcSystem.update(stepDt, elapsed, nctx);
+            if (this.wildlife2500) this.wildlife2500.update(stepDt, elapsed, nctx);
+            if (this.partnerApex) this.partnerApex.update(stepDt, elapsed, nctx);
+          } else {
+            const alphaW = Math.max(0, Math.min(1, st.wildAccum / simInt));
+            if (this.wildlife2500?.renderInterpolated) this.wildlife2500.renderInterpolated(alphaW, elapsed, nctx);
+            if (this.partnerApex?.renderInterpolated) this.partnerApex.renderInterpolated(alphaW, elapsed, nctx);
+          }
+
+          const dispFps = st.emaRawDtMs > 0.5 ? (1000 / st.emaRawDtMs) : 60;
+          const simHz = 1 / simInt;
+          if (this.adaptive?.setInterpTelemetry) {
+            this.adaptive.setInterpTelemetry({
+              active: true,
+              simHz: Math.round(simHz),
+              ratio: Number(Math.max(1.0, dispFps / simHz).toFixed(2)),
+              phaseSplit: true,
+            });
+          }
+        } else {
+          // HD / FHD native 1:1 mode — Frame Interpolation strictly OFF
+          this.npcSystem.update(dt, elapsed, nctx);
+          if (this.crowd300) {
+            this.crowd300.update(dt, elapsed, nctx);
+            if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
+          }
+          if (this.wildlife2500) {
+            this.wildlife2500.update(dt, elapsed, nctx);
+          }
+          if (this.partnerApex) {
+            this.partnerApex.update(dt, elapsed, nctx);
+          }
+          if (this.adaptive?.setInterpTelemetry) {
+            const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 30;
+            this.adaptive.setInterpTelemetry({
+              active: false,
+              simHz: Math.round(dispFps),
+              ratio: 1.0,
+              phaseSplit: false,
+            });
+          }
         }
       }
 
@@ -11203,6 +11407,10 @@ export class FirstPersonHouseExplorer {
       const dt = Number.isFinite(rawDtMs) ? Math.max(0, Math.min(dtCap, rawDtMs / 1000)) : 0;
       const elapsed = Math.max(0, (now - start) / 1000);
       prev = now;
+      this._loopFrameCounter = (this._loopFrameCounter || 0) + 1;
+      if (this._aiInterp && Number.isFinite(rawDtMs) && rawDtMs > 0.5 && rawDtMs < 180) {
+        this._aiInterp.emaRawDtMs = this._aiInterp.emaRawDtMs * 0.90 + rawDtMs * 0.10;
+      }
 
       this._updateMovement(dt, elapsed);
       this._updateCameraTransform(elapsed);
@@ -11279,9 +11487,18 @@ export class FirstPersonHouseExplorer {
       else if (room && (room.id.includes('passage') || room.id.includes('gallery') || room.id.includes('stair'))) targetExposure = 1.24;
       else targetExposure = outdoorExp;
 
+      // Strict 10-frame Minimap & 2D Map Pose Cadence (immediate sync on floor/building change or map open!)
       const renderMap3DNow = Boolean(this.mapOpen && this.mapMode === '3d');
+      const poseStateChanged = (this.currentFloor !== this._lastPoseFloor) || (this.activeBuilding !== this._lastPoseBuilding);
+      const runMapPoseThisFrame = Boolean(
+        (this.callbacks.onPoseUpdate || renderMap3DNow) &&
+        (renderMap3DNow || this._forceMapPoseSync || poseStateChanged || (this._loopFrameCounter % 10 === 0))
+      );
       let posePayload = null;
-      if (this.callbacks.onPoseUpdate || renderMap3DNow) {
+      if (runMapPoseThisFrame) {
+        this._forceMapPoseSync = false;
+        this._lastPoseFloor = this.currentFloor;
+        this._lastPoseBuilding = this.activeBuilding;
         this.camera.getWorldDirection(_lookDir);
         const inK11 = this.activeBuilding === 'k11';
         const inHyper = this.currentFloor === -60 || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv;
@@ -11457,6 +11674,7 @@ export class FirstPersonHouseExplorer {
           communities: this.crowd300 ? this.crowd300.communities : null,
           omni74Map: this.crowd300 ? this.crowd300.getOmni74MapOverlay() : null,
           wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
+          partner: this.partnerApex ? this.partnerApex.getSummary() : null,
           nullFire: this.getNullFireState(),
         };
       }
@@ -11504,6 +11722,8 @@ export class FirstPersonHouseExplorer {
             ...this.adaptive.getTelemetry(),
             batch: this.house.batchStats,
             terreno: this.terreno ? this.terreno.getStats() : null,
+            partner: this.partnerApex ? this.partnerApex.getSummary() : null,
+            remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
           });
         }
       }

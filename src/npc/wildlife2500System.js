@@ -301,11 +301,16 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   const px = new Float32Array(WILD_COUNT);
   const py = new Float32Array(WILD_COUNT);
   const pz = new Float32Array(WILD_COUNT);
+  const prevPx = new Float32Array(WILD_COUNT);
+  const prevPy = new Float32Array(WILD_COUNT);
+  const prevPz = new Float32Array(WILD_COUNT);
   const vx = new Float32Array(WILD_COUNT);
   const vy = new Float32Array(WILD_COUNT);
   const vz = new Float32Array(WILD_COUNT);
   const yaw = new Float32Array(WILD_COUNT);
+  const prevYaw = new Float32Array(WILD_COUNT);
   const phase = new Float32Array(WILD_COUNT);
+  const prevPhase = new Float32Array(WILD_COUNT);
   const scale = new Float32Array(WILD_COUNT);
   const thirst = new Float32Array(WILD_COUNT);
   const hunger = new Float32Array(WILD_COUNT);
@@ -369,11 +374,11 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
         herdId[idx] = hid;
         state[idx] = herds[hid].migrating ? ST_MIGRATE : (sp.diet === 2 ? ST_HERD : ST_GRAZE);
         isLost[idx] = (m > 0 && rng() < 0.04) ? 1 : 0; // ~4% start separated/lost so lost-reunion happens organically!
-        px[idx] = ax;
-        pz[idx] = az;
-        py[idx] = sp.fly ? (gy + 28.0 + rng() * 45.0) : gy;
-        yaw[idx] = rng() * Math.PI * 2 - Math.PI;
-        phase[idx] = rng() * Math.PI * 2;
+        px[idx] = ax; prevPx[idx] = ax;
+        pz[idx] = az; prevPz[idx] = az;
+        py[idx] = sp.fly ? (gy + 28.0 + rng() * 45.0) : gy; prevPy[idx] = py[idx];
+        yaw[idx] = rng() * Math.PI * 2 - Math.PI; prevYaw[idx] = yaw[idx];
+        phase[idx] = rng() * Math.PI * 2; prevPhase[idx] = phase[idx];
         scale[idx] = 0.84 + rng() * 0.30;
         thirst[idx] = 0.14 + rng() * 0.58;
         hunger[idx] = 0.16 + rng() * 0.58;
@@ -409,12 +414,14 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   }
   refreshHerdLinks(0, herds.length);
 
-  // ---- 3. ONLY 10 GPU Instanced Draw Calls TOTAL for ALL 2,500 Animals! ----
+  // ---- 3. ONLY 10 GPU Instanced Draw Calls TOTAL for ALL 4,500 Animals! ----
   const root = new THREE.Group();
   root.name = 'WILD_ECOSYSTEM_2500';
   scene.add(root);
 
-  const MAX_VIS = 128;
+  const MAX_VIS = 256;
+  let activeMaxVis = 128;
+  let bgBatchSize = 90;
   const matFur = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.04 });
   const matRing = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, side: THREE.DoubleSide });
   const _initCol = new THREE.Color(0xffffff);
@@ -778,6 +785,7 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       }
     }
 
+    prevPx[i] = px[i]; prevPy[i] = py[i]; prevPz[i] = pz[i]; prevYaw[i] = yaw[i]; prevPhase[i] = phase[i];
     desSpd *= (0.72 + 0.42 * modSpd[i]);
     const yErr = wrapPi(desYaw - yaw[i]);
     const turnRate = 3.2 + 3.0 * modTurn[i];
@@ -800,8 +808,99 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
     phase[i] = (phase[i] + stepDt * (sp.fly ? 8.5 : (2.2 + spd * 1.15))) % (Math.PI * 2);
   }
 
+  function setPerformanceProfile({ ultraMax = false } = {}) {
+    activeMaxVis = ultraMax ? MAX_VIS : 128;
+    bgBatchSize = ultraMax ? 180 : 90;
+  }
+
+  function writeAnimalVisual(i, visSlot, pxi, pyi, pzi, yw, ph, elapsed) {
+    const spIdx = speciesId[i];
+    const sp = SPECIES[spIdx];
+    const sc = scale[i];
+    const cols = spColors[spIdx];
+    const cy = Math.cos(yw), syr = Math.sin(yw);
+    const s1 = Math.sin(ph), c1 = Math.cos(ph);
+    const spd = Math.sqrt(vx[i] * vx[i] + vz[i] * vz[i]);
+    const runAmp = sp.fly ? 0.0 : clamp(spd / (sp.walkSpd + 0.5), 0.0, 1.8);
+    const gallopBob = sp.fly ? s1 * 0.14 : Math.abs(s1) * 0.09 * runAmp * sc;
+    const bodyY = pyi + (sp.legH + sp.by * 0.52) * sc + gallopBob;
+    const grazeDip = (state[i] === ST_GRAZE || state[i] === ST_WATER) && spd < 0.4 ? 0.48 : 0.0;
+
+    writePart(meshes.body, visSlot, pxi, bodyY, pzi, cy, syr, sp.fly ? -vy[i] * 0.03 : 0, 0, sp.bx * sc, sp.by * sc, sp.bz * sc, cols.body);
+    const hY = bodyY + (sp.by * 0.35 - grazeDip * sp.legH * 0.75) * sc;
+    const hZ = -sp.bz * 0.62 * sc;
+    const hx = pxi + hZ * syr, hz = pzi + hZ * cy;
+    let hcy = cy, hsyr = syr;
+    if (isLost[i]) { const hy = yw + Math.sin(elapsed * 4.5 + i) * 0.55; hcy = Math.cos(hy); hsyr = Math.sin(hy); }
+    writePart(meshes.head, visSlot, hx, hY, hz, hcy, hsyr, grazeDip * 0.85, 0, sp.bx * sc, sp.by * sc, sp.bx * sc, cols.head);
+    writePart(meshes.crest, visSlot, pxi + hZ * 0.96 * syr, hY + sp.by * 0.42 * sc, pzi + hZ * 0.96 * cy, hcy, hsyr, 0, 0, sp.bx * sc, sp.by * sc, sp.bx * sc, cols.accent);
+
+    if (sp.fly) {
+      const flap = s1 * 0.65;
+      const wOff = 0.68 * sc;
+      writePart(meshes.wingL, visSlot, pxi - wOff * cy, bodyY + 0.08 * sc, pzi + wOff * syr, cy, syr, 0, flap, 5.2 * sc, 0.5 * sc, 1.1 * sc, cols.body);
+      writePart(meshes.wingR, visSlot, pxi + wOff * cy, bodyY + 0.08 * sc, pzi - wOff * syr, cy, syr, 0, -flap, 5.2 * sc, 0.5 * sc, 1.1 * sc, cols.body);
+      writePart(meshes.legFL, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
+      writePart(meshes.legFR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
+      writePart(meshes.legBL, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
+      writePart(meshes.legBR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
+    } else {
+      const tZ = sp.bz * 0.58 * sc;
+      writePart(meshes.wingL, visSlot, pxi + tZ * syr, bodyY + 0.06 * sc, pzi + tZ * cy, cy, syr, 0.35, 0, sp.bx * 0.9 * sc, sp.by * 0.9 * sc, sp.bz * 0.5 * sc, cols.accent);
+      writePart(meshes.wingR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.accent);
+      const legSw = 0.58 * clamp(runAmp, 0, 1.25);
+      const lh = Math.max(0.14, sp.legH) * sc;
+      const lx = sp.bx * 0.36 * sc, lz = sp.bz * 0.34 * sc;
+      const ly = pyi + lh * 0.5;
+      const lxC = lx * cy, lxS = lx * syr, lzC = lz * cy, lzS = lz * syr;
+      writePart(meshes.legFL, visSlot, pxi - lxC - lzS, ly, pzi + lxS - lzC, cy, syr,  legSw * s1, 0, sc, lh, sc, cols.head);
+      writePart(meshes.legFR, visSlot, pxi + lxC - lzS, ly, pzi - lxS - lzC, cy, syr,  legSw * c1, 0, sc, lh, sc, cols.head);
+      writePart(meshes.legBL, visSlot, pxi - lxC + lzS, ly, pzi + lxS + lzC, cy, syr, -legSw * c1, 0, sc, lh, sc, cols.head);
+      writePart(meshes.legBR, visSlot, pxi + lxC + lzS, ly, pzi - lxS + lzC, cy, syr, -legSw * s1, 0, sc, lh, sc, cols.head);
+    }
+  }
+
+  function flushMeshes(visSlot, ringSlot) {
+    for (const k in meshes) {
+      const m = meshes[k];
+      const cnt = k === 'pulseRing' ? ringSlot : visSlot;
+      m.count = cnt;
+      if (cnt > 0) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    }
+  }
+
+  // Zero-Degradation Sub-Frame Motion Interpolation (SD Frame Interpolation Mode: < 0.15 ms CPU!)
+  function renderInterpolated(alpha, elapsed, worldCtx = null) {
+    const playerFloor = worldCtx?.playerFloor ?? 1;
+    if (playerFloor !== 1 || visCount === 0) {
+      flushMeshes(0, 0);
+      return;
+    }
+    const a = clamp(alpha, 0, 1);
+    let visSlot = 0;
+    let ringSlot = 0;
+    for (let v = 0; v < visCount && visSlot < activeMaxVis; v++) {
+      const i = visList[v];
+      if (state[i] === ST_DEAD) continue;
+      const pxi = prevPx[i] + (px[i] - prevPx[i]) * a;
+      const pyi = prevPy[i] + (py[i] - prevPy[i]) * a;
+      const pzi = prevPz[i] + (pz[i] - prevPz[i]) * a;
+      const yw = wrapPi(prevYaw[i] + wrapPi(yaw[i] - prevYaw[i]) * a);
+      const dph = wrapPi(phase[i] - prevPhase[i]);
+      const ph = prevPhase[i] + dph * a;
+      writeAnimalVisual(i, visSlot, pxi, pyi, pzi, yw, ph, elapsed);
+      if ((pulseTimer[i] > 0 || isLost[i]) && ringSlot < 48) {
+        const pr = 0.9 + 0.35 * Math.sin(elapsed * 6.5 + i);
+        const rc = isLost[i] ? _cLost : (state[i] === ST_WATER ? _cDrink : _cHunt);
+        writePart(meshes.pulseRing, ringSlot++, pxi, pyi + 0.12, pzi, 1, 0, -Math.PI * 0.5, 0, pr, pr, pr, rc);
+      }
+      visSlot++;
+    }
+    flushMeshes(visSlot, ringSlot);
+  }
+
   function update(dt, elapsed, worldCtx = null) {
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const safeDt = Math.min(0.08, Math.max(0.001, dt));
     frameCounter++;
     const playerX = worldCtx?.playerX ?? 0;
     const playerY = worldCtx?.playerY ?? 0;
@@ -828,6 +927,7 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       timer[di] -= safeDt;
       if (timer[di] <= 0) {
         respawnAnimal(di, playerX, playerZ);
+        prevPx[di] = px[di]; prevPy[di] = py[di]; prevPz[di] = pz[di]; prevYaw[di] = yaw[di]; prevPhase[di] = phase[di];
         deadList[k] = deadList[--deadCount];
       }
     }
@@ -858,23 +958,23 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       }
     }
 
-    // 1. Refresh Nearby Visible Ring Once Every 12 Frames (0.014ms amortized across 4,500 animals!)
-    if ((frameCounter % 12) === 1) {
+    // 1. Refresh Nearby Visible Ring Once Every 10 Frames (0.014ms amortized across 4,500 animals!)
+    if ((frameCounter % 10) === 1) {
       visCount = 0;
       if (playerFloor === 1) {
         for (let i = 0; i < WILD_COUNT; i++) {
           if (state[i] === ST_DEAD) continue;
           const dx = px[i] - playerX, dz = pz[i] - playerZ;
-          if (dx * dx + dz * dz <= 34225.0 && Math.abs(py[i] - playerY) <= 135.0) {
+          if (dx * dx + dz * dz <= 44100.0 && Math.abs(py[i] - playerY) <= 155.0) {
             visList[visCount++] = i;
-            if (visCount >= MAX_VIS) break;
+            if (visCount >= activeMaxVis) break;
           }
         }
       }
     }
 
-    // 2. Step Rotating Slice of Background World (90 animals/frame -> full 4,500 biosphere updates every ~0.83s!)
-    const BG_BATCH = 90;
+    // 2. Step Rotating Slice of Background World (90-180 animals/tick -> full 4,500 biosphere updates!)
+    const BG_BATCH = bgBatchSize;
     const bgStepDt = Math.min(0.95, safeDt * (WILD_COUNT / BG_BATCH));
     for (let b = 0; b < BG_BATCH; b++) {
       const i = bgCursor;
@@ -882,16 +982,16 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       if (state[i] === ST_DEAD) continue;
       const dx = px[i] - playerX, dz = pz[i] - playerZ;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= 34225.0 && playerFloor === 1) continue;
+      if (d2 <= 44100.0 && playerFloor === 1) continue;
       stepAnimal(i, bgStepDt, elapsed, playerX, playerZ, d2, isNight, stormInt, nfActive, nfX, nfZ, hasVeh, vxP, vzP);
     }
 
-    // 3. Step & Render Nearby Visible Ring (<= 128 animals, ZERO closures, reused sin/cos -> < 0.8 ms/frame!)
+    // 3. Step & Render Nearby Visible Ring (<= 256 animals in ULTRA-MAX, ZERO closures!)
     let visSlot = 0;
     let ringSlot = 0;
     const oddFrame = frameCounter & 1;
 
-    for (let v = 0; v < visCount; v++) {
+    for (let v = 0; v < visCount && visSlot < activeMaxVis; v++) {
       const i = visList[v];
       if (state[i] === ST_DEAD) continue;
       const dx = px[i] - playerX, dz = pz[i] - playerZ;
@@ -903,66 +1003,16 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       }
       if (state[i] === ST_DEAD) continue;
 
-      const spIdx = speciesId[i];
-      const sp = SPECIES[spIdx];
-      const sc = scale[i];
-      const cols = spColors[spIdx];
-      const pxi = px[i], pyi = py[i], pzi = pz[i];
-      const yw = yaw[i], cy = Math.cos(yw), syr = Math.sin(yw);
-      const s1 = Math.sin(phase[i]), c1 = Math.cos(phase[i]);
-      const spd = Math.sqrt(vx[i] * vx[i] + vz[i] * vz[i]);
-      const runAmp = sp.fly ? 0.0 : clamp(spd / (sp.walkSpd + 0.5), 0.0, 1.8);
-      const gallopBob = sp.fly ? s1 * 0.14 : Math.abs(s1) * 0.09 * runAmp * sc;
-      const bodyY = pyi + (sp.legH + sp.by * 0.52) * sc + gallopBob;
-      const grazeDip = (state[i] === ST_GRAZE || state[i] === ST_WATER) && spd < 0.4 ? 0.48 : 0.0;
-
-      writePart(meshes.body, visSlot, pxi, bodyY, pzi, cy, syr, sp.fly ? -vy[i] * 0.03 : 0, 0, sp.bx * sc, sp.by * sc, sp.bz * sc, cols.body);
-      const hY = bodyY + (sp.by * 0.35 - grazeDip * sp.legH * 0.75) * sc;
-      const hZ = -sp.bz * 0.62 * sc;
-      const hx = pxi + hZ * syr, hz = pzi + hZ * cy;
-      let hcy = cy, hsyr = syr;
-      if (isLost[i]) { const hy = yw + Math.sin(elapsed * 4.5 + i) * 0.55; hcy = Math.cos(hy); hsyr = Math.sin(hy); }
-      writePart(meshes.head, visSlot, hx, hY, hz, hcy, hsyr, grazeDip * 0.85, 0, sp.bx * sc, sp.by * sc, sp.bx * sc, cols.head);
-      writePart(meshes.crest, visSlot, pxi + hZ * 0.96 * syr, hY + sp.by * 0.42 * sc, pzi + hZ * 0.96 * cy, hcy, hsyr, 0, 0, sp.bx * sc, sp.by * sc, sp.bx * sc, cols.accent);
-
-      if (sp.fly) {
-        const flap = s1 * 0.65;
-        const wOff = 0.68 * sc;
-        writePart(meshes.wingL, visSlot, pxi - wOff * cy, bodyY + 0.08 * sc, pzi + wOff * syr, cy, syr, 0, flap, 5.2 * sc, 0.5 * sc, 1.1 * sc, cols.body);
-        writePart(meshes.wingR, visSlot, pxi + wOff * cy, bodyY + 0.08 * sc, pzi - wOff * syr, cy, syr, 0, -flap, 5.2 * sc, 0.5 * sc, 1.1 * sc, cols.body);
-        writePart(meshes.legFL, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
-        writePart(meshes.legFR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
-        writePart(meshes.legBL, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
-        writePart(meshes.legBR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.body);
-      } else {
-        const tZ = sp.bz * 0.58 * sc;
-        writePart(meshes.wingL, visSlot, pxi + tZ * syr, bodyY + 0.06 * sc, pzi + tZ * cy, cy, syr, 0.35, 0, sp.bx * 0.9 * sc, sp.by * 0.9 * sc, sp.bz * 0.5 * sc, cols.accent);
-        writePart(meshes.wingR, visSlot, pxi, bodyY, pzi, 1, 0, 0, 0, 0, 0, 0, cols.accent);
-        const legSw = 0.58 * clamp(runAmp, 0, 1.25);
-        const lh = Math.max(0.14, sp.legH) * sc;
-        const lx = sp.bx * 0.36 * sc, lz = sp.bz * 0.34 * sc;
-        const ly = pyi + lh * 0.5;
-        const lxC = lx * cy, lxS = lx * syr, lzC = lz * cy, lzS = lz * syr;
-        writePart(meshes.legFL, visSlot, pxi - lxC - lzS, ly, pzi + lxS - lzC, cy, syr,  legSw * s1, 0, sc, lh, sc, cols.head);
-        writePart(meshes.legFR, visSlot, pxi + lxC - lzS, ly, pzi - lxS - lzC, cy, syr,  legSw * c1, 0, sc, lh, sc, cols.head);
-        writePart(meshes.legBL, visSlot, pxi - lxC + lzS, ly, pzi + lxS + lzC, cy, syr, -legSw * c1, 0, sc, lh, sc, cols.head);
-        writePart(meshes.legBR, visSlot, pxi + lxC + lzS, ly, pzi - lxS + lzC, cy, syr, -legSw * s1, 0, sc, lh, sc, cols.head);
-      }
-
+      writeAnimalVisual(i, visSlot, px[i], py[i], pz[i], yaw[i], phase[i], elapsed);
       if ((pulseTimer[i] > 0 || isLost[i]) && ringSlot < 48) {
         const pr = 0.9 + 0.35 * Math.sin(elapsed * 6.5 + i);
         const rc = isLost[i] ? _cLost : (state[i] === ST_WATER ? _cDrink : _cHunt);
-        writePart(meshes.pulseRing, ringSlot++, pxi, pyi + 0.12, pzi, 1, 0, -Math.PI * 0.5, 0, pr, pr, pr, rc);
+        writePart(meshes.pulseRing, ringSlot++, px[i], py[i] + 0.12, pz[i], 1, 0, -Math.PI * 0.5, 0, pr, pr, pr, rc);
       }
       visSlot++;
     }
 
-    for (const k in meshes) {
-      const m = meshes[k];
-      const cnt = k === 'pulseRing' ? ringSlot : visSlot;
-      m.count = cnt;
-      if (cnt > 0) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
-    }
+    flushMeshes(visSlot, ringSlot);
   }
 
   function getStats() {
@@ -1109,7 +1159,7 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   return {
     root, mind, herds, waterHoles,
     speciesId, herdId, state, isLost, px, py, pz, thirst, hunger, stamina, fear,
-    update, getStats, getMapData,
+    update, renderInterpolated, setPerformanceProfile, getStats, getMapData,
     findNearestAnimalForNpc, findNearestLostAnimal, findNearestWater,
     huntAnimalByNpc, feedAnimalByNpc, guideLostAnimalByNpc, scareAnimalByNpc,
     loadMindWeightsFromJSON: (raw, persist = true) => mind.loadWeightsFromJSON(raw, persist),

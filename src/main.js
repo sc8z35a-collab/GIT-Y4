@@ -7,6 +7,7 @@ import { isDevLiteActive, installDevLiteKeyTrigger, wasBootedInDevLite } from '.
 const STORAGE_SENS_KEY = 'narrow50_cam_sens';
 const STORAGE_SM11S_KEY = 'narrow50_sm11s';
 const MAX_AI_WEIGHTS_BYTES = 32 * 1024 * 1024;
+const MAX_PARTNER_AETHER_BYTES = 260 * 1024 * 1024; // Up to 200M INT8 .aether binary (~206MB)
 
 const canvas3dEl = document.getElementById('canvas-3d');
 const webglErrorEl = document.getElementById('webgl-error');
@@ -23,6 +24,8 @@ const settingsSheet = document.getElementById('settings-sheet');
 const btnCloseSettings = document.getElementById('btn-close-settings');
 const inputSens = document.getElementById('input-sens');
 const sensValEl = document.getElementById('sens-val');
+const selectResolution = document.getElementById('select-resolution');
+const resMetaEl = document.getElementById('res-meta');
 const toggleSm11s = document.getElementById('toggle-sm11s');
 const selectWeather = document.getElementById('select-weather');
 const weatherMetaEl = document.getElementById('weather-meta');
@@ -60,6 +63,17 @@ const wildAiBadgeEl = document.getElementById('wild-ai-badge');
 const btnWildAiImport = document.getElementById('btn-wild-ai-import');
 const btnWildAiReset = document.getElementById('btn-wild-ai-reset');
 const inputWildAiWeights = document.getElementById('input-wild-ai-weights');
+const partnerAiMetaEl = document.getElementById('partner-ai-meta');
+const partnerAiBadgeEl = document.getElementById('partner-ai-badge');
+const btnPartnerAiImport = document.getElementById('btn-partner-ai-import');
+const btnPartnerAiReset = document.getElementById('btn-partner-ai-reset');
+const inputPartnerAiWeights = document.getElementById('input-partner-ai-weights');
+const g52jMetaEl = document.getElementById('g52j-meta');
+const g52jBadgeEl = document.getElementById('g52j-badge');
+const btnG52jOffer = document.getElementById('btn-g52j-offer');
+const btnG52jConnect = document.getElementById('btn-g52j-connect');
+const btnG52jDisconnect = document.getElementById('btn-g52j-disconnect');
+const inputG52jCode = document.getElementById('input-g52j-code');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -942,13 +956,21 @@ function renderTelemetry(t) {
     frag.append(badge);
   }
   const triK = Number.isFinite(t.triangles) ? `${(t.triangles / 1000).toFixed(1)}k` : '--';
+  const resTag = t.resolutionPreset || 'SD';
+  const interpSuffix = (t.frameInterp && !t.devLite)
+    ? ` 補間${t.interpRatio ?? 2}×(Sim${t.simHz ?? 25}Hz)`
+    : '';
   frag.append(
     makeTelemetrySpan('', t.fps ?? '--', 'fps'),
     makeTelemetrySpan('', t.frameMs ?? '--', 'ms'),
+    makeTelemetrySpan('', resTag, interpSuffix),
     makeTelemetrySpan('', `${t.scale ?? '--'}×`, t.surfaceSuper && !t.devLite ? ' SM1.1S' : ''),
     makeTelemetrySpan('DC', t.drawCalls ?? '--'),
     makeTelemetrySpan('T', triK),
   );
+  if (t.remoteAi && t.remoteAi.connected) {
+    frag.append(makeTelemetrySpan('g52j ', `${t.remoteAi.rttMs ?? 0}ms`));
+  }
   if (explorer && typeof explorer.getApexDriveTelemetry === 'function') {
     const at = explorer.getApexDriveTelemetry();
     if (at && at.active) {
@@ -1264,12 +1286,75 @@ function syncWildAiUi() {
   }
 }
 
+function syncResolutionUi() {
+  if (!explorer || typeof explorer.getResolutionPreset !== 'function') return;
+  const preset = explorer.getResolutionPreset();
+  if (selectResolution) selectResolution.value = preset;
+  if (resMetaEl) {
+    resMetaEl.textContent = preset === 'SD'
+      ? 'SD 540p ・ 補間ON (30FPS超最大AI)'
+      : (preset === 'FHD' ? 'FHD 1080p ・ 補間OFF' : 'HD 720p ・ 補間OFF');
+  }
+}
+
+function syncPartnerAiUi() {
+  if (!explorer || typeof explorer.getPartnerApexSummary !== 'function') return;
+  const sum = explorer.getPartnerApexSummary();
+  const meta = sum?.meta;
+  if (!meta) return;
+  const g52jOn = Boolean(explorer.getRemoteAiBridgeStatus?.()?.partnerOffloadActive);
+  if (partnerAiMetaEl) {
+    if (g52jOn) {
+      partnerAiMetaEl.textContent = `📱 g52jオフロード稼働中 ・ ${sum.stateJp || '同行'}`;
+    } else if (meta.loaded) {
+      const totM = ((meta.totalParams || 0) / 1e6).toFixed(1);
+      const actM = ((meta.activeParams || 0) / 1e6).toFixed(1);
+      partnerAiMetaEl.textContent = `${meta.tier || 'MoE'} (${totM}M総/${actM}M活性 ・ ${meta.inferMs || 0}ms/step Core#2)`;
+    } else {
+      partnerAiMetaEl.textContent = `内蔵軽量モデル（${sum.stateJp || '同行'}）— .aether読込で20M〜200M解放`;
+    }
+  }
+  if (partnerAiBadgeEl) {
+    partnerAiBadgeEl.textContent = g52jOn ? 'g52j MoE' : (meta.loaded ? (meta.tier || 'MoE') : 'MoE READY');
+    partnerAiBadgeEl.classList.toggle('custom', Boolean(meta.loaded || g52jOn));
+  }
+  if (btnPartnerAiReset) {
+    btnPartnerAiReset.classList.toggle('hidden', !meta.loaded);
+  }
+}
+
+function syncG52jUi(statusOverride = null) {
+  const st = statusOverride || (explorer?.getRemoteAiBridgeStatus ? explorer.getRemoteAiBridgeStatus() : null);
+  const on = Boolean(st && st.connected);
+  if (g52jMetaEl) {
+    if (on) {
+      const info = st.remoteNodeInfo || {};
+      const parts = [];
+      if (info.partnerLoaded) parts.push(`相棒${info.partnerLabel || info.partnerTier || 'MoE'}`);
+      if (info.crowdLoaded) parts.push(`群衆1M(${info.workers || info.crowdWorkers || 1}コア)`);
+      g52jMetaEl.textContent = `🟢 接続中 (RTT ${st.rttMs ?? 0}ms) ${parts.length ? '・ ' + parts.join(' + ') : '・ モデル待機中'}`;
+    } else {
+      g52jMetaEl.textContent = '未接続 — g52jで200M相棒 + 1M群衆NPCをLANオフロード';
+    }
+  }
+  if (g52jBadgeEl) {
+    g52jBadgeEl.textContent = on ? `ONLINE ${st.rttMs ?? 0}ms` : 'OFFLINE';
+    g52jBadgeEl.classList.toggle('custom', on);
+  }
+  if (btnG52jDisconnect) {
+    btnG52jDisconnect.classList.toggle('hidden', !on);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
+  syncResolutionUi();
   syncApexAiUi();
   syncNpcAiUi();
   syncAeroAiUi();
   syncWildAiUi();
+  syncPartnerAiUi();
+  syncG52jUi();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
@@ -1752,6 +1837,104 @@ if (btnWildAiReset) {
   });
 }
 
+if (selectResolution) {
+  selectResolution.addEventListener('change', () => {
+    if (!explorer || typeof explorer.setResolutionPreset !== 'function') return;
+    playUi('ui_toggle');
+    explorer.setResolutionPreset(selectResolution.value, true);
+    syncResolutionUi();
+  });
+}
+
+let partnerAiImporting = false;
+if (btnPartnerAiImport && inputPartnerAiWeights) {
+  btnPartnerAiImport.addEventListener('click', () => {
+    if (partnerAiImporting) return;
+    inputPartnerAiWeights.value = '';
+    inputPartnerAiWeights.click();
+  });
+  inputPartnerAiWeights.addEventListener('change', async () => {
+    const file = inputPartnerAiWeights.files && inputPartnerAiWeights.files[0];
+    if (!file || !explorer || partnerAiImporting) return;
+    if (file.size > MAX_PARTNER_AETHER_BYTES) {
+      showStatusToast(`相棒モデルファイルが大きすぎます（最大260MB）`, 'error');
+      return;
+    }
+    partnerAiImporting = true;
+    showStatusToast(`相棒AI「アイラ」読込中 (${(file.size / 1048576).toFixed(1)} MB)...`, 'info');
+    try {
+      const buf = await file.arrayBuffer();
+      await explorer.loadPartnerApexWeights(buf);
+      syncPartnerAiUi();
+    } catch (err) {
+      showStatusToast(`相棒AI読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      partnerAiImporting = false;
+    }
+  });
+}
+if (btnPartnerAiReset) {
+  btnPartnerAiReset.addEventListener('click', () => {
+    if (!explorer || typeof explorer.resetPartnerApexWeights !== 'function') return;
+    explorer.resetPartnerApexWeights();
+    syncPartnerAiUi();
+  });
+}
+document.querySelectorAll('.partner-cmd-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!explorer || typeof explorer.setPartnerCommandMode !== 'function') return;
+    playUi('ui_toggle');
+    explorer.setPartnerCommandMode(btn.getAttribute('data-pcmd') || 'FOLLOW');
+    syncPartnerAiUi();
+  });
+});
+
+if (btnG52jOffer) {
+  btnG52jOffer.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.createRemoteAiOfferCode !== 'function') return;
+    try {
+      showStatusToast('Offer接続コードを生成中...', 'info');
+      const code = await explorer.createRemoteAiOfferCode();
+      if (inputG52jCode) {
+        inputG52jCode.value = code;
+        inputG52jCode.focus();
+        inputG52jCode.select();
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { await navigator.clipboard.writeText(code); } catch { /* ignore */ }
+      }
+      showStatusToast('①Offerコードを発行＆コピーしました！g52jの「ノード画面」へ貼り付けてください', 'ok');
+    } catch (err) {
+      showStatusToast(`Offer生成エラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+if (btnG52jConnect) {
+  btnG52jConnect.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.applyRemoteAiAnswerCode !== 'function') return;
+    const raw = (inputG52jCode?.value || '').trim();
+    if (!raw) {
+      showStatusToast('g52j側で発行されたAnswerコードを貼り付けてください', 'warn');
+      return;
+    }
+    try {
+      await explorer.applyRemoteAiAnswerCode(raw);
+      syncG52jUi();
+      syncPartnerAiUi();
+    } catch (err) {
+      showStatusToast(`g52j接続エラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+if (btnG52jDisconnect) {
+  btnG52jDisconnect.addEventListener('click', () => {
+    if (!explorer || typeof explorer.disconnectRemoteAiBridge !== 'function') return;
+    explorer.disconnectRemoteAiBridge();
+    syncG52jUi();
+    syncPartnerAiUi();
+  });
+}
+
 if (btnDriveJetPerm) {
   btnDriveJetPerm.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2182,6 +2365,16 @@ async function bootExplorer() {
       onToggleMap: () => toggleMap(),
       onToggleTelemetry: () => togglePerf(),
       onToggleCommunityHub: () => toggleCommHub(),
+      onResolutionChange: () => {
+        syncResolutionUi();
+      },
+      onRemoteAiStatusChange: (st) => {
+        syncG52jUi(st);
+        syncPartnerAiUi();
+      },
+      onPartnerSpeech: (lineJp) => {
+        if (lineJp) showStatusToast(`✨ アイラ: 「${lineJp}」`, 'info');
+      },
       onTelemetry: (t) => {
         if (perfVisible) renderTelemetry(t);
         syncNpcSocialHud();
@@ -2207,6 +2400,10 @@ async function bootExplorer() {
 
   // ---- URL Parameters for Verification & Deep-Links ----
   if (explorer) {
+    const resParam = params.get('res');
+    if (resParam && typeof explorer.setResolutionPreset === 'function') {
+      explorer.setResolutionPreset(resParam, false);
+    }
     const sensParam = parseFiniteParam(params.get('sens'));
     if (sensParam !== null) applySensitivity(sensParam, false);
     if (params.get('sm11s') === '1' && !explorer.devLiteMode) applySm11s(true, false);
@@ -2505,6 +2702,14 @@ async function bootExplorer() {
       getState: () => explorer?.getNullFireState?.() ?? null,
       respawn: () => explorer?.respawnPlayer?.() ?? false,
     },
+    setResolutionPreset: (p) => explorer?.setResolutionPreset?.(p) ?? 'SD',
+    partner: {
+      getSummary: () => explorer?.getPartnerApexSummary?.() ?? null,
+      setMode: (m) => explorer?.setPartnerCommandMode?.(m) ?? null,
+    },
+    remoteAi: {
+      getStatus: () => explorer?.getRemoteAiBridgeStatus?.() ?? null,
+    },
   };
 }
 
@@ -2558,10 +2763,13 @@ function renderCommHub() {
   if (!data) return;
   const st = data.stats || {};
   const wl = data.wildlife || null;
+  const pt = data.partner || null;
+  const ra = data.remoteAi || null;
   if (commHubSubEl) {
     const chTxt = data.chauffeur ? ` ｜ 🤖NPC運転中: ${data.chauffeur.quirkJp} → ${data.chauffeur.destNameJp}` : '';
     const wlTxt = wl ? ` ｜ 🐾野生動物 ${wl.aliveAnimals}/${wl.totalAnimals}体` : '';
-    commHubSubEl.textContent = `全${st.totalNpcsWithHeroes || 300}体（冒険家${st.professions?.adventurer || 238}・農家${st.professions?.farmer || 30}・見守り${st.professions?.guardian || 29}）｜ 市場/店/宿${st.venuesCount || 66}拠点${wlTxt}${chTxt}`;
+    const ptTxt = pt ? ` ｜ ✨相棒${pt.nameJp}: ${pt.stateJp}` : '';
+    commHubSubEl.textContent = `全${st.totalNpcsWithHeroes || 300}体（冒険家${st.professions?.adventurer || 238}・農家${st.professions?.farmer || 30}・見守り${st.professions?.guardian || 29}）｜ 市場/店/宿${st.venuesCount || 66}拠点${wlTxt}${ptTxt}${chTxt}`;
   }
   if (commCivStatsEl) {
     commCivStatsEl.textContent = '';
@@ -2574,6 +2782,13 @@ function renderCommHub() {
       `🗣️ 噂拡散 ${st.totalRumorsShared || 0}件`,
       `👁️ 行動記憶 ${st.totalMemoriesRecorded || 0}件`,
     ];
+    if (pt) {
+      const tierTxt = pt.meta?.loaded ? `${pt.meta.tier}(${((pt.meta.totalParams || 0) / 1e6).toFixed(0)}M)` : '内蔵MoE';
+      chips.push(`✨ 相棒アイラ(${tierTxt}): ${pt.commandJp}・信頼${pt.trust}%`);
+    }
+    if (ra && ra.connected) {
+      chips.push(`📱 g52j AI計算ノード稼働中 (RTT ${ra.rttMs}ms)`);
+    }
     if (st.omni74) {
       const o74 = st.omni74;
       chips.push(

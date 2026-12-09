@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-NUbh8Mc1.js"></script>
+  <script type="module" crossorigin src="./assets/dev-U-tScFQU.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
   <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
@@ -81,6 +81,18 @@
             <strong id="sens-val" class="mono-val">1.0×</strong>
           </div>
           <input id="input-sens" class="setting-slider" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
+        </div>
+
+        <div class="setting-row setting-row-col">
+          <div class="setting-label-row">
+            <span>解像度・フレーム補間</span>
+            <small id="res-meta" class="mono-val">SD 540p ・ 補間ON</small>
+          </div>
+          <select id="select-resolution" class="setting-select" aria-label="解像度プリセット">
+            <option value="SD" selected>SD (540p) — フレーム補間 ON・30FPS超最大AI</option>
+            <option value="HD">HD (720p) — フレーム補間 OFF・ネイティブ</option>
+            <option value="FHD">FHD (1080p) — フレーム補間 OFF・高精細</option>
+          </select>
         </div>
 
         <label class="setting-row setting-toggle">
@@ -238,6 +250,45 @@
             <button id="btn-wild-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-wild-ai-weights" type="file" accept=".json,application/json" class="hidden" />
           </div>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>相棒AI アイラ (AETHER MoE 20M〜200M)</span>
+              <small id="partner-ai-meta">内蔵軽量モデル（専用Core#2 / g52jで20M〜200M稼働）</small>
+            </div>
+            <span id="partner-ai-badge" class="ai-badge">MoE READY</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-partner-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/AETHER_BUDDY_MoE_200M_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU 200M</a>
+            <button id="btn-partner-ai-import" class="setting-action-btn setting-action-accent" type="button">.aether読込</button>
+            <button id="btn-partner-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-partner-ai-weights" type="file" accept=".aether,.bin,application/octet-stream" class="hidden" />
+          </div>
+          <div class="setting-ai-btns" style="margin-top:6px;">
+            <button class="setting-action-btn partner-cmd-btn" data-pcmd="FOLLOW" type="button">🤝 同行</button>
+            <button class="setting-action-btn partner-cmd-btn" data-pcmd="SCOUT" type="button">🧭 偵察</button>
+            <button class="setting-action-btn partner-cmd-btn" data-pcmd="PROTECT" type="button">🛡️ 護衛</button>
+            <button class="setting-action-btn partner-cmd-btn" data-pcmd="CAMP" type="button">⛺ 待機</button>
+          </div>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>外部AIノード連携 (Motorola moto g52j 5G)</span>
+              <small id="g52j-meta">未接続 — g52jで200M相棒 + 1M群衆NPCをLANオフロード</small>
+            </div>
+            <span id="g52j-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="./ai-node.html" target="_blank" rel="noopener noreferrer">ノード画面</a>
+            <button id="btn-g52j-offer" class="setting-action-btn setting-action-accent" type="button">①コード発行</button>
+            <button id="btn-g52j-connect" class="setting-action-btn" type="button">②応答で接続</button>
+            <button id="btn-g52j-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <textarea id="input-g52j-code" rows="2" placeholder="①発行したOfferをg52jへコピー → g52jのAnswerをここに貼って②接続" style="width:100%;margin-top:6px;background:rgba(9,14,24,0.75);color:#cbd5e1;border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:6px 8px;font-size:11px;font-family:monospace;resize:none;box-sizing:border-box;"></textarea>
         </div>
 
         <div class="settings-actions">
