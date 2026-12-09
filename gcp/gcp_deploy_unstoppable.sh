@@ -8,18 +8,22 @@
 # デフォルト予算: BUDGET_JPY=6000 (為替161円/ドル＋ディスク/GCS安全マージン6%控除 -> 絶対に6,000円超過ゼロ!)
 #
 # MODES (すべて全体予算 6,000円 内で最大計算量を自動計算!):
-#   v6e-4  (推奨・最速 — 4×TPU v6e 3.67 PFLOPS / Flex $5.40/h -> 6h20m = 約5,506円! v6e-1換算 25.3時間分!)
-#   v6e-1  (じっくり1チップ — 1×TPU v6e 918 TFLOPS / Flex $1.35/h -> 25h50m = 約5,615円! 25.8チップ時間!)
-#   g4     (最新Blackwell 96GB GPU — 1×RTX PRO 6000 / Flex $2.27/h -> 15h20m = 約5,604円!)
+#   v5e-8  (即起動・推奨! — 8×TPU v5e 1.58 PFLOPS / GCE ct5lp-hightpu-8t / Flex $4.82/h -> 7h10m = 約5,561円! 57.3チップ時間!)
+#   v5e-4  (即起動・安定! — 4×TPU v5e 788 TFLOPS / GCE ct5lp-hightpu-4t / Flex $2.42/h -> 14h20m = 約5,585円! 57.3チップ時間!)
+#   v5e-1  (1チップ長時間 — 1×TPU v5e 197 TFLOPS / GCE ct5lp-hightpu-1t / Flex $0.62/h -> 56h30m = 約5,640円! 56.5チップ時間!)
+#   v6e-4  (クォータ承認済向け — 4×TPU v6e 3.67 PFLOPS / Flex $5.40/h -> 6h20m = 約5,506円! 25.3チップ時間!)
+#   v6e-1  (クォータ承認済向け — 1×TPU v6e 918 TFLOPS / Flex $1.35/h -> 25h50m = 約5,615円! 25.8チップ時間!)
+#   g4     (GPUクォータ承認済向け — 1×RTX PRO 6000 Blackwell 96GB / Flex $2.27/h -> 15h20m = 約5,604円!)
 #   g4-2x  (2×RTX PRO 6000 192GB / Flex $4.54/h -> 7h40m = 約5,604円!)
 #
-# 予算を変えたいときも1変数で自動再計算 (GCSから前回続きで自動再開!):
-#   BUDGET_JPY=12000 bash gcp/gcp_deploy_unstoppable.sh v6e-4
-#   BUDGET_JPY=43000 bash gcp/gcp_deploy_unstoppable.sh v6e-4   # $300無料枠フル活用!
+# オプション:
+#   PROVISIONING=ON_DEMAND bash gcp/gcp_deploy_unstoppable.sh v5e-8   # 待ち時間ゼロ即起動! (3h30m = 約5,421円・自動削除付)
+#   BUDGET_JPY=12000 bash gcp/gcp_deploy_unstoppable.sh v5e-8         # 予算額変更 (GCSから前回続きで自動再開!)
+#   DRY_RUN=1 bash gcp/gcp_deploy_unstoppable.sh v5e-8                # 課金ゼロで事前検算のみ
 # ==============================================================================
 set -euo pipefail
 
-MODE="${1:-v6e-4}"
+MODE="${1:-v5e-8}"
 BUDGET_JPY="${BUDGET_JPY:-6000}"
 USD_JPY="${USD_JPY:-161}"
 PROVISIONING="${PROVISIONING:-FLEX_START}"
@@ -33,41 +37,78 @@ fi
 BUCKET_NAME="${BUCKET_NAME:-${PROJECT_ID}-gity4-weights}"
 GCS_URI="gs://${BUCKET_NAME}/GIT_Y4_Trained_Weights"
 SCHEDULE_MODE="${SCHEDULE_MODE:-ROUND_ROBIN}"
-MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
 TRAIN_TARGETS="${TRAIN_TARGETS:-ALL_5}"
-BATCH_WORLDS="${BATCH_WORLDS:-512}"
-ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
 SLICE_SEC="${SLICE_SEC:-900}"  # 15-min slices so ALL 5 CPUs rotate evenly multiple times inside 6,000円!
+WAIT_DURATION="${WAIT_DURATION:-10m}"
 BOOTSTRAP_URL="https://raw.githubusercontent.com/sc8z35a-collab/GIT-Y4/main/gcp/gcp_vm_bootstrap.sh"
 
 # Exact hourly rate (USD/hr, Dec 2026 official GCP rates incl. tiny disk/storage overhead)
 case "$MODE" in
+  v5e-1)
+    CHIPS=1; MTYPE="ct5lp-hightpu-1t"
+    MODEL_SCALE="${MODEL_SCALE:-FULL_1024_E16}"
+    BATCH_WORLDS="${BATCH_WORLDS:-256}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-24}"
+    if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="0.62"; elif [ "$PROVISIONING" = "SPOT" ]; then RATE_USD="0.38"; else RATE_USD="1.22"; fi
+    ;;
+  v5e-4)
+    CHIPS=4; MTYPE="ct5lp-hightpu-4t"
+    MODEL_SCALE="${MODEL_SCALE:-FULL_1024_E16}"
+    BATCH_WORLDS="${BATCH_WORLDS:-256}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-24}"
+    if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="2.42"; elif [ "$PROVISIONING" = "SPOT" ]; then RATE_USD="1.46"; else RATE_USD="4.82"; fi
+    ;;
+  v5e-8)
+    CHIPS=8; MTYPE="ct5lp-hightpu-8t"
+    MODEL_SCALE="${MODEL_SCALE:-FULL_1024_E16}"
+    BATCH_WORLDS="${BATCH_WORLDS:-256}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-24}"
+    if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="4.82"; elif [ "$PROVISIONING" = "SPOT" ]; then RATE_USD="2.90"; else RATE_USD="9.62"; fi
+    ;;
   v6e-1)
     CHIPS=1
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="1.35"; else RATE_USD="2.70"; fi
     ;;
   v6e-4)
     CHIPS=4
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="5.40"; else RATE_USD="10.80"; fi
     ;;
   v6e-8)
     CHIPS=8
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="10.80"; else RATE_USD="21.60"; fi
     ;;
   g4)
     CHIPS=1; MTYPE="g4-standard-48"
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="2.27"; else RATE_USD="4.52"; fi
     ;;
   g4-2x)
     CHIPS=2; MTYPE="g4-standard-96"
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="4.54"; else RATE_USD="9.04"; fi
     ;;
   g4-4x)
     CHIPS=4; MTYPE="g4-standard-192"
+    MODEL_SCALE="${MODEL_SCALE:-MEGA_1024_E32}"
+    BATCH_WORLDS="${BATCH_WORLDS:-512}"
+    ROLLOUT_STEPS="${ROLLOUT_STEPS:-32}"
     if [ "$PROVISIONING" = "FLEX_START" ]; then RATE_USD="9.08"; else RATE_USD="18.08"; fi
     ;;
   *)
-    echo "❌ 未対応の MODE: $MODE (指定可能: v6e-4 | v6e-1 | v6e-8 | g4 | g4-2x | g4-4x)"
+    echo "❌ 未対応の MODE: $MODE (指定可能: v5e-8 | v5e-4 | v5e-1 | v6e-4 | v6e-1 | v6e-8 | g4 | g4-2x | g4-4x)"
     exit 1
     ;;
 esac
@@ -105,6 +146,7 @@ echo "==========================================================================
 echo "💰 GIT-Y4 全体予算 ${BUDGET_JPY}円 厳守・絶対停止ゼロ学習ランチャー"
 echo "  Project          : ${PROJECT_ID}"
 echo "  Mode             : ${MODE} (${PROVISIONING} · \$${RATE_USD}/h)"
+echo "  Scale / Batch    : ${MODEL_SCALE} (batch=${BATCH_WORLDS}/chip × rollout=${ROLLOUT_STEPS})"
 echo "  Hard Budget Cap  : ${MAX_RUN_DURATION} (推定 \$${EST_USD} ≈ 約${EST_JPY}円 / 予算上限 ${BUDGET_JPY}円)"
 echo "  Clean Flush Stop : ${MAX_TOTAL_WALL_SEC}s (GCP自動削除の3分前に全チェックポイントGCS保存)"
 echo "  Total Compute    : ${EQUIV_CHIP_HRS} チップ時間 (全5台均等ローテーション・15分刻み)"
@@ -114,6 +156,18 @@ echo "==========================================================================
 if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "🧪 DRY_RUN=1 のためGCPリソースは作成せず計算確認のみで終了しました。"
   exit 0
+fi
+
+# 0. Duplicate-Launch Safety Guard (prevents accidental double/triple billing while ignoring non-gity4 VMs like mc-hyper!)
+if [ "${ALLOW_MULTIPLE:-0}" != "1" ]; then
+  EXISTING_GITY4="$(gcloud compute instances list --project="$PROJECT_ID" --filter="name~'^gity4-' AND status:(PROVISIONING,STAGING,RUNNING,PENDING)" --format="value(name,zone.basename(),status)" 2>/dev/null || true)"
+  if [ -n "$EXISTING_GITY4" ]; then
+    echo "🛑 すでに起動中／準備中の GIT-Y4 学習VM が見つかったため二重課金防止で中断しました:"
+    echo "$EXISTING_GITY4"
+    echo "   ・確認: bash gcp/gcp_monitor_and_stop.sh status"
+    echo "   ・強制で複数台立てる場合のみ ALLOW_MULTIPLE=1 を付けて実行してください。"
+    exit 1
+  fi
 fi
 
 # 1. Enable required GCP APIs
@@ -139,6 +193,44 @@ trap 'rm -f "$STARTUP_WRAPPER"' EXIT
 META_COMMON="gity4-gcs-uri=${GCS_URI},gity4-targets=${TRAIN_TARGETS},gity4-hours-per-node=${HOURS_PER_NODE},gity4-schedule=${SCHEDULE_MODE},gity4-scale=${MODEL_SCALE},gity4-batch-worlds=${BATCH_WORLDS},gity4-rollout-steps=${ROLLOUT_STEPS},gity4-slice-sec=${SLICE_SEC},gity4-max-total-wall-sec=${MAX_TOTAL_WALL_SEC}"
 
 case "$MODE" in
+  v5e-1|v5e-4|v5e-8)
+    ZONE="${ZONE:-us-central1-a}"
+    VM_NAME="gity4-${MODE}-$(date +%m%d%H%M)"
+    echo "🔥 Cloud TPU v5e (${MTYPE}, Zone=${ZONE}, Provisioning=${PROVISIONING}, MaxRun=${MAX_RUN_DURATION}, 予算上限=${BUDGET_JPY}円) を起動中..."
+    EXTRA_FLAGS=(
+      --max-run-duration="$MAX_RUN_DURATION"
+      --instance-termination-action=DELETE
+    )
+    if [ "$PROVISIONING" = "FLEX_START" ]; then
+      EXTRA_FLAGS+=(
+        --provisioning-model=FLEX_START
+        --request-valid-for-duration="$WAIT_DURATION"
+        --reservation-affinity=none
+      )
+    elif [ "$PROVISIONING" = "SPOT" ]; then
+      EXTRA_FLAGS+=(--provisioning-model=SPOT)
+    fi
+
+    gcloud compute instances create "$VM_NAME" \
+      --project="$PROJECT_ID" \
+      --zone="$ZONE" \
+      --machine-type="$MTYPE" \
+      --maintenance-policy=TERMINATE \
+      --image-project=ubuntu-os-accelerator-images \
+      --image-family=ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e \
+      --boot-disk-size=120GB \
+      --scopes=cloud-platform \
+      "${EXTRA_FLAGS[@]}" \
+      --metadata="${META_COMMON},gity4-hw-kind=tpu" \
+      --metadata-from-file="startup-script=${STARTUP_WRAPPER}"
+
+    echo ""
+    echo "✅ Cloud TPU v5e VM (${VM_NAME}) 起動完了! (予算上限 ${BUDGET_JPY}円 / ${MAX_RUN_DURATION} で自動削除)"
+    echo "   ・進捗監視 (SSH不要): bash gcp/gcp_monitor_and_stop.sh status ${GCS_URI}"
+    echo "   ・起動ログ直確認    : gcloud compute ssh ${VM_NAME} --zone=${ZONE} --command='sudo tail -n 30 /var/log/gity4-bootstrap.log /var/log/gity4-trainer.log 2>/dev/null || true'"
+    echo "   ・安全停止＆完全削除: bash gcp/gcp_monitor_and_stop.sh stop-vm ${VM_NAME} ${ZONE}"
+    ;;
+
   v6e-1|v6e-4|v6e-8)
     ZONE="${ZONE:-asia-northeast1-b}"  # Official TPU v6e Flex-start zones: asia-northeast1-b, us-east5-a, us-south1-ai1b
     QR_ID="gity4-qr-${MODE}-$(date +%m%d%H%M)"
@@ -196,17 +288,18 @@ case "$MODE" in
     ZONE="${ZONE:-us-central1-a}"
     VM_NAME="gity4-${MODE}-$(date +%m%d%H%M)"
     echo "🔥 NVIDIA G4 Blackwell (${MTYPE}, Zone=${ZONE}, MaxRun=${MAX_RUN_DURATION}, 予算上限=${BUDGET_JPY}円) を起動中..."
-    EXTRA_FLAGS=()
+    EXTRA_FLAGS=(
+      --max-run-duration="$MAX_RUN_DURATION"
+      --instance-termination-action=DELETE
+    )
     if [ "$PROVISIONING" = "FLEX_START" ]; then
       EXTRA_FLAGS+=(
         --provisioning-model=FLEX_START
-        --max-run-duration="$MAX_RUN_DURATION"
-        --instance-termination-action=DELETE
-        --request-valid-for-duration=2h
+        --request-valid-for-duration="$WAIT_DURATION"
         --reservation-affinity=none
       )
     elif [ "$PROVISIONING" = "SPOT" ]; then
-      EXTRA_FLAGS+=(--provisioning-model=SPOT --instance-termination-action=STOP)
+      EXTRA_FLAGS+=(--provisioning-model=SPOT)
     fi
 
     gcloud compute instances create "$VM_NAME" \

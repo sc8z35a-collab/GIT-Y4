@@ -701,6 +701,12 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
     out_path = os.path.join(args.weights_dir, spec["file"])
     latest_path = out_path.replace(".g4w", "_latest.g4w")
 
+    def rep(tree, n_dev_local):
+        arr_t = jax.tree_util.tree_map(jnp.asarray, tree)
+        if n_dev_local > 1:
+            return jax.tree_util.tree_map(lambda a: jnp.broadcast_to(a, (n_dev_local,) + a.shape).copy(), arr_t)
+        return arr_t
+
     if node_id not in jax_cache:
         train_step, eval_arena, n_dev, per_dev_b = build_jax_node_engine(spec, cfg, args.batch_worlds, args.rollout_steps)
         loaded = None
@@ -712,31 +718,31 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
         if loaded is not None:
             print(f"  ♻️ [{spec['name']}] チェックポイント復元 (steps={nstate['totalSteps']}, Elo={nstate['elo']:.1f}, diff={nstate['diffLevel']:.2f})", flush=True)
 
-        def rep(tree):
-            arr_t = jax.tree_util.tree_map(jnp.asarray, tree)
-            if n_dev > 1:
-                return jax.tree_util.tree_map(lambda a: jnp.broadcast_to(a, (n_dev,) + a.shape).copy(), arr_t)
-            return arr_t
-
-        params = rep(init_np)
-        m_st = jax.tree_util.tree_map(jnp.zeros_like, params)
-        v_st = jax.tree_util.tree_map(jnp.zeros_like, params)
-        adv_p = rep(init_adv_params_np(5000 + node_id))
-        adv_m = jax.tree_util.tree_map(jnp.zeros_like, adv_p)
-        adv_v = jax.tree_util.tree_map(jnp.zeros_like, adv_p)
-        adv_ref_single = jax.tree_util.tree_map(jnp.asarray, init_adv_params_np(9000 + node_id))
-        adv_ref = rep(init_adv_params_np(9000 + node_id))
+        zero_np = jax.tree_util.tree_map(np.zeros_like, init_np)
+        adv_init = init_adv_params_np(5000 + node_id)
+        adv_zero = jax.tree_util.tree_map(np.zeros_like, adv_init)
+        adv_ref_np = init_adv_params_np(9000 + node_id)
 
         jax_cache[node_id] = {
             "train_step": train_step, "eval_arena": eval_arena, "n_dev": n_dev, "per_dev_b": per_dev_b,
-            "params": params, "m": m_st, "v": v_st, "last_good_params": params,
-            "adv_p": adv_p, "adv_m": adv_m, "adv_v": adv_v,
-            "adv_ref_single": adv_ref_single, "opp_pool": [adv_ref],
+            "host_params": init_np, "host_m": zero_np, "host_v": jax.tree_util.tree_map(np.zeros_like, init_np),
+            "host_adv_p": adv_init, "host_adv_m": adv_zero, "host_adv_v": jax.tree_util.tree_map(np.zeros_like, adv_init),
+            "host_adv_ref": adv_ref_np, "host_opp_pool": [adv_ref_np],
             "key": jax.random.PRNGKey(202600 + node_id + nstate["totalSteps"]),
         }
 
     ctx = jax_cache[node_id]
     n_dev = ctx["n_dev"]
+    # Upload ONLY the active node's tensors to TPU/GPU HBM for this slice (4x less peak HBM!)
+    params = rep(ctx["host_params"], n_dev)
+    m_st = rep(ctx["host_m"], n_dev)
+    v_st = rep(ctx["host_v"], n_dev)
+    last_good_params = params
+    adv_p = rep(ctx["host_adv_p"], n_dev)
+    adv_m = rep(ctx["host_adv_m"], n_dev)
+    adv_v = rep(ctx["host_adv_v"], n_dev)
+    adv_ref_single = jax.tree_util.tree_map(jnp.asarray, ctx["host_adv_ref"])
+    opp_pool = [rep(o, n_dev) for o in ctx["host_opp_pool"]]
 
     def get_single(tree):
         return jax.tree_util.tree_map(lambda a: a[0], tree) if n_dev > 1 else tree
@@ -745,7 +751,7 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
         s = dtype(val)
         return jnp.full((n_dev,), s, dtype=dtype) if n_dev > 1 else s
 
-    init_arena = float(ctx["eval_arena"](get_single(ctx["params"]), ctx["adv_ref_single"], jnp.float32(nstate["diffLevel"])))
+    init_arena = float(ctx["eval_arena"](get_single(params), adv_ref_single, jnp.float32(nstate["diffLevel"])))
     if nstate["bestArenaScore"] < -1e8:
         nstate["bestArenaScore"] = init_arena
 
@@ -767,11 +773,11 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
         ctx["key"], k_step = jax.random.split(ctx["key"])
         step_keys = jax.random.split(k_step, n_dev) if n_dev > 1 else k_step
 
-        use_league = (len(ctx["opp_pool"]) > 1) and ((gstep % 10) < 3)
-        opp_pick = ctx["opp_pool"][int(gstep) % len(ctx["opp_pool"])]
+        use_league = (len(opp_pool) > 1) and ((gstep % 10) < 3)
+        opp_pick = opp_pool[int(gstep) % len(opp_pool)]
 
         (p_n, m_n, v_n, ap_n, am_n, av_n, loss_j, skill_j, ret_j, bal_j) = ctx["train_step"](
-            ctx["params"], ctx["m"], ctx["v"], ctx["adv_p"], ctx["adv_m"], ctx["adv_v"], opp_pick,
+            params, m_st, v_st, adv_p, adv_m, adv_v, opp_pick,
             step_keys, broadcast_scalar(gstep + 1), broadcast_scalar(lr), broadcast_scalar(nstate["diffLevel"]),
             broadcast_scalar(use_league, jnp.bool_),
         )
@@ -781,35 +787,35 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
         # Self-Healing NaN/Inf Guard — rolls back & recovers automatically, NEVER crashes!
         if not (math.isfinite(loss_val) and math.isfinite(ret_val)):
             nstate["nanRecoveries"] = nstate.get("nanRecoveries", 0) + 1
-            ctx["params"] = ctx["last_good_params"]
-            ctx["m"] = jax.tree_util.tree_map(jnp.zeros_like, ctx["params"])
-            ctx["v"] = jax.tree_util.tree_map(jnp.zeros_like, ctx["params"])
+            params = last_good_params
+            m_st = jax.tree_util.tree_map(jnp.zeros_like, params)
+            v_st = jax.tree_util.tree_map(jnp.zeros_like, params)
             lr_damp = max(0.25, lr_damp * 0.6)
             print(f"  🩹 [{spec['name']}] NaN検知→自動ロールバック復旧 (#{nstate['nanRecoveries']}, lr_damp={lr_damp:.2f})", flush=True)
             continue
 
-        ctx["params"], ctx["m"], ctx["v"] = p_n, m_n, v_n
-        ctx["adv_p"], ctx["adv_m"], ctx["adv_v"] = ap_n, am_n, av_n
+        params, m_st, v_st = p_n, m_n, v_n
+        adv_p, adv_m, adv_v = ap_n, am_n, av_n
         last_ret = ret_val
         lr_damp = min(1.0, lr_damp * 1.01)
         step_local += 1
         nstate["totalSteps"] += 1
 
         if nstate["totalSteps"] % 50 == 0:
-            ctx["last_good_params"] = ctx["params"]
+            last_good_params = params
         if nstate["totalSteps"] % 150 == 0:
-            ctx["opp_pool"].append(ctx["adv_p"])
-            if len(ctx["opp_pool"]) > 12:
-                ctx["opp_pool"].pop(1)
+            opp_pool.append(adv_p)
+            if len(opp_pool) > 12:
+                opp_pool.pop(1)
 
         if step_local == 1 or step_local % 40 == 0 or step_local == steps_cap:
-            arena_now = float(ctx["eval_arena"](get_single(ctx["params"]), ctx["adv_ref_single"], jnp.float32(nstate["diffLevel"])))
+            arena_now = float(ctx["eval_arena"](get_single(params), adv_ref_single, jnp.float32(nstate["diffLevel"])))
             delta = arena_now - nstate["bestArenaScore"]
             tag = ""
             if delta > 0.0:
                 nstate["elo"] = round(nstate["elo"] + min(45.0, max(1.5, delta * 3.0)), 1)
                 nstate["bestArenaScore"] = arena_now
-                p_np = jax.tree_util.tree_map(np.asarray, get_single(ctx["params"]))
+                p_np = jax.tree_util.tree_map(np.asarray, get_single(params))
                 write_g4w_checkpoint(out_path, node_id, in_dim, out_dim, L_, E_TR, D_, H_, S_, p_np, nstate["totalSteps"], arena_now, max(0.001, -last_ret))
                 gcs_sync_up_file(out_path, args.gcs_uri)
                 tag = " 🏆NEW BEST!"
@@ -824,18 +830,28 @@ def run_jax_slice(spec: dict, nstate: dict, cfg: dict, args, slice_budget_sec: f
             )
 
         if time.perf_counter() - last_ckpt_t >= 300.0:
-            p_np = jax.tree_util.tree_map(np.asarray, get_single(ctx["params"]))
+            p_np = jax.tree_util.tree_map(np.asarray, get_single(params))
             write_g4w_checkpoint(latest_path, node_id, in_dim, out_dim, L_, E_TR, D_, H_, S_, p_np, nstate["totalSteps"], nstate["lastArenaScore"], max(0.001, -last_ret))
             gcs_sync_up_file(latest_path, args.gcs_uri)
             last_ckpt_t = time.perf_counter()
 
-    # Flush final / emergency checkpoint on slice completion OR SIGTERM!
+    # Offload active state back to Host RAM so next node gets 100% of TPU/GPU HBM!
     dt_wall = time.perf_counter() - t0
     nstate["elapsedSec"] = round(nstate["elapsedSec"] + dt_wall, 2)
     nstate["eloHistory"].append({"step": nstate["totalSteps"], "elo": nstate["elo"], "arena": round(nstate["bestArenaScore"], 2), "diff": nstate["diffLevel"]})
     if len(nstate["eloHistory"]) > 500:
         nstate["eloHistory"] = nstate["eloHistory"][-500:]
-    p_np = jax.tree_util.tree_map(np.asarray, get_single(ctx["params"]))
+    p_np = jax.tree_util.tree_map(np.asarray, get_single(params))
+    ctx["host_params"] = p_np
+    ctx["host_m"] = jax.tree_util.tree_map(np.asarray, get_single(m_st))
+    ctx["host_v"] = jax.tree_util.tree_map(np.asarray, get_single(v_st))
+    ctx["host_adv_p"] = jax.tree_util.tree_map(np.asarray, get_single(adv_p))
+    ctx["host_adv_m"] = jax.tree_util.tree_map(np.asarray, get_single(adv_m))
+    ctx["host_adv_v"] = jax.tree_util.tree_map(np.asarray, get_single(adv_v))
+    ctx["host_opp_pool"] = [jax.tree_util.tree_map(np.asarray, get_single(o)) for o in opp_pool]
+    del params, m_st, v_st, last_good_params, adv_p, adv_m, adv_v, adv_ref_single, opp_pool
+    import gc
+    gc.collect()
     write_g4w_checkpoint(latest_path, node_id, in_dim, out_dim, L_, E_TR, D_, H_, S_, p_np, nstate["totalSteps"], nstate["lastArenaScore"], max(0.001, -last_ret))
     gcs_sync_up_file(latest_path, args.gcs_uri)
     if not os.path.isfile(out_path):
