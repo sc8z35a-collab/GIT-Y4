@@ -2862,8 +2862,87 @@ async function bootExplorer() {
     if (savedSm11s === '1' && !devLiteBoot) applySm11s(true, false);
   } catch (_) {}
 
-  // ---- URL Parameters for Verification & Deep-Links ----
+  // ---- URL Parameters for Verification, Deep-Links & NVIDIA T4 Cloud GPU Rendering ----
   if (explorer) {
+    const cloudRenderParam = params.get('cloudRender');
+    if (cloudRenderParam === 't4' || cloudRenderParam === 'gpu') {
+      const sRes = parseInt(params.get('shadowRes') || '2048', 10) || 2048;
+      if (typeof explorer.enableCloudT4Ultra === 'function') {
+        explorer.enableCloudT4Ultra(sRes);
+      }
+      // Hide duplicate mobile touch sticks on the T4 video output (POCO F7 renders native touch controls!)
+      if (touchLayerEl) touchLayerEl.classList.add('hidden');
+      if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
+      if (params.get('zeroAi') === '0' && typeof explorer.setPocoZeroAiMode === 'function') {
+        explorer.setPocoZeroAiMode(false, false);
+      } else if (params.get('zeroAi') === '1' && typeof explorer.setPocoZeroAiMode === 'function') {
+        explorer.setPocoZeroAiMode(true, false);
+      }
+      const cUrls = {
+        cpu1: params.get('cpu1') || '',
+        cpu2: params.get('cpu2') || '',
+        cpu3: params.get('cpu3') || '',
+        cpu4: params.get('cpu4') || '',
+      };
+      if ((cUrls.cpu1 || cUrls.cpu2 || cUrls.cpu3 || cUrls.cpu4) && typeof explorer.connectAll4ColabNodes === 'function') {
+        explorer.connectAll4ColabNodes(cUrls).then(() => syncAllSettingsUi()).catch(() => {});
+      }
+    }
+
+    // Ultra-Low-Latency Direct Input & Telemetry Bridge for NVIDIA T4 Cloud Render Streaming Server
+    window.__CLOUD_INPUT__ = {
+      setMove(vx, vz, sprint = false) {
+        if (!explorer) return;
+        explorer.virtualMove.x = Math.max(-1, Math.min(1, Number(vx) || 0));
+        explorer.virtualMove.z = Math.max(-1, Math.min(1, Number(vz) || 0));
+        explorer.virtualMove.sprint = Boolean(sprint);
+      },
+      addLook(dx, dy) {
+        if (explorer?.applyCloudLookDelta) explorer.applyCloudLookDelta(dx, dy);
+      },
+      keyEvent(isDown, code) {
+        if (!explorer || !code) return;
+        if (isDown) explorer.keys.add(String(code));
+        else explorer.keys.delete(String(code));
+      },
+      action(name, arg = null) {
+        if (!explorer) return null;
+        switch (name) {
+          case 'interact': return explorer.interactAimed?.();
+          case 'jump': return explorer.triggerJump?.() ?? (explorer.keys.add('Space'), setTimeout(() => explorer.keys.delete('Space'), 120));
+          case 'crouch': return explorer.toggleCrouch?.();
+          case 'map': return toggleMap();
+          case 'commHub': return toggleCommHub();
+          case 'driveExit': return explorer.exitVehicle?.();
+          case 'autopilot': return explorer.toggleVehicleAutopilot?.();
+          case 'jetPerm': return applyJetFlight(!(explorer.isJetFlightPermitted?.()), false);
+          case 'nullForce': return explorer.summonNullForce?.();
+          case 'storm': return applyStorm(!(explorer.terreno?.storm?.enabled), false);
+          case 'partnerMode': return explorer.setPartnerCommandMode?.(String(arg || 'FOLLOW'));
+          case 'partnerChat': return explorer.sendPartnerChat?.(String(arg || ''));
+          case 'setZeroAi': return explorer.setPocoZeroAiMode?.(Boolean(arg), false);
+          case 'connectCluster4': return explorer.connectAll4ColabNodes?.(arg || {});
+          default: return null;
+        }
+      },
+      getHudSnapshot() {
+        if (!explorer) return null;
+        const tel = explorer.adaptive?.getTelemetry ? explorer.adaptive.getTelemetry() : {};
+        return {
+          fps: tel.fps || 0,
+          frameMs: tel.frameMs || '0',
+          drawCalls: tel.drawCalls || 0,
+          triangles: tel.triangles || 0,
+          renderer: explorer.getWebGLRendererName ? explorer.getWebGLRendererName() : 'WebGL',
+          driving: explorer.drivingVehicle || null,
+          partner: explorer.getPartnerApexSummary ? explorer.getPartnerApexSummary() : null,
+          cluster4: explorer.getCluster4Status ? explorer.getCluster4Status() : null,
+          nullFire: explorer.getNullFireState ? explorer.getNullFireState() : null,
+          aimPrompt: explorer._cachedAim?.prompt || '',
+        };
+      },
+    };
+
     const resParam = params.get('res');
     if (resParam && typeof explorer.setResolutionPreset === 'function') {
       explorer.setResolutionPreset(resParam, false);

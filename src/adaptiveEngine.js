@@ -373,8 +373,21 @@ export class AdaptiveMobileEngine {
     return next;
   }
 
+  setCloudUltraMode(enabled) {
+    this.cloudUltraMode = Boolean(enabled);
+    if (this.cloudUltraMode) {
+      this.resolutionPreset = 'FHD';
+      this.surfaceSuper = true;
+      if (this.postfx && this.postfx.setSurfaceSuper) this.postfx.setSurfaceSuper(true);
+    }
+    this._appliedPR = -1;
+    this._applyPixelRatio();
+    this.markShadowsDirty(true);
+    return this.cloudUltraMode;
+  }
+
   isFrameInterpActive() {
-    return this.resolutionPreset === 'SD' && !this.devLite;
+    return !this.cloudUltraMode && this.resolutionPreset === 'SD' && !this.devLite;
   }
 
   onViewportResize() {
@@ -391,6 +404,7 @@ export class AdaptiveMobileEngine {
   }
 
   _computePresetPixelRatio() {
+    if (this.cloudUltraMode) return 1.0;
     const dom = this.renderer?.domElement;
     const cssW = Math.max(1, dom?.clientWidth || window.innerWidth || 960);
     const cssH = Math.max(1, dom?.clientHeight || window.innerHeight || 540);
@@ -406,6 +420,8 @@ export class AdaptiveMobileEngine {
     let targetPR;
     if (this.devLite) {
       targetPR = DEV_LITE_PIXEL_RATIO;
+    } else if (this.cloudUltraMode) {
+      targetPR = 1.0;
     } else {
       const presetPR = this._computePresetPixelRatio();
       if (this.resolutionPreset === 'SD') {
@@ -659,9 +675,10 @@ export class AdaptiveMobileEngine {
       this.shadowDirtyPending = true;
     }
 
-    // STRICT 10-FRAME SHADOW MAP CADENCE (シャドウマップ更新は10フレームに1回!)
+    // STRICT 10-FRAME SHADOW MAP CADENCE on Mobile (or EVERY-FRAME 60Hz on NVIDIA T4 Cloud GPU!)
     this.shadowFrameCounter++;
-    if (this.shadowFrameCounter === 1 || (this.shadowFrameCounter % SHADOW_CADENCE_FRAMES) === 0) {
+    const shadowCadence = this.cloudUltraMode ? 1 : SHADOW_CADENCE_FRAMES;
+    if (this.shadowFrameCounter === 1 || (this.shadowFrameCounter % shadowCadence) === 0) {
       if (this.shadowDirtyPending && this.renderer.shadowMap.enabled) {
         this.renderer.shadowMap.needsUpdate = true;
         this.shadowDirtyPending = false;

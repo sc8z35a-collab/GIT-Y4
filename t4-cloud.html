@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>NVIDIA T4 Cloud GPU 受信クライアント — POCO F7 Zero-GPU Mode</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #040812; color: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      touch-action: none;
+    }
+    #stream-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: contain; background: #020610; display: block;
+    }
+    #connect-overlay {
+      position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 25%, rgba(14, 116, 144, 0.35), rgba(2, 6, 18, 0.96));
+      padding: 16px; overflow-y: auto;
+    }
+    #connect-overlay.hidden { display: none; }
+    .card {
+      width: 100%; max-width: 460px; background: rgba(11, 18, 34, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 18px;
+      padding: 18px 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    h1 { margin: 0 0 6px; font-size: 18px; color: #38bdf8; }
+    .sub { margin: 0 0 14px; font-size: 12px; color: #94a3b8; line-height: 1.45; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .pill {
+      font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      background: rgba(14, 165, 233, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    label { display: block; font-size: 11.5px; color: #cbd5e1; margin: 10px 0 4px; font-weight: 600; }
+    input[type="text"], select {
+      width: 100%; background: rgba(2, 8, 22, 0.92); color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 10px;
+      padding: 10px 11px; font-size: 12.5px; font-family: monospace; user-select: text;
+    }
+    .btn-row { display: flex; gap: 8px; margin-top: 14px; }
+    button, a.btn {
+      flex: 1; text-align: center; text-decoration: none; border: none; border-radius: 10px;
+      padding: 11px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; }
+    .btn-colab { background: rgba(245, 158, 11, 0.22); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.45); }
+    .btn-ghost { background: rgba(30, 41, 59, 0.85); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.28); }
+    .status-log { margin-top: 10px; font-size: 11.5px; color: #fde68a; min-height: 18px; }
+
+    /* Live Stream HUD */
+    #hud-bar {
+      position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 20;
+      display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; white-space: nowrap;
+      background: rgba(6, 12, 24, 0.72); backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 999px;
+      padding: 4px 12px; font-size: 11px; color: #e2e8f0;
+    }
+    #hud-bar.hidden { display: none; }
+    .hud-tag { color: #38bdf8; font-weight: 700; }
+    .hud-mini-btn {
+      background: rgba(30, 41, 59, 0.9); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 999px; padding: 3px 9px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex: none;
+    }
+
+    /* Touch Layer */
+    #touch-ui { position: fixed; inset: 0; z-index: 15; pointer-events: none; }
+    #touch-ui.hidden { display: none; }
+    #zone-move { position: fixed; left: 0; top: 44px; bottom: 0; width: 42%; pointer-events: auto; }
+    #zone-look { position: fixed; right: 0; top: 44px; bottom: 0; width: 58%; pointer-events: auto; }
+    #stick-base {
+      position: fixed; width: 108px; height: 108px; border-radius: 50%;
+      border: 2px solid rgba(56, 189, 248, 0.45); background: rgba(6, 12, 24, 0.32);
+      display: none; pointer-events: none; transform: translate(-50%, -50%);
+    }
+    #stick-knob {
+      position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; border-radius: 50%;
+      background: rgba(56, 189, 248, 0.72); transform: translate(-50%, -50%);
+    }
+    .action-dock {
+      position: fixed; right: 12px; bottom: 16px; z-index: 22; pointer-events: auto;
+      display: grid; grid-template-columns: repeat(3, 56px); gap: 7px;
+    }
+    .act-btn {
+      height: 44px; border-radius: 12px; background: rgba(10, 18, 34, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.38); color: #f8fafc;
+      font-size: 11px; font-weight: 700; cursor: pointer; backdrop-filter: blur(6px);
+    }
+    .act-btn.accent { border-color: rgba(56, 189, 248, 0.7); background: rgba(2, 132, 199, 0.52); }
+    #aim-pill {
+      position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%); z-index: 21;
+      background: rgba(8, 15, 30, 0.78); border: 1px solid rgba(56, 189, 248, 0.55);
+      border-radius: 999px; padding: 5px 14px; font-size: 12px; font-weight: 700; color: #bae6fd;
+      pointer-events: auto; cursor: pointer;
+    }
+    #aim-pill.hidden { display: none; }
+    #chat-dock {
+      position: fixed; left: 10px; bottom: 14px; z-index: 22; pointer-events: auto;
+      display: flex; gap: 5px; width: 220px;
+    }
+    #chat-dock input {
+      padding: 6px 8px; font-size: 11px; border-radius: 8px; flex: 1; min-width: 0;
+      background: rgba(10, 16, 32, 0.8); color: #f8fafc; border: 1px solid rgba(192, 132, 252, 0.45);
+      font-family: system-ui, sans-serif;
+    }
+    #chat-dock button {
+      flex: none; padding: 6px 10px; font-size: 11px; border-radius: 8px;
+      background: rgba(147, 51, 234, 0.85); color: #fff;
+    }
+    #drawer {
+      position: fixed; right: 10px; top: 46px; z-index: 35; width: min(330px, 92vw);
+      background: rgba(9, 15, 29, 0.94); border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 14px; padding: 12px; font-size: 11.5px; max-height: 82vh; overflow-y: auto;
+    }
+    #drawer.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="stream-canvas"></canvas>
+
+  <div id="hud-bar" class="hidden">
+    <span class="hud-tag">🎮 T4 GPU</span>
+    <span id="hud-codec">--</span>
+    <span id="hud-fps">-- fps</span>
+    <span id="hud-rtt">-- ms</span>
+    <span style="color:#34d399;font-weight:700;">POCO GPU:0%</span>
+    <button id="btn-drawer" class="hud-mini-btn" type="button">⚙️</button>
+    <button id="btn-fs" class="hud-mini-btn" type="button">⛶</button>
+    <button id="btn-disc" class="hud-mini-btn" type="button" style="color:#fca5a5;">切断</button>
+  </div>
+
+  <div id="drawer" class="hidden">
+    <strong style="color:#38bdf8;">🎮 T4 クラウド画質 ＆ 4台CPU直結設定</strong>
+    <div id="drawer-gpu-name" style="color:#94a3b8;font-size:10.5px;margin:4px 0 8px;">GPU: --</div>
+    <label>映像品質 (JPEGフォールバック時 / ビットレート)</label>
+    <select id="sel-qual">
+      <option value="85">高画質 (Q85 / 8Mbps)</option>
+      <option value="72" selected>標準バランス (Q72 / 5Mbps)</option>
+      <option value="55">超低遅延モバイル (Q55 / 3Mbps)</option>
+    </select>
+    <label>T4内から 4台 Colab Pro CPU へGoogleデータセンター直結 (任意)</label>
+    <input id="d-cpu1" type="text" placeholder="CPU #1 (相棒GOD) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
+    <input id="d-cpu2" type="text" placeholder="CPU #2 (市民1500) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
+    <input id="d-cpu3" type="text" placeholder="CPU #3 (動物6000) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
+    <input id="d-cpu4" type="text" placeholder="CPU #4 (乗物/飛行) wss://..." style="margin-bottom:6px;padding:6px;font-size:10.5px;" />
+    <div class="btn-row" style="margin-top:6px;">
+      <button id="btn-push-4cpu" class="btn-primary" type="button" style="padding:7px;font-size:11.5px;">⚡ T4へ4CPU直結</button>
+      <button id="btn-t4-local-ai" class="btn-ghost" type="button" style="padding:7px;font-size:11.5px;">T4単体AI ON</button>
+    </div>
+    <div class="btn-row" style="margin-top:8px;">
+      <button class="btn-ghost pcmd" data-mode="FOLLOW" type="button" style="padding:6px;font-size:10.5px;">🤝同行</button>
+      <button class="btn-ghost pcmd" data-mode="SCOUT" type="button" style="padding:6px;font-size:10.5px;">🧭偵察</button>
+      <button class="btn-ghost pcmd" data-mode="PROTECT" type="button" style="padding:6px;font-size:10.5px;">🛡️護衛</button>
+      <button class="btn-ghost pcmd" data-mode="CAMP" type="button" style="padding:6px;font-size:10.5px;">⛺待機</button>
+    </div>
+  </div>
+
+  <div id="touch-ui" class="hidden">
+    <div id="zone-move"></div>
+    <div id="zone-look"></div>
+    <div id="stick-base"><div id="stick-knob"></div></div>
+    <div id="aim-pill" class="hidden">調べる</div>
+    <div id="chat-dock">
+      <input id="chat-input" type="text" placeholder="💬 アイラに話す..." />
+      <button id="chat-send" type="button">送信</button>
+    </div>
+    <div class="action-dock">
+      <button class="act-btn accent" data-act="interact" type="button">調べる</button>
+      <button class="act-btn" data-act="jump" type="button">JUMP</button>
+      <button class="act-btn" data-act="crouch" type="button">しゃがむ</button>
+      <button class="act-btn" data-act="map" type="button">MAP</button>
+      <button class="act-btn" data-act="autopilot" type="button">自動運転</button>
+      <button class="act-btn" data-act="driveExit" type="button">降車</button>
+      <button class="act-btn" data-act="jetPerm" type="button">JET</button>
+      <button class="act-btn" data-act="nullForce" type="button">N-Force</button>
+      <button class="act-btn" data-act="commHub" type="button">界隈</button>
+    </div>
+  </div>
+
+  <div id="connect-overlay">
+    <div class="card">
+      <h1>🎮 NVIDIA Tesla T4 (16GB) クラウド描画</h1>
+      <p class="sub">
+        3D描画・シャドウ(4096px)・霧・ライティングのすべてを Google Colab Pro の <strong>NVIDIA T4 GPU</strong> で処理し、映像だけを POCO F7 へリアルタイム配信します。<strong>POCO側の3D GPU負荷＆AI負荷はどちらも完全ゼロ</strong>です。
+      </p>
+      <div class="pill-row">
+        <span class="pill">NVIDIA T4 16GB GDDR6</span>
+        <span class="pill">H.264 NVENC + JPEG自動切替</span>
+        <span class="pill">POCO GPU/AI 0%</span>
+        <span class="pill">4台CPU直結対応</span>
+      </div>
+      <label for="t4-url">Colab T4 ノードの公開 URL (`wss://xxxx.trycloudflare.com`)</label>
+      <input id="t4-url" type="text" placeholder="wss://xxxx.trycloudflare.com" />
+      <div class="btn-row">
+        <a class="btn btn-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_T4_GPU_CLOUD_RENDER_Node.ipynb" target="_blank" rel="noopener noreferrer">🚀 Colab T4 起動</a>
+        <button id="btn-connect" class="btn-primary" type="button">⚡ T4へ接続してプレイ</button>
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <a class="btn btn-ghost" href="./index.html">← 通常3Dモードへ戻る</a>
+      </div>
+      <div id="status-log" class="status-log"></div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const STORAGE_URL = 'terreno_colab_t4_gpu_ws_url_v1';
+    const PKT_VIDEO_H264 = 61;
+    const PKT_VIDEO_JPEG = 62;
+    const PKT_IN_MOVE = 71;
+    const PKT_IN_LOOK = 72;
+
+    const canvas = document.getElementById('stream-canvas');
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const overlay = document.getElementById('connect-overlay');
+    const hudBar = document.getElementById('hud-bar');
+    const touchUi = document.getElementById('touch-ui');
+    const drawer = document.getElementById('drawer');
+    const urlInput = document.getElementById('t4-url');
+    const statusLog = document.getElementById('status-log');
+    const hudCodec = document.getElementById('hud-codec');
+    const hudFps = document.getElementById('hud-fps');
+    const hudRtt = document.getElementById('hud-rtt');
+    const aimPill = document.getElementById('aim-pill');
+    const drawerGpuName = document.getElementById('drawer-gpu-name');
+
+    try { urlInput.value = localStorage.getItem(STORAGE_URL) || ''; } catch (_) {}
+
+    let ws = null;
+    let videoDecoder = null;
+    let h264Configured = false;
+    let jpegBusy = false;
+    let pendingJpeg = null;
+    let framesThisSec = 0;
+    let lastFpsAt = performance.now();
+    let pingSentAt = 0;
+    let rttMs = 0;
+    let activeCodec = '--';
+
+    function normalizeWs(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      if (s.startsWith('https://')) s = 'wss://' + s.slice(8);
+      else if (s.startsWith('http://')) s = 'ws://' + s.slice(7);
+      else if (!s.startsWith('wss://') && !s.startsWith('ws://')) s = 'wss://' + s;
+      return s;
+    }
+
+    function sendJson(obj) {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    }
+
+    const moveBuf = new ArrayBuffer(16);
+    const moveDv = new DataView(moveBuf);
+    function sendMove(vx, vz, sprint) {
+      if (!ws || ws.readyState !== 1) return;
+      moveDv.setInt32(0, PKT_IN_MOVE, true);
+      moveDv.setFloat32(4, vx, true);
+      moveDv.setFloat32(8, vz, true);
+      moveDv.setFloat32(12, sprint ? 1.0 : 0.0, true);
+      ws.send(moveBuf);
+    }
+
+    const lookBuf = new ArrayBuffer(12);
+    const lookDv = new DataView(lookBuf);
+    function sendLook(dx, dy) {
+      if (!ws || ws.readyState !== 1) return;
+      lookDv.setInt32(0, PKT_IN_LOOK, true);
+      lookDv.setFloat32(4, dx, true);
+      lookDv.setFloat32(8, dy, true);
+      ws.send(lookBuf);
+    }
+
+    function ensureH264Decoder(w, h) {
+      if (typeof VideoDecoder === 'undefined') return false;
+      if (videoDecoder && h264Configured) return true;
+      try {
+        if (videoDecoder) { try { videoDecoder.close(); } catch (_) {} }
+        videoDecoder = new VideoDecoder({
+          output(frame) {
+            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+              canvas.width = frame.displayWidth;
+              canvas.height = frame.displayHeight;
+            }
+            ctx.drawImage(frame, 0, 0);
+            frame.close();
+            framesThisSec++;
+          },
+          error() {
+            h264Configured = false;
+            sendJson({ type: 'FALLBACK_JPEG' });
+          },
+        });
+        videoDecoder.configure({
+          codec: 'avc1.42E028',
+          codedWidth: w || 1280,
+          codedHeight: h || 720,
+          hardwareAcceleration: 'prefer-hardware',
+          optimizeForLatency: true,
+        });
+        h264Configured = true;
+        return true;
+      } catch (_) {
+        h264Configured = false;
+        return false;
+      }
+    }
+
+    async function decodeJpegFrame(bytes) {
+      if (jpegBusy) { pendingJpeg = bytes; return; }
+      jpegBusy = true;
+      try {
+        const blob = new Blob([bytes], { type: 'image/jpeg' });
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+        framesThisSec++;
+      } catch (_) {}
+      jpegBusy = false;
+      if (pendingJpeg) {
+        const next = pendingJpeg;
+        pendingJpeg = null;
+        decodeJpegFrame(next);
+      }
+    }
+
+    setInterval(() => {
+      const now = performance.now();
+      const dt = (now - lastFpsAt) / 1000;
+      if (dt >= 0.8) {
+        hudFps.textContent = `${Math.round(framesThisSec / dt)} fps`;
+        hudCodec.textContent = activeCodec;
+        framesThisSec = 0;
+        lastFpsAt = now;
+      }
+      if (ws && ws.readyState === 1) {
+        pingSentAt = performance.now();
+        sendJson({ type: 'PING', t: pingSentAt });
+      }
+    }, 1000);
+
+    function connect(rawUrl) {
+      const wsUrl = normalizeWs(rawUrl);
+      if (!wsUrl) { statusLog.textContent = 'wss:// URL を入力してください'; return; }
+      try { localStorage.setItem(STORAGE_URL, wsUrl); } catch (_) {}
+      statusLog.textContent = '🎮 NVIDIA T4 GPU ノードへ接続中...';
+      if (ws) { try { ws.close(); } catch (_) {} }
+      const sock = new WebSocket(wsUrl);
+      sock.binaryType = 'arraybuffer';
+      ws = sock;
+
+      sock.onopen = () => {
+        statusLog.textContent = '🟢 T4 接続完了！映像受信開始...';
+        overlay.classList.add('hidden');
+        hudBar.classList.remove('hidden');
+        touchUi.classList.remove('hidden');
+        sendJson({
+          type: 'CLIENT_HELLO',
+          webCodecs: typeof VideoDecoder !== 'undefined',
+          viewportW: window.innerWidth,
+          viewportH: window.innerHeight,
+        });
+      };
+      sock.onerror = () => {
+        statusLog.textContent = '❌ 接続エラー：Colab T4 セルが稼働中か、URLを確認してください';
+      };
+      sock.onclose = () => {
+        overlay.classList.remove('hidden');
+        hudBar.classList.add('hidden');
+        touchUi.classList.add('hidden');
+        drawer.classList.add('hidden');
+        statusLog.textContent = '🔌 T4 ノードから切断されました';
+      };
+      sock.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'PONG' && pingSentAt > 0) {
+              rttMs = Math.round(performance.now() - pingSentAt);
+              hudRtt.textContent = `${rttMs}ms`;
+            } else if (msg.type === 'T4_INFO') {
+              activeCodec = msg.codec || 'T4';
+              hudCodec.textContent = activeCodec;
+              drawerGpuName.textContent = `GPU: ${msg.gpuName || 'NVIDIA Tesla T4'} (${msg.width}×${msg.height}) | WebGL: ${msg.webglRenderer || '--'}`;
+            } else if (msg.type === 'HUD_SNAPSHOT') {
+              if (msg.aimPrompt) {
+                aimPill.textContent = msg.aimPrompt;
+                aimPill.classList.remove('hidden');
+              } else {
+                aimPill.classList.add('hidden');
+              }
+            }
+          } catch (_) {}
+          return;
+        }
+        const buf = ev.data;
+        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 12) return;
+        const dv = new DataView(buf);
+        const pt = dv.getInt32(0, true);
+        if (pt === PKT_VIDEO_H264) {
+          activeCodec = 'H.264 NVENC';
+          const isKey = dv.getInt32(4, true) === 1;
+          const tsUs = dv.getInt32(8, true) * 1000;
+          const w = dv.getUint16(12, true);
+          const h = dv.getUint16(14, true);
+          if (ensureH264Decoder(w, h) && (isKey || videoDecoder.decodeQueueSize < 4)) {
+            try {
+              videoDecoder.decode(new EncodedVideoChunk({
+                type: isKey ? 'key' : 'delta',
+                timestamp: tsUs,
+                data: new Uint8Array(buf, 16),
+              }));
+            } catch (_) {
+              sendJson({ type: 'FALLBACK_JPEG' });
+            }
+          }
+        } else if (pt === PKT_VIDEO_JPEG) {
+          activeCodec = 'T4 JPEG';
+          decodeJpegFrame(new Uint8Array(buf, 8));
+        }
+      };
+    }
+
+    document.getElementById('btn-connect').addEventListener('click', () => connect(urlInput.value));
+    document.getElementById('btn-disc').addEventListener('click', () => { if (ws) ws.close(); });
+    document.getElementById('btn-drawer').addEventListener('click', () => drawer.classList.toggle('hidden'));
+    document.getElementById('btn-fs').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
+    });
+    document.getElementById('sel-qual').addEventListener('change', (e) => {
+      sendJson({ type: 'SET_STREAM', quality: Number(e.target.value) || 72 });
+    });
+    document.getElementById('btn-push-4cpu').addEventListener('click', () => {
+      sendJson({
+        type: 'ACTION', name: 'connectCluster4',
+        arg: {
+          cpu1: document.getElementById('d-cpu1').value.trim(),
+          cpu2: document.getElementById('d-cpu2').value.trim(),
+          cpu3: document.getElementById('d-cpu3').value.trim(),
+          cpu4: document.getElementById('d-cpu4').value.trim(),
+        },
+      });
+      drawer.classList.add('hidden');
+    });
+    document.getElementById('btn-t4-local-ai').addEventListener('click', () => {
+      sendJson({ type: 'ACTION', name: 'setZeroAi', arg: false });
+      drawer.classList.add('hidden');
+    });
+    document.querySelectorAll('.pcmd').forEach((b) => {
+      b.addEventListener('click', () => sendJson({ type: 'ACTION', name: 'partnerMode', arg: b.dataset.mode }));
+    });
+    document.querySelectorAll('.act-btn').forEach((b) => {
+      b.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        sendJson({ type: 'ACTION', name: b.dataset.act });
+      });
+    });
+    aimPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); sendJson({ type: 'ACTION', name: 'interact' }); });
+
+    const chatIn = document.getElementById('chat-input');
+    const sendChat = () => {
+      const txt = chatIn.value.trim();
+      if (!txt) return;
+      chatIn.value = '';
+      sendJson({ type: 'ACTION', name: 'partnerChat', arg: txt });
+      chatIn.blur();
+    };
+    document.getElementById('chat-send').addEventListener('click', sendChat);
+    chatIn.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
+    });
+
+    // Left Virtual Analog Stick
+    const zoneMove = document.getElementById('zone-move');
+    const stickBase = document.getElementById('stick-base');
+    const stickKnob = document.getElementById('stick-knob');
+    let movePid = null, moveOx = 0, moveOy = 0;
+    const R = 42;
+    zoneMove.addEventListener('pointerdown', (e) => {
+      if (movePid !== null) return;
+      movePid = e.pointerId; moveOx = e.clientX; moveOy = e.clientY;
+      zoneMove.setPointerCapture(movePid);
+      stickBase.style.left = `${moveOx}px`; stickBase.style.top = `${moveOy}px`;
+      stickBase.style.display = 'block';
+      stickKnob.style.transform = 'translate(-50%, -50%)';
+    });
+    zoneMove.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== movePid) return;
+      const dx = e.clientX - moveOx, dy = e.clientY - moveOy;
+      const d = Math.hypot(dx, dy);
+      const cl = Math.min(R, d);
+      const nx = d > 1 ? (dx / d) * (cl / R) : 0;
+      const ny = d > 1 ? (dy / d) * (cl / R) : 0;
+      stickKnob.style.transform = `translate(calc(-50% + ${nx * R}px), calc(-50% + ${ny * R}px))`;
+      sendMove(nx, -ny, d > R * 0.85);
+    });
+    const endMove = (e) => {
+      if (e.pointerId !== movePid) return;
+      movePid = null; stickBase.style.display = 'none';
+      sendMove(0, 0, false);
+    };
+    zoneMove.addEventListener('pointerup', endMove);
+    zoneMove.addEventListener('pointercancel', endMove);
+
+    // Right 1:1 Look Drag
+    const zoneLook = document.getElementById('zone-look');
+    let lookPid = null, lastLx = 0, lastLy = 0;
+    zoneLook.addEventListener('pointerdown', (e) => {
+      if (lookPid !== null) return;
+      lookPid = e.pointerId; lastLx = e.clientX; lastLy = e.clientY;
+      zoneLook.setPointerCapture(lookPid);
+    });
+    zoneLook.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== lookPid) return;
+      const dx = e.clientX - lastLx, dy = e.clientY - lastLy;
+      lastLx = e.clientX; lastLy = e.clientY;
+      sendLook(dx * 1.4, dy * 1.4);
+    });
+    const endLook = (e) => { if (e.pointerId === lookPid) lookPid = null; };
+    zoneLook.addEventListener('pointerup', endLook);
+    zoneLook.addEventListener('pointercancel', endLook);
+
+    // PC / Bluetooth Keyboard Forwarding
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      sendJson({ type: 'KEY', down: true, code: e.code });
+    });
+    window.addEventListener('keyup', (e) => {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      sendJson({ type: 'KEY', down: false, code: e.code });
+    });
+
+    // Auto-connect if ?ws=... URL param provided
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('ws')) { urlInput.value = p.get('ws'); connect(p.get('ws')); }
+  })();
+  </script>
+</body>
+</html>

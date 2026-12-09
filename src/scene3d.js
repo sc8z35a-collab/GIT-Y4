@@ -5772,6 +5772,50 @@ export class FirstPersonHouseExplorer {
     return next;
   }
 
+  // NVIDIA Tesla T4 (16 GB) Cloud GPU Ultra Renderer Mode (?cloudRender=t4)
+  enableCloudT4Ultra(shadowRes = 2048) {
+    const sRes = shadowRes >= 4096 ? 4096 : 2048;
+    if (this.adaptive?.setCloudUltraMode) this.adaptive.setCloudUltraMode(true);
+    this.setSurfaceSuper(true);
+    if (this.renderer && this.moonLight) {
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.moonLight.castShadow = true;
+      if (this.moonLight.shadow.map) {
+        this.moonLight.shadow.map.dispose();
+        this.moonLight.shadow.map = null;
+      }
+      this.moonLight.shadow.mapSize.set(sRes, sRes);
+      this.moonLight.shadow.camera.left = -58;
+      this.moonLight.shadow.camera.right = 58;
+      this.moonLight.shadow.camera.top = 58;
+      this.moonLight.shadow.camera.bottom = -48;
+      this.moonLight.shadow.camera.far = 165;
+      this.moonLight.shadow.camera.updateProjectionMatrix();
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this._notifyStatus(`🎮 NVIDIA T4 GPU ULTRA描画モード起動 (${sRes}px PCFSoftシャドウ・60Hz更新・SM1.1S ON)`, 'ok');
+    return { shadowRes: sRes, renderer: this.getWebGLRendererName() };
+  }
+
+  applyCloudLookDelta(dx, dy) {
+    const sens = 0.0032 * (this.cameraSensitivity || 1.0);
+    this.yaw -= Number(dx || 0) * sens;
+    this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch - Number(dy || 0) * sens));
+  }
+
+  getWebGLRendererName() {
+    try {
+      const gl = this.renderer?.getContext?.();
+      if (!gl) return 'WebGL';
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) return String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || gl.getParameter(gl.RENDERER) || 'WebGL');
+      return String(gl.getParameter(gl.RENDERER) || 'WebGL');
+    } catch (_) {
+      return 'WebGL';
+    }
+  }
+
   // AETHER-BUDDY MoE 20M/100M/200M/2.0B Partner ("アイラ・OMEGA") APIs
   async loadPartnerApexWeights(arrayBuffer) {
     if (!this.partnerApex) return null;
