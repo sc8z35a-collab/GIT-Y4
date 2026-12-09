@@ -7,6 +7,9 @@ const rootDir = dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   base: './',
   publicDir: false,
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: '.build_tmp',
     emptyOutDir: true,

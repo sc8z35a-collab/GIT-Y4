@@ -1,26 +1,23 @@
 import * as THREE from 'three';
 import { FLOORS, HOUSE, ELEVATOR, getAtticCeilingY } from './planData.js';
 import { makeSurfaceMat, makeFrontMat, createSharedMaterials } from './textures.js';
-import { batchStaticGroups } from './mobileBatcher.js';
+import { batchStaticGroupsByCell } from './mobileBatcher.js';
 import { injectForestWindShader } from './volumetricAtmosphere.js';
 import { buildAnnex3D } from './buildAnnex3d.js';
 import { buildStorage3D } from './buildStorage3d.js';
 import { buildCamper3D } from './buildCamper3d.js';
 import { buildKeiCar3D } from './buildKeiCar3d.js';
 import { buildElevator3D } from './buildElevator3d.js';
-import { buildDeepBasement3D } from './buildDeepBasement3d.js';
 import { buildGarage3D } from './buildGarage3d.js';
 import { buildArmorCamperAndContainer3D } from './buildArmorCamper3d.js';
 import { buildExtElevator3D } from './buildExtElevator3d.js';
 import { createTerrenoEngine } from './terreno/terrenoEngine.js';
-import { buildVillage3D } from './buildVillage3d.js';
-import { buildNullErea3D } from './buildNullErea3d.js';
-import { buildAirshipK113D } from './buildAirshipK113d.js';
+import { isDevLiteActive } from './devLiteMode.js';
 import { buildNullForce3D } from './buildNullForce3d.js';
 import { buildHyperPod3D } from './buildHyperPod3d.js';
 import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from './hyperPodData.js';
 
-export function buildHouse3D(scene, renderer = null) {
+export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   const mat = createSharedMaterials();
 
   const root = new THREE.Group();
@@ -139,6 +136,36 @@ export function buildHouse3D(scene, renderer = null) {
     let mesh;
     let entry;
 
+    const makeDoorBoxGeo = (bw, bh, bd, panelOnZ) => {
+      const geo = new THREE.BoxGeometry(bw, bh, bd);
+      if (isDevLiteActive()) {
+        geo.clearGroups();
+        return { geo, mats: panelMat };
+      }
+      // Reorder index buffer into 2 contiguous draw groups: [0] 4 edge faces -> edgeMat, [1] 2 front/back faces -> panelMat
+      // Cuts door draw calls 3x (6 -> 2 per door) with 100% identical visuals!
+      const idx = geo.index.array;
+      const reordered = new (idx.constructor)(idx.length);
+      let w = 0;
+      const isPanelFace = (fi) => (panelOnZ ? (fi === 4 || fi === 5) : (fi === 0 || fi === 1));
+      for (let fi = 0; fi < 6; fi++) {
+        if (!isPanelFace(fi)) {
+          for (let k = 0; k < 6; k++) reordered[w++] = idx[fi * 6 + k];
+        }
+      }
+      const edgeCount = w;
+      for (let fi = 0; fi < 6; fi++) {
+        if (isPanelFace(fi)) {
+          for (let k = 0; k < 6; k++) reordered[w++] = idx[fi * 6 + k];
+        }
+      }
+      geo.setIndex(new THREE.BufferAttribute(reordered, 1));
+      geo.clearGroups();
+      geo.addGroup(0, edgeCount, 0);
+      geo.addGroup(edgeCount, reordered.length - edgeCount, 1);
+      return { geo, mats: [edgeMat, panelMat] };
+    };
+
     if (op.type === 'door_swing') {
       const hingeAtStart = op.hinge !== 'right';
       const hingeCoord = hingeAtStart ? op.pos + 0.025 : op.pos + doorW - 0.025;
@@ -146,8 +173,8 @@ export function buildHouse3D(scene, renderer = null) {
 
       if (isH) {
         pivot.position.set(hingeCoord, sillY, centerOrtho);
-        const geo = new THREE.BoxGeometry(panelW, panelH, panelT);
-        mesh = new THREE.Mesh(geo, [edgeMat, edgeMat, edgeMat, edgeMat, panelMat, panelMat]);
+        const { geo, mats } = makeDoorBoxGeo(panelW, panelH, panelT, true);
+        mesh = new THREE.Mesh(geo, mats);
         mesh.position.set(offset, panelH / 2, 0);
         const hX = hingeAtStart ? panelW - 0.11 : -panelW + 0.11;
         const h1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.08), op.tex === 'door_navy' ? mat.bronze : mat.chrome);
@@ -155,8 +182,8 @@ export function buildHouse3D(scene, renderer = null) {
         pivot.add(h1);
       } else {
         pivot.position.set(centerOrtho, sillY, hingeCoord);
-        const geo = new THREE.BoxGeometry(panelT, panelH, panelW);
-        mesh = new THREE.Mesh(geo, [panelMat, panelMat, edgeMat, edgeMat, edgeMat, edgeMat]);
+        const { geo, mats } = makeDoorBoxGeo(panelT, panelH, panelW, false);
+        mesh = new THREE.Mesh(geo, mats);
         mesh.position.set(0, panelH / 2, offset);
         const hZ = hingeAtStart ? panelW - 0.11 : -panelW + 0.11;
         const h1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.022, 0.11), mat.chrome);
@@ -177,13 +204,13 @@ export function buildHouse3D(scene, renderer = null) {
     } else {
       if (isH) {
         pivot.position.set(op.pos + doorW / 2, sillY, centerOrtho);
-        const geo = new THREE.BoxGeometry(panelW, panelH, panelT);
-        mesh = new THREE.Mesh(geo, [edgeMat, edgeMat, edgeMat, edgeMat, panelMat, panelMat]);
+        const { geo, mats } = makeDoorBoxGeo(panelW, panelH, panelT, true);
+        mesh = new THREE.Mesh(geo, mats);
         mesh.position.set(0, panelH / 2, 0);
       } else {
         pivot.position.set(centerOrtho, sillY, op.pos + doorW / 2);
-        const geo = new THREE.BoxGeometry(panelT, panelH, panelW);
-        mesh = new THREE.Mesh(geo, [panelMat, panelMat, edgeMat, edgeMat, edgeMat, edgeMat]);
+        const { geo, mats } = makeDoorBoxGeo(panelT, panelH, panelW, false);
+        mesh = new THREE.Mesh(geo, mats);
         mesh.position.set(0, panelH / 2, 0);
       }
       mesh.castShadow = true;
@@ -2133,7 +2160,7 @@ export function buildHouse3D(scene, renderer = null) {
   // =========================================================================
   // 7. TERRENO 60 km × 60 km (3,600 km²) NATURAL COUNTRYSIDE & FOREST ENGINE
   // =========================================================================
-  const terreno = createTerrenoEngine(scene, 'day', renderer);
+  const terreno = createTerrenoEngine(scene, 'day', renderer, prebakedGeomorph);
 
   // North Mossy Stepping Stone Approach & Porch Canopy (cleanly separated at Z=-1.26)
   addBox(exteriorGroup, 2.10, 0.14, 6.24, makeSurfaceMat('paver_moss_stones', 2.2, 6.2), 1.12, -0.28, -4.38, false);
@@ -2291,16 +2318,9 @@ export function buildHouse3D(scene, renderer = null) {
   });
 
   // =========================================================================
-  // 10c. DEEP BASEMENT EXPANSION (B2F 10×10m STUDIO + B3F WOODEN SHELTER + B4F SECRET GANG LAB)
+  // 10c. DEEP BASEMENT EXPANSION (LAZY DYNAMIC IMPORT — LOADED ON DEMAND!)
   // =========================================================================
-  const deepBasement = buildDeepBasement3D({
-    scene,
-    mat,
-    addCollider,
-    addInteractiveDoor,
-    interactiveProps,
-    interiorLights,
-  });
+  let deepBasement = null;
 
   // =========================================================================
   // 10d. HYPER-REALISTIC MECHANICAL MRL TRACTION ELEVATOR (ELV-1 Mk2: B4F <-> 1F GROUND)
@@ -2313,7 +2333,6 @@ export function buildHouse3D(scene, renderer = null) {
   });
 
   // Strict Elevator Hoistway & Cab Inner Perimeter Colliders across all 5 stop floors (-3=B4F, -2=B3F, -1=B2F, 0=B1F, 1=1F)
-  // Leaves Z = 1.30..2.20 at X = 3.16..3.34 dynamically gated by live elevator door synchronization in scene3d.js!
   [-3, -2, -1, 0, 1].forEach((fl) => {
     addCollider(fl, 3.14, 0.72, 4.98, 1.00); // North shaft/cab wall
     addCollider(fl, 3.14, 2.50, 4.98, 2.78); // South shaft/cab wall
@@ -2370,35 +2389,12 @@ export function buildHouse3D(scene, renderer = null) {
   });
 
   // =========================================================================
-  // 10h. SUGINOSATO 5-HOUSE MOUNTAIN VILLAGE (杉ノ郷集落 — X=820, Z=1280, EL +514m)
-  // =========================================================================
-  const village = buildVillage3D({
-    scene,
-    dynamicGroup,
-    mat,
-    addCollider,
-    addLight,
-    addInteractiveDoor,
-    excludeBatch,
-  });
-
-  // =========================================================================
-  // 10i. NULL EREA — 40m HIGH-SPEED ELEVATOR + 44-PLATE MECHANICAL SILO-40 + B40F HANGAR + AIRSHIP K-11
+  // 10h & 10i. REMOTE ZONES (VILLAGE + NULL EREA + AIRSHIP K-11) — LAZY DYNAMIC IMPORT!
   // =========================================================================
   const nullGroundY = terreno ? terreno.geomorph.southRectY : -18.0;
-  const nullErea = buildNullErea3D({
-    scene,
-    interactiveProps,
-    interiorLights,
-    groundY: nullGroundY,
-  });
-  const airshipK11 = buildAirshipK113D({
-    scene,
-    interactiveDoors,
-    interactiveProps,
-    interiorLights,
-    b40Y: nullErea.b40Y,
-  });
+  let village = null;
+  let nullErea = null;
+  let airshipK11 = null;
 
   // =========================================================================
   // 10j. PARANORMAL HIGH-SPEED SCENIC CRAFT "null force" (WHITE ALIEN ELLIPSOID)
@@ -2412,54 +2408,51 @@ export function buildHouse3D(scene, renderer = null) {
   });
 
   // Static Colliders for NULL EREA Surface (floor 1) & B40F Underground Hangar (floor -40)
-  // Surface ELV-NULL Pavilion walls (open East face at X = -22.2!) & shaft walls
-  addCollider(1, -28.15, 29906.70, -27.85, 29913.30); // Pavilion Back West wall
-  addCollider(1, -28.00, 29906.70, -22.20, 29906.98); // Pavilion North glass wall
-  addCollider(1, -28.00, 29913.02, -22.20, 29913.30); // Pavilion South glass wall
-  addCollider(1, -26.35, 29908.65, -26.05, 29911.35); // ELV shaft West
-  addCollider(1, -26.35, 29908.65, -23.75, 29908.95); // ELV shaft North
-  addCollider(1, -26.35, 29911.05, -23.75, 29911.35); // ELV shaft South
-  addCollider(1, -23.95, 29908.65, -23.65, 29909.35); // ELV shaft East-North jamb
-  addCollider(1, -23.95, 29910.65, -23.65, 29911.35); // ELV shaft East-South jamb
-  addCollider(1, -14.65, 29909.30, -13.75, 29910.70); // Surface Silo Control Pedestal
-  addCollider(1, 15.25, 29883.75, 15.75, 29884.25);   // Surface NE Windsock Mast
+  addCollider(1, -28.15, 29906.70, -27.85, 29913.30);
+  addCollider(1, -28.00, 29906.70, -22.20, 29906.98);
+  addCollider(1, -28.00, 29913.02, -22.20, 29913.30);
+  addCollider(1, -26.35, 29908.65, -26.05, 29911.35);
+  addCollider(1, -26.35, 29908.65, -23.75, 29908.95);
+  addCollider(1, -26.35, 29911.05, -23.75, 29911.35);
+  addCollider(1, -23.95, 29908.65, -23.65, 29909.35);
+  addCollider(1, -23.95, 29910.65, -23.65, 29911.35);
+  addCollider(1, -14.65, 29909.30, -13.75, 29910.70);
+  addCollider(1, 15.25, 29883.75, 15.75, 29884.25);
   [
     [-11.2, 29888.0], [11.2, 29888.0], [-11.2, 29901.0], [11.2, 29901.0],
     [-11.2, 29910.0], [11.2, 29910.0], [-11.2, 29919.0], [11.2, 29919.0],
     [-11.2, 29932.0], [11.2, 29932.0], [0.0, 29887.6], [0.0, 29932.4],
   ].forEach(([bx, bz]) => {
-    addCollider(1, bx - 0.24, bz - 0.24, bx + 0.24, bz + 0.24); // Surface perimeter warning beacons
+    addCollider(1, bx - 0.24, bz - 0.24, bx + 0.24, bz + 0.24);
   });
 
-  // B40F (-40) Underground Hangar Perimeter Walls, ELV Shaft, 40m Silo Retaining Walls, Lift Towers, Consoles & Fuel Silos
-  addCollider(-40, -26.35, 29908.65, -26.05, 29911.35); // ELV shaft West
-  addCollider(-40, -26.35, 29908.65, -23.75, 29908.95); // ELV shaft North
-  addCollider(-40, -26.35, 29911.05, -23.75, 29911.35); // ELV shaft South
-  addCollider(-40, -24.10, 29882.80, -23.45, 29909.30); // Hangar West-North wall
-  addCollider(-40, -24.10, 29910.70, -23.45, 29937.20); // Hangar West-South wall
-  addCollider(-40, +23.45, 29882.80, +24.10, 29937.20); // Hangar East wall
-  addCollider(-40, -23.80, 29882.50, +23.80, 29883.15); // Hangar North wall
-  addCollider(-40, -23.80, 29936.85, +23.80, 29937.50); // Hangar South wall
-  addCollider(-40, -10.80, 29888.18, +10.80, 29888.98); // 40m Silo North retaining wall
-  addCollider(-40, -10.80, 29931.02, +10.80, 29931.82); // 40m Silo South retaining wall
+  addCollider(-40, -26.35, 29908.65, -26.05, 29911.35);
+  addCollider(-40, -26.35, 29908.65, -23.75, 29908.95);
+  addCollider(-40, -26.35, 29911.05, -23.75, 29911.35);
+  addCollider(-40, -24.10, 29882.80, -23.45, 29909.30);
+  addCollider(-40, -24.10, 29910.70, -23.45, 29937.20);
+  addCollider(-40, +23.45, 29882.80, +24.10, 29937.20);
+  addCollider(-40, -23.80, 29882.50, +23.80, 29883.15);
+  addCollider(-40, -23.80, 29936.85, +23.80, 29937.50);
+  addCollider(-40, -10.80, 29888.18, +10.80, 29888.98);
+  addCollider(-40, -10.80, 29931.02, +10.80, 29931.82);
   [
     [-9.64, 29889.45], [9.64, 29889.45],
     [-9.64, 29930.55], [9.64, 29930.55],
   ].forEach(([rx, rz]) => {
-    addCollider(-40, rx - 0.36, rz - 0.36, rx + 0.36, rz + 0.36); // 4 Corner Rack-and-Pinion Lift Towers
+    addCollider(-40, rx - 0.36, rz - 0.36, rx + 0.36, rz + 0.36);
   });
   for (let z = 29888; z <= 29932; z += 8.8) {
-    addCollider(-40, -23.25, z - 0.35, -22.55, z + 0.35); // West gallery arch portal columns
-    addCollider(-40, +22.55, z - 0.35, +23.25, z + 0.35); // East gallery arch portal columns
+    addCollider(-40, -23.25, z - 0.35, -22.55, z + 0.35);
+    addCollider(-40, +22.55, z - 0.35, +23.25, z + 0.35);
   }
-  addCollider(-40, -14.90, 29904.50, -13.50, 29907.50); // Hangar Launch Command Console
-  // East 100L Fuel Tanks
+  addCollider(-40, -14.90, 29904.50, -13.50, 29907.50);
   [29904.0, 29910.0, 29916.0].forEach((fz) => {
     addCollider(-40, 18.0, fz - 1.5, 21.0, fz + 1.5);
   });
 
   // =========================================================================
-  // 10j. HOME <-> NULL EREA 100m 60m HIGH-SPEED ELEVATORS & 500 km/h MAGLEV POD NETWORK
+  // 10k. HOME <-> NULL EREA 100m 60m HIGH-SPEED ELEVATORS & 1000 km/h MAGLEV POD NETWORK
   // =========================================================================
   const hyperPodSystem = buildHyperPod3D({
     scene,
@@ -2502,49 +2495,39 @@ export function buildHouse3D(scene, renderer = null) {
   });
 
   // =========================================================================
-  // 11. POCO F7 (ADRENO 825) UV-BAKED CANONICAL STATIC GEOMETRY BATCHING
+  // 11. HYPER-BATCHED QUANTIZED STATIC ARCHITECTURE + EXTERIOR + FLOOR CELLS
   // =========================================================================
-  const { batchedGroup, stats: batchStats } = batchStaticGroups(
-    [staticGroup, furnitureGroup],
+  const { batchedGroup, cells: towerCells, stats: batchStats } = batchStaticGroupsByCell(
+    [staticGroup, furnitureGroup, exteriorGroup],
+    (center) => (center.y < -0.1 ? 'b1f' : 'above'),
     excludeBatch,
   );
   root.add(batchedGroup);
+  root.userData.towerCells = towerCells;
 
-  // Combine batching stats across static buildings + deep basement + elevators + garage + vehicles + 5-house village + NULL EREA + K-11 + null force + Hyper-Pod
-  const combinedBefore = batchStats.beforeMeshes
-    + deepBasement.batchStats.beforeMeshes
-    + elevator.batchStats.beforeMeshes
-    + extElevator.batchStats.beforeMeshes
-    + garage.batchStats.beforeMeshes
-    + armorCamper.batchStats.beforeMeshes
-    + towContainer.batchStats.beforeMeshes
-    + camper.batchStats.beforeMeshes
-    + kei.batchStats.beforeMeshes
-    + village.batchStats.beforeMeshes
-    + nullErea.batchStats.beforeMeshes
-    + airshipK11.batchStats.beforeMeshes
-    + nullForce.batchStats.beforeMeshes
-    + hyperPodSystem.batchStats.beforeMeshes;
-  const combinedAfter = batchStats.afterDrawCalls
-    + deepBasement.batchStats.afterDrawCalls
-    + elevator.batchStats.afterDrawCalls
-    + extElevator.batchStats.afterDrawCalls
-    + garage.batchStats.afterDrawCalls
-    + armorCamper.batchStats.afterDrawCalls
-    + towContainer.batchStats.afterDrawCalls
-    + camper.batchStats.afterDrawCalls
-    + kei.batchStats.afterDrawCalls
-    + village.batchStats.afterDrawCalls
-    + nullErea.batchStats.afterDrawCalls
-    + airshipK11.batchStats.afterDrawCalls
-    + nullForce.batchStats.afterDrawCalls
-    + hyperPodSystem.batchStats.afterDrawCalls;
   const combinedBatchStats = {
-    beforeMeshes: combinedBefore,
-    afterDrawCalls: combinedAfter,
-    reductionPct: combinedBefore > 0 ? Math.round(((combinedBefore - combinedAfter) / combinedBefore) * 100) : 0,
+    beforeMeshes: batchStats.beforeMeshes
+      + elevator.batchStats.beforeMeshes
+      + extElevator.batchStats.beforeMeshes
+      + garage.batchStats.beforeMeshes
+      + armorCamper.batchStats.beforeMeshes
+      + towContainer.batchStats.beforeMeshes
+      + camper.batchStats.beforeMeshes
+      + kei.batchStats.beforeMeshes
+      + nullForce.batchStats.beforeMeshes
+      + hyperPodSystem.batchStats.beforeMeshes,
+    afterDrawCalls: batchStats.afterDrawCalls
+      + elevator.batchStats.afterDrawCalls
+      + extElevator.batchStats.afterDrawCalls
+      + garage.batchStats.afterDrawCalls
+      + armorCamper.batchStats.afterDrawCalls
+      + towContainer.batchStats.afterDrawCalls
+      + camper.batchStats.afterDrawCalls
+      + kei.batchStats.afterDrawCalls
+      + nullForce.batchStats.afterDrawCalls
+      + hyperPodSystem.batchStats.afterDrawCalls,
+    reductionPct: 0,
     totalTriangles: batchStats.totalTriangles
-      + deepBasement.batchStats.totalTriangles
       + elevator.batchStats.totalTriangles
       + extElevator.batchStats.totalTriangles
       + garage.batchStats.totalTriangles
@@ -2552,25 +2535,33 @@ export function buildHouse3D(scene, renderer = null) {
       + towContainer.batchStats.totalTriangles
       + camper.batchStats.totalTriangles
       + kei.batchStats.totalTriangles
-      + village.batchStats.totalTriangles
-      + nullErea.batchStats.totalTriangles
-      + airshipK11.batchStats.totalTriangles
       + nullForce.batchStats.totalTriangles
       + hyperPodSystem.batchStats.totalTriangles,
   };
+  combinedBatchStats.reductionPct = combinedBatchStats.beforeMeshes > 0
+    ? Math.round(((combinedBatchStats.beforeMeshes - combinedBatchStats.afterDrawCalls) / combinedBatchStats.beforeMeshes) * 100)
+    : 0;
 
-  // TERRENO 6.0 Spatial Zone Culling defaults at NARROW-50 1F spawn (eliminates hidden Frame-0 shaders & draw calls!)
-  if (deepBasement.root) deepBasement.root.visible = false;
-  if (village.root) village.root.visible = false;
-  if (nullErea.root) nullErea.root.visible = false;
-  if (airshipK11.root) airshipK11.root.visible = false;
+  function mergeZoneBatchStats(zStats) {
+    if (!zStats) return;
+    combinedBatchStats.beforeMeshes += zStats.beforeMeshes || 0;
+    combinedBatchStats.afterDrawCalls += zStats.afterDrawCalls || 0;
+    combinedBatchStats.totalTriangles += zStats.totalTriangles || 0;
+    combinedBatchStats.reductionPct = combinedBatchStats.beforeMeshes > 0
+      ? Math.round(((combinedBatchStats.beforeMeshes - combinedBatchStats.afterDrawCalls) / combinedBatchStats.beforeMeshes) * 100)
+      : 0;
+  }
+
+  // TERRENO Spatial Zone Culling defaults at NARROW-50 1F spawn (eliminates hidden Frame-0 shaders & draw calls!)
   if (hyperPodSystem.nullRoot) hyperPodSystem.nullRoot.visible = false;
   if (hyperPodSystem.podRoot) hyperPodSystem.podRoot.visible = false;
   if (hyperPodSystem.tunnelRoot) hyperPodSystem.tunnelRoot.visible = false;
 
-  return {
+  const zonePromises = new Map();
+  const houseObj = {
     root,
     batchedGroup,
+    towerCells,
     dynamicGroup,
     exteriorGroup,
     deepBasement,
@@ -2592,14 +2583,98 @@ export function buildHouse3D(scene, renderer = null) {
     extElevator,
     village,
     nullErea,
-    nullElevator: nullErea.elevator,
+    nullElevator: null,
     airshipK11,
     nullForce,
     hyperPodSystem,
-    b3Thermal: deepBasement.b3Thermal,
-    b4Lab: deepBasement.b4Lab,
+    b3Thermal: null,
+    b4Lab: null,
     terreno,
     exteriorFillLights,
     batchStats: combinedBatchStats,
+    onZoneLoaded: null,
+    ensureZoneLoaded(zoneKey) {
+      if (zoneKey === 'deepBasement') {
+        if (houseObj.deepBasement) return Promise.resolve(houseObj.deepBasement);
+        if (zonePromises.has(zoneKey)) return zonePromises.get(zoneKey);
+        const p = import('./buildDeepBasement3d.js').then(({ buildDeepBasement3D }) => {
+          const built = buildDeepBasement3D({
+            scene,
+            mat,
+            addCollider,
+            addInteractiveDoor,
+            interactiveProps,
+            interiorLights,
+          });
+          if (built.root) built.root.visible = false;
+          houseObj.deepBasement = built;
+          houseObj.b3Thermal = built.b3Thermal;
+          houseObj.b4Lab = built.b4Lab;
+          mergeZoneBatchStats(built.batchStats);
+          if (houseObj.onZoneLoaded) houseObj.onZoneLoaded('deepBasement', built);
+          return built;
+        });
+        zonePromises.set(zoneKey, p);
+        return p;
+      }
+      if (zoneKey === 'village') {
+        if (houseObj.village) return Promise.resolve(houseObj.village);
+        if (zonePromises.has(zoneKey)) return zonePromises.get(zoneKey);
+        const p = import('./buildVillage3d.js').then(({ buildVillage3D }) => {
+          const built = buildVillage3D({
+            scene,
+            dynamicGroup,
+            mat,
+            addCollider,
+            addLight,
+            addInteractiveDoor,
+            excludeBatch,
+          });
+          if (built.root) built.root.visible = false;
+          houseObj.village = built;
+          mergeZoneBatchStats(built.batchStats);
+          if (houseObj.onZoneLoaded) houseObj.onZoneLoaded('village', built);
+          return built;
+        });
+        zonePromises.set(zoneKey, p);
+        return p;
+      }
+      if (zoneKey === 'nullErea' || zoneKey === 'airshipK11') {
+        if (houseObj.nullErea && houseObj.airshipK11) return Promise.resolve(houseObj.nullErea);
+        if (zonePromises.has('nullErea')) return zonePromises.get('nullErea');
+        const p = Promise.all([
+          import('./buildNullErea3d.js'),
+          import('./buildAirshipK113d.js'),
+        ]).then(([{ buildNullErea3D }, { buildAirshipK113D }]) => {
+          const builtNull = buildNullErea3D({
+            scene,
+            interactiveProps,
+            interiorLights,
+            groundY: nullGroundY,
+          });
+          const builtK11 = buildAirshipK113D({
+            scene,
+            interactiveDoors,
+            interactiveProps,
+            interiorLights,
+            b40Y: builtNull.b40Y,
+          });
+          if (builtNull.root) builtNull.root.visible = false;
+          if (builtK11.root) builtK11.root.visible = false;
+          houseObj.nullErea = builtNull;
+          houseObj.nullElevator = builtNull.elevator;
+          houseObj.airshipK11 = builtK11;
+          mergeZoneBatchStats(builtNull.batchStats);
+          mergeZoneBatchStats(builtK11.batchStats);
+          if (houseObj.onZoneLoaded) houseObj.onZoneLoaded('nullErea', { nullErea: builtNull, airshipK11: builtK11 });
+          return builtNull;
+        });
+        zonePromises.set('nullErea', p);
+        return p;
+      }
+      return Promise.resolve(null);
+    },
   };
+
+  return houseObj;
 }

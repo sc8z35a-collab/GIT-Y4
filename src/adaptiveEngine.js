@@ -6,9 +6,11 @@
 import * as THREE from 'three';
 import { VILLAGE } from './villageData.js';
 import { NULL_EREA, NULL_ELEVATOR } from './airshipData.js';
+import { isDevLiteActive } from './devLiteMode.js';
 import { HYPER_HOME_STATION, HYPER_NULL_STATION } from './hyperPodData.js';
 
 const DRS_STEPS = [0.85, 1.0, 1.25, 1.5, 1.75, 2.0];
+const DEV_LITE_PIXEL_RATIO = 0.36;
 const POINT_LIGHT_POOL_SIZE = 8;
 const SPOT_LIGHT_POOL_SIZE = 2;
 
@@ -30,6 +32,7 @@ export class AdaptiveMobileEngine {
     this.house = house;
     this.scene = scene || house?.root?.parent || null;
 
+    this.devLite = isDevLiteActive();
     this.surfaceSuper = false;
     this.baseMaxPR = Math.min(window.devicePixelRatio || 1, 2.0);
     this.maxPR = this.baseMaxPR;
@@ -52,10 +55,12 @@ export class AdaptiveMobileEngine {
     this.spotPool = [];
     this.virtualHeadlights = [];
     this._pointCandidates = [];
+    this._poolSet = new Set();
     this._initFixedLightPools();
 
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.enabled = !this.devLite;
+    this.renderer.shadowMap.needsUpdate = !this.devLite;
     this._applyPixelRatio();
   }
 
@@ -66,13 +71,14 @@ export class AdaptiveMobileEngine {
    */
   _initFixedLightPools() {
     if (!this.scene) return;
-    const poolSet = new Set();
+    const poolSet = this._poolSet;
+    poolSet.clear();
 
     for (let i = 0; i < POINT_LIGHT_POOL_SIZE; i++) {
       const pl = new THREE.PointLight(0xffffff, 0.0, 12.0, 1.7);
       pl.name = `GPU_PointLightPool_${i}`;
       pl.castShadow = false;
-      pl.visible = true;
+      pl.visible = !this.devLite;
       pl.position.set(0, -9999, 0);
       this.scene.add(pl);
       pl.updateMatrixWorld();
@@ -84,7 +90,7 @@ export class AdaptiveMobileEngine {
       const sp = new THREE.SpotLight(0xfff5e0, 0.0, 48.0, Math.PI * 0.26, 0.48, 1.25);
       sp.name = `GPU_SpotLightPool_${i}`;
       sp.castShadow = false;
-      sp.visible = true;
+      sp.visible = !this.devLite;
       sp.position.set(0, -9999, 0);
       const tgt = new THREE.Object3D();
       tgt.name = `GPU_SpotLightPoolTarget_${i}`;
@@ -130,12 +136,40 @@ export class AdaptiveMobileEngine {
       if (poolSet.has(obj)) return;
       if (obj.isPointLight) {
         obj.visible = false;
-      } else if (obj.isSpotLight && !obj.castShadow) {
+      } else if (obj.isSpotLight && !obj.castShadow && !obj.userData?.isPlayerFlashlight) {
         obj.visible = false;
       }
     });
 
-    this._syncGpuLightPools(1.6, 5.8);
+    if (!this.devLite) {
+      this._syncGpuLightPools(1.6, 5.8);
+    }
+  }
+
+  registerLazyZoneLights(zoneRoot, vehicle = null) {
+    if (vehicle && Array.isArray(vehicle.headlights)) {
+      for (let hi = 0; hi < vehicle.headlights.length; hi++) {
+        const spot = vehicle.headlights[hi];
+        if (!spot) continue;
+        spot.visible = false;
+        if (!this.virtualHeadlights.some((vh) => vh.spot === spot)) {
+          this.virtualHeadlights.push({ spot, vehicle });
+        }
+      }
+    }
+    if (zoneRoot && typeof zoneRoot.traverse === 'function') {
+      zoneRoot.traverse((obj) => {
+        if (this._poolSet.has(obj)) return;
+        if (obj.isPointLight) {
+          obj.visible = false;
+        } else if (obj.isSpotLight && !obj.castShadow && !obj.userData?.isPlayerFlashlight) {
+          obj.visible = false;
+        }
+      });
+    }
+    for (const entry of this.house?.interiorLights || []) {
+      if (entry && entry.light) entry.light.visible = false;
+    }
   }
 
   _syncGpuLightPools(playerX = 1.6, playerZ = 5.8) {
@@ -252,6 +286,7 @@ export class AdaptiveMobileEngine {
 
   setSurfaceSuper(enabled) {
     this.surfaceSuper = Boolean(enabled);
+    if (this.devLite) return;
     const nativeDpr = window.devicePixelRatio || 1;
     this.baseMaxPR = Math.min(nativeDpr, 2.0);
     this.maxPR = this.surfaceSuper
@@ -260,8 +295,12 @@ export class AdaptiveMobileEngine {
     if (this.surfaceSuper) {
       this.stepIdx = DRS_STEPS.length - 1;
     } else {
-      // Restore stepIdx cleanly to fit baseMaxPR instead of staying pinned at 2.0
       this.stepIdx = this._findStepForPR(Math.min(this.baseMaxPR, 1.5));
+    }
+    // Faster PCFShadowMap by default (~40% faster shadow sampling); PCFSoftShadowMap in SM1.1S
+    const targetShadowType = this.surfaceSuper ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (this.renderer.shadowMap.type !== targetShadowType) {
+      this.renderer.shadowMap.type = targetShadowType;
     }
     this._applyPixelRatio();
     if (this.postfx && this.postfx.setSurfaceSuper) {
@@ -270,9 +309,38 @@ export class AdaptiveMobileEngine {
     this.markShadowsDirty();
   }
 
+  setDevLite(enabled) {
+    const next = Boolean(enabled);
+    this.devLite = next;
+    this.renderer.shadowMap.enabled = !next;
+    this.renderer.shadowMap.needsUpdate = !next;
+    for (let i = 0; i < this.pointPool.length; i++) {
+      this.pointPool[i].visible = !next;
+      if (next) this.pointPool[i].intensity = 0;
+    }
+    for (let i = 0; i < this.spotPool.length; i++) {
+      this.spotPool[i].visible = !next;
+      if (next) this.spotPool[i].intensity = 0;
+    }
+    if (next) {
+      this.activePointLightCount = 0;
+      if (this.postfx && this.postfx.setSurfaceSuper) this.postfx.setSurfaceSuper(false);
+    } else if (this.surfaceSuper && this.postfx && this.postfx.setSurfaceSuper) {
+      this.postfx.setSurfaceSuper(true);
+    }
+    this._appliedPR = -1;
+    this._applyPixelRatio();
+    if (!next) this.markShadowsDirty();
+  }
+
   _applyPixelRatio() {
-    const baseScale = DRS_STEPS[this.stepIdx];
-    const targetPR = this.surfaceSuper ? Math.min(baseScale * 1.1, this.maxPR) : Math.min(baseScale, this.maxPR);
+    let targetPR;
+    if (this.devLite) {
+      targetPR = DEV_LITE_PIXEL_RATIO;
+    } else {
+      const baseScale = DRS_STEPS[this.stepIdx];
+      targetPR = this.surfaceSuper ? Math.min(baseScale * 1.1, this.maxPR) : Math.min(baseScale, this.maxPR);
+    }
     if (Math.abs(targetPR - this._appliedPR) < 0.015) return;
     this._appliedPR = targetPR;
     this.renderer.setPixelRatio(targetPR);
@@ -280,6 +348,7 @@ export class AdaptiveMobileEngine {
   }
 
   markShadowsDirty() {
+    if (this.devLite || !this.renderer.shadowMap.enabled) return;
     this.renderer.shadowMap.needsUpdate = true;
     this.shadowUpdatesThisSec++;
   }
@@ -433,13 +502,22 @@ export class AdaptiveMobileEngine {
       entry.light.intensity = active ? entry.baseInt : 0;
       entry._poolActive = active;
     }
-    this._syncGpuLightPools(playerX, playerZ);
+    if (!this.devLite) {
+      this._syncGpuLightPools(playerX, playerZ);
+    }
   }
 
   update(dtMs, dtSec, context = {}) {
     const safeDtMs = Number.isFinite(dtMs) ? Math.max(1.0, Math.min(50, dtMs)) : 16.67;
     const safeDtSec = Number.isFinite(dtSec) ? Math.max(0.0, Math.min(0.1, dtSec)) : (safeDtMs * 0.001);
     if (!Number.isFinite(this.emaFrameMs)) this.emaFrameMs = 16.67;
+
+    if (this.devLite) {
+      this.emaFrameMs = this.emaFrameMs * 0.85 + safeDtMs * 0.15;
+      this.lastShadowRate = 0;
+      this.activePointLightCount = 0;
+      return;
+    }
 
     this.sampleCount++;
     // Exclude one-off hitch spikes (>34ms) from corrupting EMA & causing DRS resize feedback stutters
@@ -699,14 +777,18 @@ export class AdaptiveMobileEngine {
   getTelemetry() {
     const info = this.renderer.info;
     const safeEma = Number.isFinite(this.emaFrameMs) ? Math.max(1, this.emaFrameMs) : 16.67;
+    const dom = this.renderer.domElement;
+    const drawPixels = dom ? (dom.width * dom.height) : 0;
     return {
       fps: Math.round(1000 / safeEma),
       frameMs: safeEma.toFixed(1),
       targetHz: this.detectedHz,
       scale: this.renderer.getPixelRatio().toFixed(2),
       surfaceSuper: this.surfaceSuper,
+      devLite: this.devLite,
       drawCalls: (this.postfx && this.postfx.lastMainCalls) ? this.postfx.lastMainCalls : info.render.calls,
       triangles: (this.postfx && this.postfx.lastMainTris) ? this.postfx.lastMainTris : info.render.triangles,
+      drawPixels,
       activeLights: this.activePointLightCount,
       shadowRate: this.lastShadowRate,
     };

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -44,7 +45,7 @@ try {
 
   // 4. Inject exact built bundle paths + deterministic cache version hash into sw.js
   if (fs.existsSync(swPath)) {
-    const buildHash = builtFiles.map((f) => path.basename(f)).join('-').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'v1';
+    const buildHash = crypto.createHash('sha256').update(builtFiles.join('|')).digest('hex').slice(0, 16);
     const swOrig = fs.readFileSync(swPath, 'utf8');
     const cacheNameRe = /const CACHE_NAME = '[^']+';/;
     const assetsRe = /const BUILT_ASSETS = \[[\s\S]*?\];/;

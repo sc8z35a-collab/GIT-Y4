@@ -1,4 +1,18 @@
 import * as THREE from 'three';
+import { isDevLiteActive } from '../devLiteMode.js';
+
+function makeLite1x1Tex(r, g, b, a = 255) {
+  const t = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = false;
+  t.minFilter = THREE.NearestFilter;
+  t.magFilter = THREE.NearestFilter;
+  t.colorSpace = THREE.NoColorSpace;
+  t.needsUpdate = true;
+  t.userData._isDevLiteStub = true;
+  return t;
+}
 
 /**
  * TERRENO 6.0 Engine — Ultra-Fast Unified 1024×1024 Master Botanical Atlas (4×4 Grid = 16 Flora Cells)
@@ -878,7 +892,12 @@ let cachedSakuraBark = null;
  * Unified 2048×2048 High-Definition Master Botanical Atlas (512×512 native cell per species — 16× pixel density!).
  */
 export function getMasterBotanicalAtlas() {
-  if (cachedMasterAtlas) return cachedMasterAtlas;
+  if (isDevLiteActive()) {
+    if (!cachedMasterAtlas) cachedMasterAtlas = makeLite1x1Tex(64, 118, 48, 255);
+    return cachedMasterAtlas;
+  }
+  if (cachedMasterAtlas && !cachedMasterAtlas.userData?._isDevLiteStub) return cachedMasterAtlas;
+  if (cachedMasterAtlas) { cachedMasterAtlas.dispose(); cachedMasterAtlas = null; }
   const W = 2048, H = 2048, cell = 512;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -945,7 +964,12 @@ function createPeriodicBarkSampler(rng) {
 }
 
 export function getBotanicalBarkTexture() {
-  if (cachedBarkTexture) return cachedBarkTexture;
+  if (isDevLiteActive()) {
+    if (!cachedBarkTexture) cachedBarkTexture = makeLite1x1Tex(104, 78, 56, 255);
+    return cachedBarkTexture;
+  }
+  if (cachedBarkTexture && !cachedBarkTexture.userData?._isDevLiteStub) return cachedBarkTexture;
+  if (cachedBarkTexture) { cachedBarkTexture.dispose(); cachedBarkTexture = null; }
   const size = 128;
   // Use direct unpremultiplied DataTexture so Canvas2D premultiplied alpha never destroys dark furrow RGB!
   const d = new Uint8Array(size * size * 4);
@@ -978,7 +1002,12 @@ export function getBotanicalBarkTexture() {
 }
 
 export function getBirchBarkTexture() {
-  if (cachedBirchBarkTexture) return cachedBirchBarkTexture;
+  if (isDevLiteActive()) {
+    if (!cachedBirchBarkTexture) cachedBirchBarkTexture = makeLite1x1Tex(228, 224, 216, 255);
+    return cachedBirchBarkTexture;
+  }
+  if (cachedBirchBarkTexture && !cachedBirchBarkTexture.userData?._isDevLiteStub) return cachedBirchBarkTexture;
+  if (cachedBirchBarkTexture) { cachedBirchBarkTexture.dispose(); cachedBirchBarkTexture = null; }
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size; canvas.height = size;
@@ -1010,7 +1039,12 @@ export function getBirchBarkTexture() {
 }
 
 export function getPineBarkTexture() {
-  if (cachedPineBarkTexture) return cachedPineBarkTexture;
+  if (isDevLiteActive()) {
+    if (!cachedPineBarkTexture) cachedPineBarkTexture = makeLite1x1Tex(124, 72, 48, 255);
+    return cachedPineBarkTexture;
+  }
+  if (cachedPineBarkTexture && !cachedPineBarkTexture.userData?._isDevLiteStub) return cachedPineBarkTexture;
+  if (cachedPineBarkTexture) { cachedPineBarkTexture.dispose(); cachedPineBarkTexture = null; }
   const size = 128;
   // Direct unpremultiplied DataTexture prevents Canvas2D premultiplied alpha from corrupting bark fissure RGB!
   const d = new Uint8Array(size * size * 4);
@@ -1042,7 +1076,12 @@ export function getPineBarkTexture() {
 }
 
 export function getBambooCulmTexture() {
-  if (cachedBambooBark) return cachedBambooBark;
+  if (isDevLiteActive()) {
+    if (!cachedBambooBark) cachedBambooBark = makeLite1x1Tex(104, 140, 66, 255);
+    return cachedBambooBark;
+  }
+  if (cachedBambooBark && !cachedBambooBark.userData?._isDevLiteStub) return cachedBambooBark;
+  if (cachedBambooBark) { cachedBambooBark.dispose(); cachedBambooBark = null; }
   const size = 128;
   const c = document.createElement('canvas');
   c.width = size; c.height = size;
@@ -1068,7 +1107,12 @@ export function getBambooCulmTexture() {
 }
 
 export function getSakuraBarkTexture() {
-  if (cachedSakuraBark) return cachedSakuraBark;
+  if (isDevLiteActive()) {
+    if (!cachedSakuraBark) cachedSakuraBark = makeLite1x1Tex(82, 56, 50, 255);
+    return cachedSakuraBark;
+  }
+  if (cachedSakuraBark && !cachedSakuraBark.userData?._isDevLiteStub) return cachedSakuraBark;
+  if (cachedSakuraBark) { cachedSakuraBark.dispose(); cachedSakuraBark = null; }
   const size = 128;
   const c = document.createElement('canvas');
   c.width = size; c.height = size;

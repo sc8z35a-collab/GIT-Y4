@@ -1,25 +1,14 @@
 import * as THREE from 'three';
 import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, NATURAL_FORDS } from './terrenoConfig.js';
 import { fastNoiseLUT } from './terrenoGeologyEngine.js';
+import { isDevLiteActive } from '../devLiteMode.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
   TERRENO_ATMO_FUNCTIONS_GLSL,
 } from './terrenoAtmosphereGlsl.js';
 
 /**
- * TERRENO 6.0 Engine — Ultra-Fast 4-Quadrant Frustum-Culled Geometry Clipmap Renderer
- *
- * Breakthroughs:
- *   1. 4-Quadrant Hardware Frustum-Culled Rings (skips 55%–75% of off-screen terrain triangles!)
- *   2. Pre-Baked GPU Normal + Slope + Curvature Atlas (`uNormalMap`): replaces 16 `uGeoMap` fetches/px
- *      with 1 single hardware bilinear fetch!
- *   3. 100% Roadless Wilderness: deletes road shader AND deletes the 65,536-cell CPU `bakeLocalDetailWindow`!
- *   4. 1:1 CPU/GPU Bit-Identical `evalSharedCliffAndStrataRelief` via shared 256×256 `uMicroNoiseTex`:
- *      sculpts true 75°–88° stratified granite/basalt/limestone cliffs & sharp crags at 0.5m underfoot!
- *   5. GPU Plush Volumetric Mountain Canopy Carpet (`evalPlushMountainCanopy`): transforms distant forested
- *      mountains into soft, pillowy, velvety high-density tree-crown blankets ("寝れそうなくらいモフモフ")
- *      while keeping bare cliffs, scree, glaciers (+1,650m..+2,500m) & -500m trenches razor-sharp!
- *   6. Subterranean Natural Portal Cutouts connecting cleanly into the -1,500m underground cavern world!
+ * TERRENO 10.0 Engine — Ultra-Fast Reversed-Z Early-Z Geometry Clipmap Renderer
  */
 
 const CLIPMAP_HALF = 16;
@@ -50,11 +39,29 @@ function samplePeriodicNoise(u, v, freq, offX, offY) {
   return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
+function makeLiteTerrainStub(kind) {
+  const rgb = kind === 'forest' ? [48, 76, 34]
+    : (kind === 'rock' ? [92, 96, 102]
+      : (kind === 'meadow' ? [74, 108, 42] : [112, 108, 100]));
+  const tex = new THREE.DataTexture(new Uint8Array([rgb[0], rgb[1], rgb[2], 128]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  tex.userData._isDevLiteStub = true;
+  return tex;
+}
+
 /**
  * Ultra-fast 128×128 Seamless Toroidal PBR Albedo(RGB) + MicroHeight(A) Generator (< 1ms each!)
  * Uses exact per-octave periodic wrapping -> bit-exact 0.000 edge seams across all 4 octaves!
  */
-function createSeamlessPbrTextureFast(kind) {
+function createSeamlessPbrTextureFast(kind, forceFull = false) {
+  if (!forceFull && isDevLiteActive()) {
+    return makeLiteTerrainStub(kind);
+  }
   const size = 128;
   const data = new Uint8Array(size * size * 4);
   const seedOff = kind === 'forest' ? 11 : (kind === 'rock' ? 73 : (kind === 'meadow' ? 139 : 197));
@@ -478,6 +485,7 @@ uniform float uBaseElevationASL;
 uniform vec4 uSouthRect;
 uniform float uSouthRectBlend;
 uniform vec4 uSubPortals[6]; // xy = center, z = cutout radius, w = active
+uniform float uDevLite;
 
 ${TERRENO_ATMO_UNIFORMS_GLSL}
 
@@ -545,6 +553,27 @@ void main() {
     if (vWorldPos.x > -8.42 && vWorldPos.x < -5.58 && vWorldPos.z > -9.92 && vWorldPos.z < -7.08) discard;
     if (vWorldPos.x > -101.42 && vWorldPos.x < -98.58 && vWorldPos.z > 29908.58 && vWorldPos.z < 29911.42) discard;
   }
+
+  // DEV HYPER-LITE FAST PATH: 1 texture tap (vs 24!), zero triplanar/canopy/cloud/flashlight ALU (~12x cheaper!)
+  if (uDevLite > 0.5) {
+    vec2 xzL = vWorldPos.xz;
+    vec2 aUv = clamp((((xzL - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize, 0.0005, 0.9995);
+    vec4 nP = texture2D(uNormalMap, aUv);
+    vec2 nXZL = nP.rg * 2.0 - 1.0;
+    vec3 NL = normalize(vec3(nXZL.x, sqrt(max(0.01, 1.0 - dot(nXZL, nXZL))), nXZL.y));
+    float aslL = uBaseElevationASL + vWorldPos.y;
+    vec3 baseCol = mix(vec3(0.06, 0.11, 0.04), vec3(0.16, 0.16, 0.15), smoothstep(0.35, 0.72, nP.b * 2.22));
+    baseCol = mix(baseCol, vec3(0.76, 0.82, 0.88), smoothstep(1290.0, 1435.0, aslL));
+    float ndlL = max(0.0, dot(NL, normalize(uSunDir)));
+    vec3 litL = baseCol * (uSunColor * (uSunIntensity * ndlL * 0.85) + mix(uHemiGroundColor, uHemiSkyColor, NL.y * 0.5 + 0.5) * uHemiIntensity);
+    float fogT = clamp(dist * 0.0007, 0.0, 0.82);
+    gl_FragColor = vec4(mix(litL, uAerialFogColor, fogT), 1.0);
+    #include <logdepthbuf_fragment>
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+
   if (dist < 420.0) {
     for (int pi = 0; pi < 6; pi++) {
       vec4 sp = uSubPortals[pi];
@@ -594,7 +623,8 @@ void main() {
   float macroVar = texture2D(uMicroNoiseTex, (xz * 0.0022 + 0.5) / 256.0).r;
   float microVar = micFast.r;
 
-  // 3. Smoothly Crossfaded Distance-LOD Ground PBR Composition (ZERO ring popping at 85m / 260m!)
+  // 3. Demand-Gated Smoothly Crossfaded Distance-LOD Ground PBR Composition
+  // Skips unnecessary uTexGravel & uTexMeadow taps when those weights are zero (~3-5 fewer taps/pixel!)
   float gVarFar = 0.86 + 0.28 * microVar;
   vec3 farForestRgb = vec3(0.042, 0.068, 0.026) * gVarFar;
   vec3 farGravelRgb = vec3(0.145, 0.140, 0.130) * gVarFar;
@@ -602,24 +632,33 @@ void main() {
   vec3 texForestRgb = farForestRgb;
   vec3 texGravelRgb = farGravelRgb;
   vec3 texMeadowRgb = farMeadowRgb;
+  float meadowW = smoothstep(0.45, 0.85, macroVar) * (1.0 - wetness * 0.65) * 0.44;
+  float abyssalFloor = 1.0 - smoothstep(-760.0, -560.0, asl);
+  float talusMask = (1.0 - smoothstep(0.36, 0.50, curv)) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(580.0, 960.0, asl);
+  float riverCobble = smoothstep(0.60, 0.92, wetness);
+  bool needGravel = (abyssalFloor > 0.01 || litho.r > 0.08 || litho.g > 0.08 || litho.b > 0.06 || talusMask > 0.01 || riverCobble > 0.01);
   if (dist < 275.0) {
-    float farMix = smoothstep(210.0, 275.0, dist);
-    vec3 midForest = toLinear(texture2D(uTexForest, xz * 0.14).rgb);
-    vec3 midGravel = toLinear(texture2D(uTexGravel, xz * 0.20).rgb);
-    vec3 midMeadow = toLinear(texture2D(uTexMeadow, xz * 0.16).rgb);
-    if (dist < 95.0) {
+    if (dist < 65.0) {
+      float macroBlend = smoothstep(25.0, 65.0, dist) * 0.55;
+      texForestRgb = sampleSeamlessFast(uTexForest, xz * 0.22, macroBlend).rgb;
+      if (needGravel) texGravelRgb = toLinear(texture2D(uTexGravel, xz * 0.30).rgb);
+      if (meadowW > 0.015) texMeadowRgb = toLinear(texture2D(uTexMeadow, xz * 0.24).rgb);
+    } else if (dist < 95.0) {
       float nearToMid = smoothstep(65.0, 95.0, dist);
-      float macroBlend = smoothstep(25.0, 90.0, dist) * 0.55;
-      vec3 nearForest = sampleSeamlessFast(uTexForest, xz * 0.22, macroBlend).rgb;
-      vec3 nearGravel = toLinear(texture2D(uTexGravel, xz * 0.30).rgb);
-      vec3 nearMeadow = toLinear(texture2D(uTexMeadow, xz * 0.24).rgb);
+      vec3 midForest = toLinear(texture2D(uTexForest, xz * 0.14).rgb);
+      vec3 nearForest = toLinear(texture2D(uTexForest, xz * 0.22).rgb);
       texForestRgb = mix(nearForest, midForest, nearToMid);
-      texGravelRgb = mix(nearGravel, midGravel, nearToMid);
-      texMeadowRgb = mix(nearMeadow, midMeadow, nearToMid);
+      if (needGravel) {
+        texGravelRgb = mix(toLinear(texture2D(uTexGravel, xz * 0.30).rgb), toLinear(texture2D(uTexGravel, xz * 0.20).rgb), nearToMid);
+      }
+      if (meadowW > 0.015) {
+        texMeadowRgb = mix(toLinear(texture2D(uTexMeadow, xz * 0.24).rgb), toLinear(texture2D(uTexMeadow, xz * 0.16).rgb), nearToMid);
+      }
     } else {
-      texForestRgb = mix(midForest, farForestRgb, farMix);
-      texGravelRgb = mix(midGravel, farGravelRgb, farMix);
-      texMeadowRgb = mix(midMeadow, farMeadowRgb, farMix);
+      float farMix = smoothstep(210.0, 275.0, dist);
+      texForestRgb = mix(toLinear(texture2D(uTexForest, xz * 0.14).rgb), farForestRgb, farMix);
+      if (needGravel) texGravelRgb = mix(toLinear(texture2D(uTexGravel, xz * 0.20).rgb), farGravelRgb, farMix);
+      if (meadowW > 0.015) texMeadowRgb = mix(toLinear(texture2D(uTexMeadow, xz * 0.16).rgb), farMeadowRgb, farMix);
     }
   }
 
@@ -627,13 +666,12 @@ void main() {
   float gullyHumus = 1.0 - smoothstep(0.36, 0.52, curv);
   vec3 humusCol = texForestRgb * vec3(0.54, 0.66, 0.42);
   vec3 spurMeadow = texMeadowRgb * vec3(0.80, 0.88, 0.50);
-  vec3 albedo = mix(texForestRgb * vec3(0.70, 0.82, 0.54), spurMeadow, smoothstep(0.45, 0.85, macroVar) * (1.0 - wetness * 0.65) * 0.44);
+  vec3 albedo = mix(texForestRgb * vec3(0.70, 0.82, 0.54), spurMeadow, meadowW);
   albedo = mix(albedo, humusCol, gullyHumus * 0.48);
 
   // Sunken Cloud-Fern Ravines (-640m..-100m) -> Deep Abyssal Brine/Obsidian Floor (-800m..-560m)!
   float cloudFernBelt = (1.0 - smoothstep(-340.0, 40.0, asl)) * smoothstep(-740.0, -580.0, asl);
   albedo = mix(albedo, albedo * vec3(0.56, 0.82, 0.72), cloudFernBelt * 0.56);
-  float abyssalFloor = 1.0 - smoothstep(-760.0, -560.0, asl);
   if (abyssalFloor > 0.01) {
     vec3 colObsidianFloor = texGravelRgb * vec3(0.14, 0.16, 0.21);
     vec3 colBrineSalt = texGravelRgb * vec3(0.52, 0.62, 0.64) * (0.85 + 0.25 * micFast.g);
@@ -665,7 +703,6 @@ void main() {
   }
 
   // Automatic Alpine Talus / Scree Boulder Aprons (ガレ場) at concave foot of steep cliffs!
-  float talusMask = (1.0 - smoothstep(0.36, 0.50, curv)) * smoothstep(0.32, 0.52, slopeRad) * (1.0 - smoothstep(0.58, 0.78, slopeRad)) * smoothstep(580.0, 960.0, asl);
   if (talusMask > 0.01) {
     float screeSpeck = 0.72 + 0.52 * micFast.b;
     vec3 colTalus = texGravelRgb * vec3(0.50, 0.48, 0.46) * screeSpeck;
@@ -673,7 +710,6 @@ void main() {
   }
 
   // Wet River, Dendritic Brook & Stream Cobble Banks
-  float riverCobble = smoothstep(0.60, 0.92, wetness);
   float wetShore = 0.0;
   if (riverCobble > 0.01) {
     wetShore = smoothstep(0.78, 0.96, wetness);
@@ -694,9 +730,8 @@ void main() {
       rockRgb = sampleTriplanarCliffFast(vWorldPos, N, 0.068).rgb;
     } else {
       vec4 cragMic = texture2D(uMicroNoiseTex, (xz * 0.0085 + vec2(vWorldPos.y * 0.0045, -vWorldPos.y * 0.0035) + 0.5) / 256.0);
-      vec4 cragFine = texture2D(uMicroNoiseTex, (xz * 0.022 + vec2(-vWorldPos.y * 0.011, vWorldPos.y * 0.009) + 0.5) / 256.0);
       float fracRidge = 1.0 - abs(cragMic.r * 2.0 - 1.0);
-      float diagCrag = 1.0 - abs(cragFine.g * 2.0 - 1.0);
+      float diagCrag = 1.0 - abs(micFast.g * 2.0 - 1.0);
       float rockVar = clamp(0.38 + 0.42 * fracRidge * fracRidge + 0.30 * diagCrag * cragMic.b + 0.16 * microVar, 0.20, 1.24);
       rockRgb = vec3(0.088, 0.092, 0.100) * rockVar;
     }
@@ -738,7 +773,7 @@ void main() {
     albedo *= mix(1.0, 0.68, rainWet * 0.72);
   }
 
-  // 4. 6-BELT ORGANIC PLUSH VOLUMETRIC MOUNTAIN CANOPY CARPET (-700m .. +1,280m — pure mossy velvet billows!)
+  // 4. 6-BELT ORGANIC PLUSH VOLUMETRIC MOUNTAIN CANOPY CARPET (-700m .. +1,280m — 2-tap fused billows!)
   float dComp = length(xz - uCompoundCenter);
   float dVill = length(xz - uVillageCenter);
   float isSettledPad = max(1.0 - smoothstep(20.0, 32.0, dComp), 1.0 - smoothstep(38.0, 54.0, dVill));
@@ -749,18 +784,14 @@ void main() {
 
   float plushWrap = 0.0;
   if (farCanopyBlend > 0.01) {
-    // Domain-warped irrational-angle 3-octave organic tree-crown billows (ZERO regular grid or waffle artifact!)
     const mat2 rotCanopy1 = mat2(0.80, -0.60, 0.60, 0.80);
-    const mat2 rotCanopy2 = mat2(-0.54, 0.84, -0.84, -0.54);
     vec2 warp = (micFast.rg - 0.5) * 26.0;
     vec4 puffA = texture2D(uMicroNoiseTex, ((xz + warp) * 0.048 + 0.5) / 256.0);
     vec4 puffB = texture2D(uMicroNoiseTex, (rotCanopy1 * (xz * 0.095 + vec2(17.3, -11.9)) + 0.5) / 256.0);
-    vec4 puffC = texture2D(uMicroNoiseTex, (rotCanopy2 * (xz * 0.019 + vec2(-23.1, 9.7)) + 0.5) / 256.0);
 
-    // Rounded puffy tree-crown billows with deep velvety shadowed inter-crown crevices
     float b1 = smoothstep(0.18, 0.82, puffA.r) * 0.44;
     float b2 = smoothstep(0.22, 0.86, puffB.g) * 0.34;
-    float b3 = puffC.b * 0.22;
+    float b3 = macroVar * 0.22;
     float crownHeight = b1 + b2 + b3;
     float cavityAO = smoothstep(0.12, 0.78, crownHeight);
 
@@ -792,16 +823,19 @@ void main() {
     plushWrap = farCanopyBlend;
   }
 
-  // 5. Mountain Horizon Self-Shadowing + REAL MOVING 3D CLOUD GROUND SHADOWS + Soft Wrap Lighting!
+  // 5. Mountain Horizon Self-Shadowing + Gated 3D Cloud Ground Shadows + Soft Wrap Lighting!
   float horizonSin = mix(horz.g, horz.r, uUseEastHorizon);
   float horizonShadow = mix(1.0, smoothstep(horizonSin - 0.045, horizonSin + 0.095, sunDir.y), uHorizonShadowBlend);
 
+  float cloudShadow = 1.0;
   float cloudDeckDelta = max(0.0, 1180.0 - vWorldPos.y);
-  float belowCloudDeck = smoothstep(0.0, 260.0, cloudDeckDelta);
-  vec2 cShadPos = (xz - uCloudWindOffset + sunDir.xz / max(sunDir.y, 0.25) * cloudDeckDelta) * 0.00018;
-  float cShadNoise = lutNoise(cShadPos * 256.0) * 0.65 + lutNoise(cShadPos * 512.0 + vec2(17.3, -9.1)) * 0.35;
-  float cloudOcc = smoothstep(0.76 - uCloudCoverage * 0.52, 0.92 - uCloudCoverage * 0.32, cShadNoise) * smoothstep(0.14, 0.52, uCloudCoverage) * belowCloudDeck;
-  float cloudShadow = 1.0 - cloudOcc * 0.44;
+  if (uCloudCoverage > 0.14 && cloudDeckDelta > 1.0) {
+    float belowCloudDeck = smoothstep(0.0, 260.0, cloudDeckDelta);
+    vec2 cShadPos = (xz - uCloudWindOffset + sunDir.xz / max(sunDir.y, 0.25) * cloudDeckDelta) * 0.00018;
+    float cShadNoise = lutNoise(cShadPos * 256.0) * 0.65 + lutNoise(cShadPos * 512.0 + vec2(17.3, -9.1)) * 0.35;
+    float cloudOcc = smoothstep(0.76 - uCloudCoverage * 0.52, 0.92 - uCloudCoverage * 0.32, cShadNoise) * smoothstep(0.14, 0.52, uCloudCoverage) * belowCloudDeck;
+    cloudShadow = 1.0 - cloudOcc * 0.44;
+  }
 
   float NdotL = max(0.0, dot(N, sunDir));
   float wrapAmt = 0.28 * plushWrap;
@@ -848,7 +882,11 @@ varying vec3 vRayDir;
 void main() {
   vRayDir = normalize(position);
   vec4 clip = projectionMatrix * viewMatrix * vec4(cameraPosition + position * 120.0, 1.0);
-  gl_Position = vec4(clip.xy, clip.w * 0.999995, clip.w);
+  #ifdef USE_REVERSEDEPTHBUF
+    gl_Position = vec4(clip.xy, clip.w * 0.000005, clip.w);
+  #else
+    gl_Position = vec4(clip.xy, clip.w * 0.999995, clip.w);
+  #endif
 }
 `;
 
@@ -865,6 +903,7 @@ uniform vec3 uAerialFogColor;
 uniform float uMieStrength;
 uniform float uStarIntensity;
 uniform float uCloudBrightness;
+uniform float uDevLite;
 uniform sampler2D uMicroNoiseTex;
 
 varying vec3 vRayDir;
@@ -884,9 +923,18 @@ float cloudFbmFast(vec2 p) {
 
 void main() {
   vec3 dir = vRayDir / max(length(vRayDir), 1e-4);
+  float elev = clamp(dir.y, 0.0, 1.0);
+  if (uDevLite > 0.5) {
+    float hb = (1.0 - elev) * (1.0 - elev);
+    vec3 skyL = dir.y < 0.0 ? uAerialFogColor : mix(uSkyZenith, uSkyHorizon, hb);
+    gl_FragColor = vec4(skyL, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
+
   vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
 
-  float elev = clamp(dir.y, 0.0, 1.0);
   float horizonBlend = elev < 0.9999 ? pow(max(1.0 - elev, 1e-4), 2.8) : 0.0;
   vec3 sky = mix(uSkyZenith, uSkyHorizon, horizonBlend);
   if (dir.y < 0.0) {
@@ -931,10 +979,10 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
   const group = new THREE.Group();
   group.name = 'TERRENO_Clipmap_6_QuadCulled';
 
-  const texForest = createSeamlessPbrTextureFast('forest');
-  const texRock = createSeamlessPbrTextureFast('rock');
-  const texGravel = createSeamlessPbrTextureFast('gravel');
-  const texMeadow = createSeamlessPbrTextureFast('meadow');
+  let texForest = createSeamlessPbrTextureFast('forest');
+  let texRock = createSeamlessPbrTextureFast('rock');
+  let texGravel = createSeamlessPbrTextureFast('gravel');
+  let texMeadow = createSeamlessPbrTextureFast('meadow');
 
   // 1 Solid Center Ring (L0) + 1 Instanced Hollow Ring Mesh (L1..L11) + 1 Parity L-Trim (L1..L11) -> ZERO Z-fighting!
   const solidRingGeo = buildClipmapRingGeometry(CLIPMAP_HALF, true);
@@ -988,6 +1036,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     else braidedUniform.push(new THREE.Vector4(0, 0, 0, 0));
   }
 
+  const initLite = isDevLiteActive() ? 1.0 : 0.0;
   const sr = TERRENO_WORLD.southRect;
   const baseUniforms = {
     ...atmoUniforms,
@@ -1024,6 +1073,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     uSubPortals: { value: subPortalsUniform },
     uFords: { value: fordsUniform },
     uBraidedIslands: { value: braidedUniform },
+    uDevLite: { value: initLite },
   };
 
   const clipDefines = geomorph.hasFloatLinear ? { USE_HW_FLOAT_LINEAR: 1 } : {};
@@ -1053,6 +1103,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
   hollowMesh.renderOrder = 1;
   hollowMesh.matrixAutoUpdate = false;
   hollowMesh.updateMatrix();
+  hollowMesh.count = initLite > 0.5 ? 5 : (CLIPMAP_LEVELS - 1);
   hollowMesh.name = 'TERRENO_Clipmap_Rings_L1_L11';
   group.add(hollowMesh);
 
@@ -1063,6 +1114,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
   trimMesh.renderOrder = 1;
   trimMesh.matrixAutoUpdate = false;
   trimMesh.updateMatrix();
+  trimMesh.count = initLite > 0.5 ? 5 : (CLIPMAP_LEVELS - 1);
   trimMesh.name = 'TERRENO_Clipmap_LTrim_L1_L11';
   group.add(trimMesh);
 
@@ -1089,7 +1141,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
 
   const skyGeo = new THREE.SphereGeometry(1.0, 24, 14);
   const skyMat = new THREE.ShaderMaterial({
-    uniforms: { ...atmoUniforms, uMicroNoiseTex: { value: geomorph.microNoiseTexture } },
+    uniforms: { ...atmoUniforms, uMicroNoiseTex: { value: geomorph.microNoiseTexture }, uDevLite: { value: initLite } },
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
     side: THREE.BackSide,
@@ -1113,6 +1165,25 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     });
   }
 
+  function setDevLite(enabled) {
+    const on = Boolean(enabled);
+    baseUniforms.uDevLite.value = on ? 1.0 : 0.0;
+    skyMat.uniforms.uDevLite.value = on ? 1.0 : 0.0;
+    hollowMesh.count = on ? 5 : (CLIPMAP_LEVELS - 1);
+    trimMesh.count = on ? 5 : (CLIPMAP_LEVELS - 1);
+    if (!on && texForest.userData?._isDevLiteStub) {
+      texForest.dispose(); texRock.dispose(); texGravel.dispose(); texMeadow.dispose();
+      texForest = createSeamlessPbrTextureFast('forest', true);
+      texRock = createSeamlessPbrTextureFast('rock', true);
+      texGravel = createSeamlessPbrTextureFast('gravel', true);
+      texMeadow = createSeamlessPbrTextureFast('meadow', true);
+      baseUniforms.uTexForest.value = texForest;
+      baseUniforms.uTexRock.value = texRock;
+      baseUniforms.uTexGravel.value = texGravel;
+      baseUniforms.uTexMeadow.value = texMeadow;
+    }
+  }
+
   const innerHalf = CLIPMAP_HALF >> 1;
 
   function update(cameraPos) {
@@ -1121,8 +1192,9 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     const cz = cameraPos.z;
     let solidDirty = false;
     let hollowDirty = false;
+    const activeLevels = baseUniforms.uDevLite.value > 0.5 ? 6 : CLIPMAP_LEVELS;
 
-    for (let L = 0; L < CLIPMAP_LEVELS; L++) {
+    for (let L = 0; L < activeLevels; L++) {
       const r = rings[L];
       const ox = Math.floor(cx / r.snap) * r.snap;
       const oz = Math.floor(cz / r.snap) * r.snap;
@@ -1143,16 +1215,14 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     }
 
     if (solidDirty || hollowDirty) {
-      for (let L = 1; L < CLIPMAP_LEVELS; L++) {
+      for (let L = 1; L < activeLevels; L++) {
         const inner = rings[L - 1];
         const outer = rings[L];
         const sx = Math.round((inner.originX - outer.originX) / outer.step) > 0 ? 1 : 0;
         const sz = Math.round((inner.originZ - outer.originZ) / outer.step) > 0 ? 1 : 0;
         const o4 = (L - 1) * 4;
-        // Vertical 1-cell strip sits on +innerHalf (when sx=0) or -innerHalf (when sx=1)
         trimShiftData[o4] = sx === 0 ? innerHalf : -innerHalf;
         trimShiftData[o4 + 1] = 0.0;
-        // Horizontal 1-cell strip aligns with inner X span (0 or +1) and opposite Z edge (+innerHalf or -innerHalf)
         trimShiftData[o4 + 2] = sx === 0 ? 0.0 : 1.0;
         trimShiftData[o4 + 3] = sz === 0 ? innerHalf : -innerHalf;
       }
@@ -1185,6 +1255,7 @@ export function createTerrenoClipmap(geomorph, atmoUniforms) {
     rings,
     skyDome,
     setSurfaceSuper,
+    setDevLite,
     update,
     dispose,
   };

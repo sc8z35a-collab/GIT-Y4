@@ -1,6 +1,8 @@
 import { HOUSE } from './planData.js';
 import { HYPER_HOME_STATION, HYPER_NULL_STATION, HYPER_POD_LINE } from './hyperPodData.js';
 import { FirstPersonHouseExplorer } from './scene3d.js';
+import { prepareTerrenoGeomorphologyAsync } from './terreno/terrenoGeomorphology.js';
+import { isDevLiteActive, installDevLiteKeyTrigger, wasBootedInDevLite } from './devLiteMode.js';
 
 const STORAGE_SENS_KEY = 'narrow50_cam_sens';
 const STORAGE_SM11S_KEY = 'narrow50_sm11s';
@@ -32,6 +34,7 @@ const btnNullFireSpawn = document.getElementById('btn-nullfire-spawn');
 const toggleLight = document.getElementById('toggle-light');
 const toggleAudio = document.getElementById('toggle-audio');
 const togglePerfCb = document.getElementById('toggle-perf');
+const toggleDevLite = document.getElementById('toggle-dev-lite');
 const btnSummonNf = document.getElementById('btn-summon-nf');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnDriveExitSettings = document.getElementById('btn-drive-exit-settings');
@@ -381,10 +384,13 @@ if (btnInstall) {
   });
 }
 
-// ---- Pinnacle 2D-Only Cartographic Map Controller ----
-function ensureMap2D() {
-  if (terrenoMap2d || !explorer || !explorer.terreno || !terreno2dPanel) return terrenoMap2d;
-  terrenoMap2d = explorer.terreno.getOrCreateMap2D({
+// ---- Pinnacle 2D-Only Cartographic Map Controller (Lazy-Loaded via Dynamic import()) ----
+let terrenoMap2dPromise = null;
+async function ensureMap2D() {
+  if (terrenoMap2d) return terrenoMap2d;
+  if (!explorer || !explorer.terreno || !terreno2dPanel) return null;
+  if (terrenoMap2dPromise) return terrenoMap2dPromise;
+  const mapCallbacks = {
     onChangeAutopilotVehicle: (vehKey) => {
       playUi('ui_toggle');
       setSelectedAutopilotVehicle(vehKey);
@@ -414,13 +420,25 @@ function ensureMap2D() {
     onZoomTick: (zoomIn) => {
       playUi(zoomIn ? 'zoom_in' : 'zoom_out');
     },
+  };
+  terrenoMap2dPromise = (typeof explorer.terreno.getOrCreateMap2DAsync === 'function'
+    ? explorer.terreno.getOrCreateMap2DAsync(mapCallbacks)
+    : Promise.resolve(explorer.terreno.getOrCreateMap2D(mapCallbacks))
+  ).then((m2d) => {
+    terrenoMap2d = m2d;
+    if (m2d) {
+      m2d.mount(terreno2dPanel);
+      m2d.setSelectedVehicle(selectedAutopilotVehicle);
+      if (m2d.setJetPermitted && explorer && typeof explorer.isJetFlightPermitted === 'function') {
+        m2d.setJetPermitted(explorer.isJetFlightPermitted());
+      }
+    }
+    return m2d;
+  }).catch(() => {
+    terrenoMap2dPromise = null;
+    return null;
   });
-  terrenoMap2d.mount(terreno2dPanel);
-  terrenoMap2d.setSelectedVehicle(selectedAutopilotVehicle);
-  if (terrenoMap2d.setJetPermitted && explorer && typeof explorer.isJetFlightPermitted === 'function') {
-    terrenoMap2d.setJetPermitted(explorer.isJetFlightPermitted());
-  }
-  return terrenoMap2d;
+  return terrenoMap2dPromise;
 }
 
 function setMapMode(mode) {
@@ -452,10 +470,11 @@ function setMapMode(mode) {
       }
       if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
     } else {
-      const m2d = ensureMap2D();
-      if (m2d && lastPose) {
-        requestAnimationFrame(() => m2d.render(lastPose));
-      }
+      ensureMap2D().then((m2d) => {
+        if (mapVisible && mapMode === '2d' && m2d && lastPose) {
+          requestAnimationFrame(() => m2d.render(lastPose));
+        }
+      });
     }
   }
 }
@@ -891,10 +910,11 @@ function toggleMap(force = null) {
       if (m3d && lastPose) m3d.syncPlayerPose(lastPose);
       if (btnMap3dStop) btnMap3dStop.classList.toggle('hidden', !hasActiveAutopilot);
     } else {
-      const m2d = ensureMap2D();
-      if (m2d && lastPose) {
-        requestAnimationFrame(() => m2d.render(lastPose));
-      }
+      ensureMap2D().then((m2d) => {
+        if (mapVisible && mapMode === '2d' && m2d && lastPose) {
+          requestAnimationFrame(() => m2d.render(lastPose));
+        }
+      });
     }
   } else if (explorer) {
     explorer.setMapOpen(false);
@@ -915,11 +935,19 @@ function makeTelemetrySpan(prefix, value, suffix = '') {
 function renderTelemetry(t) {
   if (!perfGrid || !t) return;
   const frag = document.createDocumentFragment();
+  if (t.devLite) {
+    const badge = document.createElement('span');
+    badge.className = 'perf-devlite-badge';
+    badge.textContent = 'DEV-LITE';
+    frag.append(badge);
+  }
+  const triK = Number.isFinite(t.triangles) ? `${(t.triangles / 1000).toFixed(1)}k` : '--';
   frag.append(
     makeTelemetrySpan('', t.fps ?? '--', 'fps'),
     makeTelemetrySpan('', t.frameMs ?? '--', 'ms'),
-    makeTelemetrySpan('', `${t.scale ?? '--'}×`, t.surfaceSuper ? ' SM1.1S' : ''),
+    makeTelemetrySpan('', `${t.scale ?? '--'}×`, t.surfaceSuper && !t.devLite ? ' SM1.1S' : ''),
     makeTelemetrySpan('DC', t.drawCalls ?? '--'),
+    makeTelemetrySpan('T', triK),
   );
   if (explorer && typeof explorer.getApexDriveTelemetry === 'function') {
     const at = explorer.getApexDriveTelemetry();
@@ -1074,115 +1102,10 @@ function updateDriveHUD(driving, state = {}) {
   }
 }
 
-// ---- Initialize 3D Explorer ----
+// ---- 3D Explorer Reference (Initialized asynchronously in bootExplorer() after off-thread geomorphology prep) ----
 let explorer = null;
-try {
-  if (!canvas3dEl) throw new Error('Missing #canvas-3d container');
-  explorer = new FirstPersonHouseExplorer(canvas3dEl, {
-    onPoseUpdate: (pose) => {
-      lastPose = pose;
-      if (mapVisible && mapMode === '2d' && terrenoMap2d) {
-        terrenoMap2d.render(pose);
-      }
-    },
-    onMap3DFrame: (m3d, pose) => {
-      if (mapVisible && mapMode === '3d') {
-        renderMap3DLabels(m3d, pose);
-      }
-    },
-    onHyperPodChange: (active, state) => updatePodHUD(active, state),
-    onAimChange: (aim) => {
-      if (isDriving || mapVisible) {
-        if (reticleEl) reticleEl.classList.remove('aiming');
-        if (interactPromptEl) interactPromptEl.classList.add('hidden');
-        return;
-      }
-      const active = Boolean(aim);
-      if (reticleEl) reticleEl.classList.toggle('aiming', active);
-      if (interactPromptEl) interactPromptEl.classList.toggle('hidden', !active);
-      if (aim && interactLabelEl) {
-        interactLabelEl.textContent = aim.prompt;
-      }
-    },
-    onDriveChange: (driving, state) => updateDriveHUD(driving, state),
-    onStatusToast: (msg, kind) => showStatusToast(msg, kind),
-    onNullForceSelectReady: () => {
-      hideNfGuideCard();
-      toggleNfDestPanel(true);
-    },
-    onNullForceArrival: (dest) => {
-      toggleNfDestPanel(false);
-      showNfGuideCard(dest);
-    },
-    onNullForceOverlayClose: () => {
-      if (nfDestVisible) toggleNfDestPanel(false);
-      hideNfGuideCard();
-    },
-    onFlashlightChange: (on) => {
-      if (!isDriving && toggleLight) toggleLight.checked = Boolean(on);
-    },
-    onCrouchChange: (crouching) => {
-      if (mobCrouch) mobCrouch.classList.toggle('active', Boolean(crouching));
-    },
-    onAudioChange: (active) => {
-      if (toggleAudio) toggleAudio.checked = Boolean(active);
-    },
-    onSurfaceSuperChange: (on) => {
-      if (toggleSm11s) toggleSm11s.checked = Boolean(on);
-    },
-    onJetPermissionChange: (on) => {
-      const enabled = Boolean(on);
-      if (toggleJetFlight) toggleJetFlight.checked = enabled;
-      if (terrenoMap2d && terrenoMap2d.setJetPermitted) terrenoMap2d.setJetPermitted(enabled);
-    },
-    onStormChange: (on) => {
-      if (toggleStorm) toggleStorm.checked = Boolean(on);
-    },
-    onNullFireEnabledChange: (on) => {
-      if (toggleNullFire) toggleNullFire.checked = Boolean(on);
-    },
-    onNullFireUpdate: (st) => {
-      renderNullFireUI(st);
-    },
-    onNullFireHit: () => {
-      triggerNullFireHitFlash();
-    },
-    onPlayerDeath: (st) => {
-      showNullFireDeath(st);
-    },
-    onPlayerRespawn: (st) => {
-      hideNullFireDeath();
-      renderNullFireUI(st);
-    },
-    onWeatherChange: (st) => {
-      if (!st) return;
-      if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
-      if (weatherMetaEl) {
-        const temp = Number.isFinite(st.localTempC) ? `${Math.round(st.localTempC)}℃` : '';
-        weatherMetaEl.textContent = temp ? `${st.nameJp} ${temp}` : String(st.nameJp || '');
-      }
-      if (toggleAutoWeather) toggleAutoWeather.checked = Boolean(st.autoCycle);
-    },
-    onToggleMap: () => toggleMap(),
-    onToggleTelemetry: () => togglePerf(),
-    onToggleCommunityHub: () => toggleCommHub(),
-    onTelemetry: (t) => {
-      if (perfVisible) renderTelemetry(t);
-      syncNpcSocialHud();
-    },
-  });
-} catch (err) {
-  if (webglErrorEl) webglErrorEl.classList.remove('hidden');
-  if (webglErrorMsgEl) webglErrorMsgEl.textContent = String(err?.message || err);
-  if (hudTopEl) hudTopEl.classList.add('hidden');
-  if (touchLayerEl) touchLayerEl.classList.add('hidden');
-  if (reticleEl) reticleEl.classList.add('hidden');
-  if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
-  if (driveHudEl) driveHudEl.classList.add('hidden');
-  if (interactPromptEl) interactPromptEl.classList.add('hidden');
-}
 
-// ---- Restore Persisted Settings (Camera Sensitivity & SM1.1S) ----
+// ---- Restore Persisted Settings (Camera Sensitivity, SM1.1S & Developer Hyper-Lite Mode) ----
 function applySensitivity(val, persist = true) {
   const num = Number(val);
   const safeVal = Number.isFinite(num) ? num : 1.0;
@@ -1209,6 +1132,27 @@ function applyStorm(enabled, instant = false) {
   const on = Boolean(enabled);
   if (toggleStorm) toggleStorm.checked = on;
   if (explorer) explorer.setStormEnabled(on, instant);
+}
+
+function applyDevLite(enabled, persist = true, via = 'ui') {
+  const on = Boolean(enabled);
+  if (toggleDevLite) toggleDevLite.checked = on;
+  if (explorer && typeof explorer.setDevLiteMode === 'function') {
+    explorer.setDevLiteMode(on, persist);
+  }
+  const keyTag = via && via !== 'ui' ? ` [${via}]` : '';
+  if (on) {
+    const suffix = wasBootedInDevLite()
+      ? '（全項目最軽量・GPU 1/30以下）'
+      : '（GPU 1/30以下・間引き有効 / リロードで起動ベイクも最軽量）';
+    showStatusToast(`開発者用 超超軽量モード ON${keyTag}${suffix}`, 'ok');
+  } else {
+    const suffix = wasBootedInDevLite()
+      ? '（フル地形・高品質はリロードで完全復元）'
+      : '（通常高品質モードに復帰）';
+    showStatusToast(`開発者用 超超軽量モード OFF${keyTag}${suffix}`, 'info');
+  }
+  return on;
 }
 
 function applyJetFlight(enabled, silent = false) {
@@ -1325,6 +1269,7 @@ function syncAllSettingsUi() {
   syncNpcAiUi();
   syncAeroAiUi();
   syncWildAiUi();
+  if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
     ? explorer.getWeatherState()
@@ -1335,7 +1280,7 @@ function syncAllSettingsUi() {
     toggleJetFlight.checked = Boolean(explorer.isJetFlightPermitted());
   }
   if (toggleNullFire) toggleNullFire.checked = Boolean(explorer.nullFire?.enabled ?? true);
-  if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted;
+  if (toggleAudio && explorer.audio) toggleAudio.checked = !explorer.audio.muted && !explorer.devLiteMode;
   if (toggleLight && !isDriving) toggleLight.checked = Boolean(explorer.flashlightOn);
 }
 
@@ -1346,13 +1291,6 @@ function parseFiniteParam(raw) {
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : null;
 }
-
-try {
-  const savedSens = parseFiniteParam(localStorage.getItem(STORAGE_SENS_KEY));
-  if (savedSens !== null) applySensitivity(savedSens, false);
-  const savedSm11s = localStorage.getItem(STORAGE_SM11S_KEY);
-  if (savedSm11s === '1') applySm11s(true, false);
-} catch (_) {}
 
 // ---- Wire HUD & Settings Events ----
 if (btnMap) btnMap.addEventListener('click', () => toggleMap());
@@ -1616,6 +1554,17 @@ if (togglePerfCb) {
     togglePerf(togglePerfCb.checked);
   });
 }
+if (toggleDevLite) {
+  toggleDevLite.addEventListener('change', () => {
+    applyDevLite(toggleDevLite.checked, true, 'ui');
+  });
+}
+
+// Secret Developer Ultra-Ultra-Light Key Trigger (1-9, a-h only: Hold [7]+[g]+[h] OR type [1][3][7][g][h])
+installDevLiteKeyTrigger((via) => {
+  if (!explorer) return;
+  applyDevLite(!explorer.devLiteMode, true, via);
+});
 if (btnSummonNf) {
   btnSummonNf.addEventListener('click', () => {
     playUi('ui_toggle');
@@ -2133,252 +2082,429 @@ if (lookZone) {
   lookZone.addEventListener('lostpointercapture', (e) => releaseLook(e, false));
 }
 
-// ---- URL Parameters for Verification & Deep-Links ----
-const params = new URLSearchParams(window.location.search);
-if (explorer) {
-  const sensParam = parseFiniteParam(params.get('sens'));
-  if (sensParam !== null) applySensitivity(sensParam, false);
-  if (params.get('sm11s') === '1') applySm11s(true, false);
-  if (params.get('jet') === '1') applyJetFlight(true, true);
-  if (params.get('storm') === '1') applyStorm(true, true);
-  const ef = parseFiniteParam(params.get('elvFloor'));
-  if (ef !== null) {
-    explorer.snapElevator(ef, params.get('elvDoors') !== 'closed');
-  }
-  const xef = parseFiniteParam(params.get('extElvFloor'));
-  if (xef !== null) {
-    explorer.snapExtElevator(xef, params.get('extElvDoors') !== 'closed');
-  }
-  const nef = parseFiniteParam(params.get('nullElvFloor'));
-  if (nef !== null) {
-    explorer.snapNullElevator(nef, params.get('nullElvDoors') !== 'closed');
-  }
-  if (params.get('siloOpen') === '1') {
-    explorer.snapNullSilo(true);
-  }
-  if (params.get('k11Pose')) {
-    const rawParts = params.get('k11Pose').split(',');
-    const kx = parseFiniteParam(rawParts[0]);
-    const ky = parseFiniteParam(rawParts[1]);
-    const kz = parseFiniteParam(rawParts[2]);
-    const kyaw = parseFiniteParam(rawParts[3]);
-    if (kx !== null && kz !== null) {
-      explorer.setK11Pose(kx, ky, kz, kyaw !== null ? kyaw : 0);
-    }
-  }
-  if (params.get('camperPose')) {
-    const parts = params.get('camperPose').split(',');
-    const cx = parseFiniteParam(parts[0]);
-    const cz = parseFiniteParam(parts[1]);
-    const cyaw = parseFiniteParam(parts[2]);
-    const force = parts[3] === '1';
-    if (cx !== null && cz !== null) {
-      explorer.setCamperPose(cx, cz, cyaw !== null ? cyaw : 0, force);
-    }
-  }
-  if (params.get('keiPose')) {
-    const parts = params.get('keiPose').split(',');
-    const kx = parseFiniteParam(parts[0]);
-    const kz = parseFiniteParam(parts[1]);
-    const kyaw = parseFiniteParam(parts[2]);
-    const force = parts[3] === '1';
-    if (kx !== null && kz !== null) {
-      explorer.setKeiPose(kx, kz, kyaw !== null ? kyaw : 0, force);
-    }
-  }
-  if (params.get('armorPose')) {
-    const parts = params.get('armorPose').split(',');
-    const ax = parseFiniteParam(parts[0]);
-    const az = parseFiniteParam(parts[1]);
-    const ayaw = parseFiniteParam(parts[2]);
-    const force = parts[3] === '1';
-    if (ax !== null && az !== null) {
-      explorer.setArmorPose(ax, az, ayaw !== null ? ayaw : 0, force);
-    }
-  }
-  if (params.get('hitch') === '1') explorer.toggleArmorHitch(true);
-  if (params.get('shutters') === '1') explorer.toggleArmorShutters(true);
-  const floorParam = parseFiniteParam(params.get('floor'));
-  const yawParam = parseFiniteParam(params.get('yaw'));
-  const pitchParam = parseFiniteParam(params.get('pitch'));
-  if (params.get('hyperHome') === '1') {
-    explorer.snapHyperElevator('home', 1, true);
-    explorer.setPose(
-      HYPER_HOME_STATION.cx + 5.8,
-      HYPER_HOME_STATION.cz + 2.0,
-      yawParam !== null ? yawParam : 1.24,
-      pitchParam !== null ? pitchParam : 0.02,
-      1,
-    );
-  } else if (params.get('hyperB60') === '1') {
-    explorer.snapHyperElevator('home', -60, true);
-    explorer.snapHyperPod('home', true);
-    explorer.setPose(
-      HYPER_HOME_STATION.platform.minX + 1.15,
-      HYPER_HOME_STATION.cz,
-      yawParam !== null ? yawParam : -Math.PI * 0.5,
-      pitchParam !== null ? pitchParam : -0.02,
-      -60,
-    );
-  } else if (params.get('hyperPod') === '1') {
-    const startAtNull = params.get('hyperPodStation') === 'null';
-    explorer.snapHyperElevator(startAtNull ? 'null' : 'home', -60, true);
-    explorer.snapHyperPod(startAtNull ? 'null' : 'home', true);
-    const px = startAtNull ? HYPER_POD_LINE.endX : HYPER_POD_LINE.startX;
-    const pz = (startAtNull ? HYPER_POD_LINE.endZ : HYPER_POD_LINE.startZ) + (startAtNull ? -0.55 : 0.55);
-    explorer.setPose(
-      px,
-      pz,
-      yawParam !== null ? yawParam : (startAtNull ? 0 : Math.PI),
-      pitchParam !== null ? pitchParam : -0.05,
-      -60,
-    );
-    if (params.get('hyperPodGo') === '1') {
-      explorer.launchHyperPod(!startAtNull);
-    }
-  } else if (params.get('hyperNull') === '1') {
-    explorer.snapHyperElevator('null', 1, true);
-    explorer.setPose(
-      HYPER_NULL_STATION.cx - 4.8,
-      HYPER_NULL_STATION.cz + 6.8,
-      yawParam !== null ? yawParam : -1.12,
-      pitchParam !== null ? pitchParam : 0.02,
-      1,
-    );
-  } else if (params.get('b40') === '1') {
-    explorer.snapNullElevator(-40, true);
-    explorer.setPose(
-      -16.5,
-      29910.0,
-      yawParam !== null ? yawParam : -Math.PI * 0.5,
-      pitchParam !== null ? pitchParam : 0.08,
-      -40,
-    );
-  } else if (params.get('nullErea') === '1') {
-    explorer.teleportToLandmark('null_erea');
-    if (yawParam !== null || pitchParam !== null) {
-      const yw = yawParam !== null ? yawParam : explorer.yaw;
-      const pt = pitchParam !== null ? pitchParam : explorer.pitch;
-      const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
-      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
-    }
-  } else if (params.get('boardK11') === '1') {
-    const k11 = explorer.house?.airshipK11;
-    if (k11) {
-      const kFloor = (k11.dockedInSilo && explorer.house?.nullErea?.silo && explorer.house.nullErea.silo.liftProgress < 0.5) ? -40 : 1;
-      const wPos = explorer.k11LocalToWorld(2.40, 5.20);
-      const yaw = yawParam !== null ? yawParam : (k11.pose?.yaw ?? 0);
-      const pitch = pitchParam !== null ? pitchParam : -0.02;
-      explorer.setPose(wPos.x, wPos.z, yaw, pitch, kFloor);
-    }
-  } else if (params.get('landmark')) {
-    explorer.teleportToLandmark(params.get('landmark'));
-    if (yawParam !== null || pitchParam !== null) {
-      const yw = yawParam !== null ? yawParam : explorer.yaw;
-      const pt = pitchParam !== null ? pitchParam : explorer.pitch;
-      const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
-      explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
-    }
-  } else if (params.get('armorLocal')) {
-    const parts = params.get('armorLocal').split(',');
-    const lx = parseFiniteParam(parts[0]);
-    const lz = parseFiniteParam(parts[1]);
-    const yaw = yawParam !== null ? yawParam : 0;
-    const pitch = pitchParam !== null ? pitchParam : -0.04;
-    if (lx !== null && lz !== null) {
-      const wPos = explorer.armorLocalToWorld(lx, lz);
-      explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
-    }
-  } else if (params.get('keiLocal')) {
-    const parts = params.get('keiLocal').split(',');
-    const lx = parseFiniteParam(parts[0]);
-    const lz = parseFiniteParam(parts[1]);
-    const yaw = yawParam !== null ? yawParam : 0;
-    const pitch = pitchParam !== null ? pitchParam : -0.05;
-    if (lx !== null && lz !== null) {
-      const wPos = explorer.keiLocalToWorld(lx, lz);
-      explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
-    }
-  } else if (params.get('camperLocal')) {
-    const parts = params.get('camperLocal').split(',');
-    const lx = parseFiniteParam(parts[0]);
-    const lz = parseFiniteParam(parts[1]);
-    const yaw = yawParam !== null ? yawParam : 0;
-    const pitch = pitchParam !== null ? pitchParam : -0.04;
-    if (lx !== null && lz !== null) {
-      const wPos = explorer.camperLocalToWorld(lx, lz);
-      explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
-    }
-  } else if (params.get('pos')) {
-    const parts = params.get('pos').split(',');
-    const x = parseFiniteParam(parts[0]);
-    const z = parseFiniteParam(parts[1]);
-    const yaw = yawParam !== null ? yawParam : Math.PI - 0.24;
-    const pitch = pitchParam !== null ? pitchParam : -0.04;
-    if (x !== null && z !== null) explorer.setPose(x, z, yaw, pitch, floorParam);
-  } else if (floorParam !== null) {
-    explorer.setPose(1.62, 6.25, Math.PI - 0.24, -0.04, floorParam);
-  }
-  const my = parseFiniteParam(params.get('elvMidY'));
-  if (my !== null) {
-    explorer.snapElevatorMidShaft(my, 1);
-  }
-  if (params.get('doors') === 'open') explorer.openDoors();
-  if (params.get('nfPose')) {
-    const parts = params.get('nfPose').split(',');
-    const nx = parseFiniteParam(parts[0]);
-    const ny = parseFiniteParam(parts[1]);
-    const nz = parseFiniteParam(parts[2]);
-    const nyaw = parseFiniteParam(parts[3]);
-    if (nx !== null && nz !== null) {
-      explorer.setNullForcePose(nx, ny, nz, nyaw !== null ? nyaw : 0);
-    }
-  }
-  if (params.get('drive') === '1') explorer.toggleCamperDrive(true);
-  if (params.get('driveKei') === '1') explorer.toggleKeiDrive(true);
-  if (params.get('driveArmor') === '1') explorer.toggleArmorDrive(true);
-  if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
-  if (params.get('boardNullForce') === '1') {
-    explorer.toggleNullForce(true, { autoAscent: params.get('nfAutoAscent') === '1' });
-    if (params.get('nfCam')) explorer.cycleDriveCameraMode(params.get('nfCam'));
-    if (params.get('nfDest')) explorer.selectNullForceDestination(params.get('nfDest'));
-  }
-  if (params.get('flash') === '1') explorer.toggleFlashlight(true);
-  const npcParam = params.get('npc');
-  if (npcParam !== null) {
-    const nIdx = parseFiniteParam(npcParam);
-    // ?npc=1 -> NPC #0 (健太), ?npc=2 -> NPC #1 (美咲), ?npc=3 -> NPC #2 (蓮), ?npc=0 -> NPC #0
-    const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
-    explorer.teleportNearNpc(targetIdx);
-  }
-  if (params.get('nullFire') === 'off' || params.get('nullFire') === '0') {
-    explorer.setNullFireEnabled(false);
-  } else if (params.get('nullFire') === '1') {
-    const nfAlt = parseFiniteParam(params.get('nullFireAlt'));
-    const nfHoriz = parseFiniteParam(params.get('nullFireHoriz'));
-    const opts = {};
-    if (nfAlt !== null) opts.altitudeOffsetM = nfAlt;
-    if (nfHoriz !== null) opts.horizOffsetM = nfHoriz;
-    explorer.spawnNullFire(opts);
-  }
-}
-syncAllSettingsUi();
-
-if (params.get('perf') === '1') togglePerf(true);
-if (params.get('settings') === '1') toggleSettings(true);
-if (params.get('mapMode') === '3d') setMapMode('3d');
-if (params.get('map') === '1') {
-  toggleMap(true);
-  const mz = parseFiniteParam(params.get('mapZoom'));
-  if (mz !== null && mapMode === '2d') {
-    const mcParts = params.get('mapCenter') ? params.get('mapCenter').split(',') : null;
-    const mcx = mcParts ? parseFiniteParam(mcParts[0]) : null;
-    const mcz = mcParts ? parseFiniteParam(mcParts[1]) : null;
-    requestAnimationFrame(() => {
-      const m2d = ensureMap2D();
-      if (m2d) m2d.setView(mz, mcx, mcz);
+// ---- Asynchronous Boot: Off-Thread / IndexedDB / Dev-Lite Geomorphology + 3D Explorer ----
+async function bootExplorer() {
+  const params = new URLSearchParams(window.location.search);
+  const devLiteBoot = isDevLiteActive();
+  try {
+    if (!canvas3dEl) throw new Error('Missing #canvas-3d container');
+    const prebakedGeomorph = await prepareTerrenoGeomorphologyAsync(devLiteBoot);
+    explorer = new FirstPersonHouseExplorer(canvas3dEl, {
+      prebakedGeomorph,
+      onPoseUpdate: (pose) => {
+        lastPose = pose;
+        if (mapVisible && mapMode === '2d' && terrenoMap2d) {
+          terrenoMap2d.render(pose);
+        }
+      },
+      onMap3DFrame: (m3d, pose) => {
+        if (mapVisible && mapMode === '3d') {
+          renderMap3DLabels(m3d, pose);
+        }
+      },
+      onHyperPodChange: (active, state) => updatePodHUD(active, state),
+      onAimChange: (aim) => {
+        if (isDriving || mapVisible) {
+          if (reticleEl) reticleEl.classList.remove('aiming');
+          if (interactPromptEl) interactPromptEl.classList.add('hidden');
+          return;
+        }
+        const active = Boolean(aim);
+        if (reticleEl) reticleEl.classList.toggle('aiming', active);
+        if (interactPromptEl) interactPromptEl.classList.toggle('hidden', !active);
+        if (aim && interactLabelEl) {
+          interactLabelEl.textContent = aim.prompt;
+        }
+      },
+      onDriveChange: (driving, state) => updateDriveHUD(driving, state),
+      onStatusToast: (msg, kind) => showStatusToast(msg, kind),
+      onNullForceSelectReady: () => {
+        hideNfGuideCard();
+        toggleNfDestPanel(true);
+      },
+      onNullForceArrival: (dest) => {
+        toggleNfDestPanel(false);
+        showNfGuideCard(dest);
+      },
+      onNullForceOverlayClose: () => {
+        if (nfDestVisible) toggleNfDestPanel(false);
+        hideNfGuideCard();
+      },
+      onFlashlightChange: (on) => {
+        if (!isDriving && toggleLight) toggleLight.checked = Boolean(on);
+      },
+      onCrouchChange: (crouching) => {
+        if (mobCrouch) mobCrouch.classList.toggle('active', Boolean(crouching));
+      },
+      onAudioChange: (active) => {
+        if (toggleAudio) toggleAudio.checked = Boolean(active);
+      },
+      onSurfaceSuperChange: (on) => {
+        if (toggleSm11s) toggleSm11s.checked = Boolean(on);
+      },
+      onDevLiteChange: (on) => {
+        if (toggleDevLite) toggleDevLite.checked = Boolean(on);
+      },
+      onJetPermissionChange: (on) => {
+        const enabled = Boolean(on);
+        if (toggleJetFlight) toggleJetFlight.checked = enabled;
+        if (terrenoMap2d && terrenoMap2d.setJetPermitted) terrenoMap2d.setJetPermitted(enabled);
+      },
+      onStormChange: (on) => {
+        if (toggleStorm) toggleStorm.checked = Boolean(on);
+      },
+      onNullFireEnabledChange: (on) => {
+        if (toggleNullFire) toggleNullFire.checked = Boolean(on);
+      },
+      onNullFireUpdate: (st) => {
+        renderNullFireUI(st);
+      },
+      onNullFireHit: () => {
+        triggerNullFireHitFlash();
+      },
+      onPlayerDeath: (st) => {
+        showNullFireDeath(st);
+      },
+      onPlayerRespawn: (st) => {
+        hideNullFireDeath();
+        renderNullFireUI(st);
+      },
+      onWeatherChange: (st) => {
+        if (!st) return;
+        if (selectWeather && st.id && selectWeather.value !== st.id) selectWeather.value = st.id;
+        if (weatherMetaEl) {
+          const temp = Number.isFinite(st.localTempC) ? `${Math.round(st.localTempC)}℃` : '';
+          weatherMetaEl.textContent = temp ? `${st.nameJp} ${temp}` : String(st.nameJp || '');
+        }
+        if (toggleAutoWeather) toggleAutoWeather.checked = Boolean(st.autoCycle);
+      },
+      onToggleMap: () => toggleMap(),
+      onToggleTelemetry: () => togglePerf(),
+      onToggleCommunityHub: () => toggleCommHub(),
+      onTelemetry: (t) => {
+        if (perfVisible) renderTelemetry(t);
+        syncNpcSocialHud();
+      },
     });
+  } catch (err) {
+    if (webglErrorEl) webglErrorEl.classList.remove('hidden');
+    if (webglErrorMsgEl) webglErrorMsgEl.textContent = String(err?.message || err);
+    if (hudTopEl) hudTopEl.classList.add('hidden');
+    if (touchLayerEl) touchLayerEl.classList.add('hidden');
+    if (reticleEl) reticleEl.classList.add('hidden');
+    if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
+    if (driveHudEl) driveHudEl.classList.add('hidden');
+    if (interactPromptEl) interactPromptEl.classList.add('hidden');
   }
+
+  try {
+    const savedSens = parseFiniteParam(localStorage.getItem(STORAGE_SENS_KEY));
+    if (savedSens !== null) applySensitivity(savedSens, false);
+    const savedSm11s = localStorage.getItem(STORAGE_SM11S_KEY);
+    if (savedSm11s === '1' && !devLiteBoot) applySm11s(true, false);
+  } catch (_) {}
+
+  // ---- URL Parameters for Verification & Deep-Links ----
+  if (explorer) {
+    const sensParam = parseFiniteParam(params.get('sens'));
+    if (sensParam !== null) applySensitivity(sensParam, false);
+    if (params.get('sm11s') === '1' && !explorer.devLiteMode) applySm11s(true, false);
+    if (params.get('jet') === '1') applyJetFlight(true, true);
+    if (params.get('storm') === '1' && !explorer.devLiteMode) applyStorm(true, true);
+
+    const floorParam = parseFiniteParam(params.get('floor'));
+    const ef = parseFiniteParam(params.get('elvFloor'));
+    const nef = parseFiniteParam(params.get('nullElvFloor'));
+    const lmParam = params.get('landmark');
+    const needDeep = (floorParam !== null && floorParam <= 0 && floorParam > -40) || (ef !== null && ef <= 0);
+    const needNull = params.get('b40') === '1'
+      || params.get('nullErea') === '1'
+      || params.get('hyperNull') === '1'
+      || (params.get('hyperPod') === '1' && params.get('hyperPodStation') === 'null')
+      || params.get('boardK11') === '1'
+      || params.get('flyK11') === '1'
+      || params.get('siloOpen') === '1'
+      || Boolean(params.get('k11Pose'))
+      || nef !== null
+      || lmParam === 'null_erea';
+    const needVillage = lmParam === 'village';
+    const preloads = [];
+    if (needDeep) preloads.push(explorer.ensureZoneLoaded('deepBasement'));
+    if (needNull) preloads.push(explorer.ensureZoneLoaded('nullErea'));
+    if (needVillage) preloads.push(explorer.ensureZoneLoaded('village'));
+    if (preloads.length > 0) {
+      await Promise.all(preloads);
+    }
+
+    if (ef !== null) {
+      explorer.snapElevator(ef, params.get('elvDoors') !== 'closed');
+    }
+    const xef = parseFiniteParam(params.get('extElvFloor'));
+    if (xef !== null) {
+      explorer.snapExtElevator(xef, params.get('extElvDoors') !== 'closed');
+    }
+    if (nef !== null) {
+      explorer.snapNullElevator(nef, params.get('nullElvDoors') !== 'closed');
+    }
+    if (params.get('siloOpen') === '1') {
+      explorer.snapNullSilo(true);
+    }
+    if (params.get('k11Pose')) {
+      const rawParts = params.get('k11Pose').split(',');
+      const kx = parseFiniteParam(rawParts[0]);
+      const ky = parseFiniteParam(rawParts[1]);
+      const kz = parseFiniteParam(rawParts[2]);
+      const kyaw = parseFiniteParam(rawParts[3]);
+      if (kx !== null && kz !== null) {
+        explorer.setK11Pose(kx, ky, kz, kyaw !== null ? kyaw : 0);
+      }
+    }
+    if (params.get('camperPose')) {
+      const parts = params.get('camperPose').split(',');
+      const cx = parseFiniteParam(parts[0]);
+      const cz = parseFiniteParam(parts[1]);
+      const cyaw = parseFiniteParam(parts[2]);
+      const force = parts[3] === '1';
+      if (cx !== null && cz !== null) {
+        explorer.setCamperPose(cx, cz, cyaw !== null ? cyaw : 0, force);
+      }
+    }
+    if (params.get('keiPose')) {
+      const parts = params.get('keiPose').split(',');
+      const kx = parseFiniteParam(parts[0]);
+      const kz = parseFiniteParam(parts[1]);
+      const kyaw = parseFiniteParam(parts[2]);
+      const force = parts[3] === '1';
+      if (kx !== null && kz !== null) {
+        explorer.setKeiPose(kx, kz, kyaw !== null ? kyaw : 0, force);
+      }
+    }
+    if (params.get('armorPose')) {
+      const parts = params.get('armorPose').split(',');
+      const ax = parseFiniteParam(parts[0]);
+      const az = parseFiniteParam(parts[1]);
+      const ayaw = parseFiniteParam(parts[2]);
+      const force = parts[3] === '1';
+      if (ax !== null && az !== null) {
+        explorer.setArmorPose(ax, az, ayaw !== null ? ayaw : 0, force);
+      }
+    }
+    if (params.get('hitch') === '1') explorer.toggleArmorHitch(true);
+    if (params.get('shutters') === '1') explorer.toggleArmorShutters(true);
+    const yawParam = parseFiniteParam(params.get('yaw'));
+    const pitchParam = parseFiniteParam(params.get('pitch'));
+    if (params.get('hyperHome') === '1') {
+      explorer.snapHyperElevator('home', 1, true);
+      explorer.setPose(
+        HYPER_HOME_STATION.cx + 5.8,
+        HYPER_HOME_STATION.cz + 2.0,
+        yawParam !== null ? yawParam : 1.24,
+        pitchParam !== null ? pitchParam : 0.02,
+        1,
+      );
+    } else if (params.get('hyperB60') === '1') {
+      explorer.snapHyperElevator('home', -60, true);
+      explorer.snapHyperPod('home', true);
+      explorer.setPose(
+        HYPER_HOME_STATION.platform.minX + 1.15,
+        HYPER_HOME_STATION.cz,
+        yawParam !== null ? yawParam : -Math.PI * 0.5,
+        pitchParam !== null ? pitchParam : -0.02,
+        -60,
+      );
+    } else if (params.get('hyperPod') === '1') {
+      const startAtNull = params.get('hyperPodStation') === 'null';
+      explorer.snapHyperElevator(startAtNull ? 'null' : 'home', -60, true);
+      explorer.snapHyperPod(startAtNull ? 'null' : 'home', true);
+      const px = startAtNull ? HYPER_POD_LINE.endX : HYPER_POD_LINE.startX;
+      const pz = (startAtNull ? HYPER_POD_LINE.endZ : HYPER_POD_LINE.startZ) + (startAtNull ? -0.55 : 0.55);
+      explorer.setPose(
+        px,
+        pz,
+        yawParam !== null ? yawParam : (startAtNull ? 0 : Math.PI),
+        pitchParam !== null ? pitchParam : -0.05,
+        -60,
+      );
+      if (params.get('hyperPodGo') === '1') {
+        explorer.launchHyperPod(!startAtNull);
+      }
+    } else if (params.get('hyperNull') === '1') {
+      explorer.snapHyperElevator('null', 1, true);
+      explorer.setPose(
+        HYPER_NULL_STATION.cx - 4.8,
+        HYPER_NULL_STATION.cz + 6.8,
+        yawParam !== null ? yawParam : -1.12,
+        pitchParam !== null ? pitchParam : 0.02,
+        1,
+      );
+    } else if (params.get('b40') === '1') {
+      explorer.snapNullElevator(-40, true);
+      explorer.setPose(
+        -16.5,
+        29910.0,
+        yawParam !== null ? yawParam : -Math.PI * 0.5,
+        pitchParam !== null ? pitchParam : 0.08,
+        -40,
+      );
+    } else if (params.get('nullErea') === '1') {
+      explorer.teleportToLandmark('null_erea');
+      if (yawParam !== null || pitchParam !== null) {
+        const yw = yawParam !== null ? yawParam : explorer.yaw;
+        const pt = pitchParam !== null ? pitchParam : explorer.pitch;
+        const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
+        explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
+      }
+    } else if (params.get('boardK11') === '1') {
+      const k11 = explorer.house?.airshipK11;
+      if (k11) {
+        const kFloor = (k11.dockedInSilo && explorer.house?.nullErea?.silo && explorer.house.nullErea.silo.liftProgress < 0.5) ? -40 : 1;
+        const wPos = explorer.k11LocalToWorld(2.40, 5.20);
+        const yaw = yawParam !== null ? yawParam : (k11.pose?.yaw ?? 0);
+        const pitch = pitchParam !== null ? pitchParam : -0.02;
+        explorer.setPose(wPos.x, wPos.z, yaw, pitch, kFloor);
+      }
+    } else if (lmParam) {
+      explorer.teleportToLandmark(lmParam);
+      if (yawParam !== null || pitchParam !== null) {
+        const yw = yawParam !== null ? yawParam : explorer.yaw;
+        const pt = pitchParam !== null ? pitchParam : explorer.pitch;
+        const keepFloor = Number.isFinite(explorer.currentFloor) ? explorer.currentFloor : 1;
+        explorer.setPose(explorer.playerPos.x, explorer.playerPos.z, yw, pt, keepFloor);
+      }
+    } else if (params.get('armorLocal')) {
+      const parts = params.get('armorLocal').split(',');
+      const lx = parseFiniteParam(parts[0]);
+      const lz = parseFiniteParam(parts[1]);
+      const yaw = yawParam !== null ? yawParam : 0;
+      const pitch = pitchParam !== null ? pitchParam : -0.04;
+      if (lx !== null && lz !== null) {
+        const wPos = explorer.armorLocalToWorld(lx, lz);
+        explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
+      }
+    } else if (params.get('keiLocal')) {
+      const parts = params.get('keiLocal').split(',');
+      const lx = parseFiniteParam(parts[0]);
+      const lz = parseFiniteParam(parts[1]);
+      const yaw = yawParam !== null ? yawParam : 0;
+      const pitch = pitchParam !== null ? pitchParam : -0.05;
+      if (lx !== null && lz !== null) {
+        const wPos = explorer.keiLocalToWorld(lx, lz);
+        explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
+      }
+    } else if (params.get('camperLocal')) {
+      const parts = params.get('camperLocal').split(',');
+      const lx = parseFiniteParam(parts[0]);
+      const lz = parseFiniteParam(parts[1]);
+      const yaw = yawParam !== null ? yawParam : 0;
+      const pitch = pitchParam !== null ? pitchParam : -0.04;
+      if (lx !== null && lz !== null) {
+        const wPos = explorer.camperLocalToWorld(lx, lz);
+        explorer.setPose(wPos.x, wPos.z, yaw, pitch, floorParam !== null ? floorParam : 1);
+      }
+    } else if (params.get('pos')) {
+      const parts = params.get('pos').split(',');
+      const x = parseFiniteParam(parts[0]);
+      const z = parseFiniteParam(parts[1]);
+      const yaw = yawParam !== null ? yawParam : Math.PI - 0.24;
+      const pitch = pitchParam !== null ? pitchParam : -0.04;
+      if (x !== null && z !== null) explorer.setPose(x, z, yaw, pitch, floorParam);
+    } else if (floorParam !== null) {
+      explorer.setPose(1.62, 6.25, Math.PI - 0.24, -0.04, floorParam);
+    }
+    const my = parseFiniteParam(params.get('elvMidY'));
+    if (my !== null) {
+      explorer.snapElevatorMidShaft(my, 1);
+    }
+    if (params.get('doors') === 'open') explorer.openDoors();
+    if (params.get('nfPose')) {
+      const parts = params.get('nfPose').split(',');
+      const nx = parseFiniteParam(parts[0]);
+      const ny = parseFiniteParam(parts[1]);
+      const nz = parseFiniteParam(parts[2]);
+      const nyaw = parseFiniteParam(parts[3]);
+      if (nx !== null && nz !== null) {
+        explorer.setNullForcePose(nx, ny, nz, nyaw !== null ? nyaw : 0);
+      }
+    }
+    if (params.get('drive') === '1') explorer.toggleCamperDrive(true);
+    if (params.get('driveKei') === '1') explorer.toggleKeiDrive(true);
+    if (params.get('driveArmor') === '1') explorer.toggleArmorDrive(true);
+    if (params.get('flyK11') === '1') explorer.toggleK11Pilot(true);
+    if (params.get('boardNullForce') === '1') {
+      explorer.toggleNullForce(true, { autoAscent: params.get('nfAutoAscent') === '1' });
+      if (params.get('nfCam')) explorer.cycleDriveCameraMode(params.get('nfCam'));
+      if (params.get('nfDest')) explorer.selectNullForceDestination(params.get('nfDest'));
+    }
+    if (params.get('flash') === '1') explorer.toggleFlashlight(true);
+    const npcParam = params.get('npc');
+    if (npcParam !== null) {
+      const nIdx = parseFiniteParam(npcParam);
+      // ?npc=1 -> NPC #0 (健太), ?npc=2 -> NPC #1 (美咲), ?npc=3 -> NPC #2 (蓮), ?npc=0 -> NPC #0
+      const targetIdx = nIdx !== null && nIdx >= 1 ? Math.round(nIdx) - 1 : 0;
+      explorer.teleportNearNpc(targetIdx);
+    }
+    if (params.get('nullFire') === 'off' || params.get('nullFire') === '0') {
+      explorer.setNullFireEnabled(false);
+    } else if (params.get('nullFire') === '1') {
+      const nfAlt = parseFiniteParam(params.get('nullFireAlt'));
+      const nfHoriz = parseFiniteParam(params.get('nullFireHoriz'));
+      const opts = {};
+      if (nfAlt !== null) opts.altitudeOffsetM = nfAlt;
+      if (nfHoriz !== null) opts.horizOffsetM = nfHoriz;
+      explorer.spawnNullFire(opts);
+    }
+  }
+  syncAllSettingsUi();
+
+  if (params.get('perf') === '1') togglePerf(true);
+  if (params.get('settings') === '1') toggleSettings(true);
+  if (params.get('mapMode') === '3d') setMapMode('3d');
+  if (params.get('map') === '1') {
+    toggleMap(true);
+    const mz = parseFiniteParam(params.get('mapZoom'));
+    if (mz !== null && mapMode === '2d') {
+      const mcParts = params.get('mapCenter') ? params.get('mapCenter').split(',') : null;
+      const mcx = mcParts ? parseFiniteParam(mcParts[0]) : null;
+      const mcz = mcParts ? parseFiniteParam(mcParts[1]) : null;
+      ensureMap2D().then((m2d) => {
+        if (m2d) m2d.setView(mz, mcx, mcz);
+      });
+    }
+  }
+
+  if (explorer && explorer.devLiteMode) {
+    showStatusToast('開発者用 超超軽量モード 起動完了（7+g+h / 137gh で切替）', 'ok');
+  }
+
+  window.__FPS_APP__ = {
+    explorer,
+    toggleSettings,
+    toggleMap,
+    toggleCommHub,
+    toggleNfDestPanel,
+    setMapMode,
+    applySensitivity,
+    applySm11s,
+    applyJetFlight,
+    applyStorm,
+    applyDevLite,
+    showStatusToast,
+    getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
+    teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
+    getMap2D: () => terrenoMap2d,
+    ensureMap2D,
+    getMap3D: () => explorer?.getOrCreateMap3D?.() || null,
+    setMapZoom: async (z, wx = null, wz = null) => (await ensureMap2D())?.setView(z, wx, wz),
+    launchHyperPod: (toNull = null) => explorer?.launchHyperPod?.(toNull),
+    skipHyperPodApproach: () => explorer?.skipHyperPodApproach?.(),
+    nullFire: {
+      spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
+      dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
+      setEnabled: (on) => explorer?.setNullFireEnabled?.(on) ?? false,
+      getState: () => explorer?.getNullFireState?.() ?? null,
+      respawn: () => explorer?.respawnPlayer?.() ?? false,
+    },
+  };
 }
 
 // ---- AAA World-Aware NPC & Camper Cabin Companion Card + Community Hub Controller ----
@@ -2620,30 +2746,4 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.__FPS_APP__ = {
-  explorer,
-  toggleSettings,
-  toggleMap,
-  toggleCommHub,
-  toggleNfDestPanel,
-  setMapMode,
-  applySensitivity,
-  applySm11s,
-  applyJetFlight,
-  applyStorm,
-  showStatusToast,
-  getNpcTelemetry: () => explorer?.getNpcTelemetry?.() ?? null,
-  teleportNearNpc: (idx = 0) => explorer?.teleportNearNpc?.(idx) ?? false,
-  getMap2D: () => ensureMap2D(),
-  getMap3D: () => explorer?.getOrCreateMap3D?.() || null,
-  setMapZoom: (z, wx = null, wz = null) => ensureMap2D()?.setView(z, wx, wz),
-  launchHyperPod: (toNull = null) => explorer?.launchHyperPod?.(toNull),
-  skipHyperPodApproach: () => explorer?.skipHyperPodApproach?.(),
-  nullFire: {
-    spawn: (opts = {}) => explorer?.spawnNullFire?.(opts) ?? false,
-    dismiss: (reschedule = true) => explorer?.dismissNullFire?.(reschedule),
-    setEnabled: (on) => explorer?.setNullFireEnabled?.(on) ?? false,
-    getState: () => explorer?.getNullFireState?.() ?? null,
-    respawn: () => explorer?.respawnPlayer?.() ?? false,
-  },
-};
+bootExplorer();

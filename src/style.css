@@ -337,6 +337,16 @@ html, body {
   font-weight: 700;
 }
 
+.perf-devlite-badge {
+  color: #5ef2b6;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.setting-toggle-dev span:first-child {
+  color: #8bf5ca;
+}
+
 /* Consolidated Landscape Minimalist Settings Drawer */
 .settings-sheet {
   position: absolute;

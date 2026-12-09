@@ -5,11 +5,18 @@ import { SinglePassPostFX } from './postfx.js';
 import { AdaptiveMobileEngine } from './adaptiveEngine.js';
 import { SpatialForestAudio } from './audioEngine.js';
 import {
+  initTextureLoader,
+  setTexturesDevLiteMode,
   flushTextureUploadQueue,
   prioritizeTexturesForObject,
   registerStaticTextureForPreload,
   getTextureQueueStats,
 } from './textures.js';
+import {
+  isDevLiteActive,
+  setDevLiteActive,
+  DevLiteMaterialSwapper,
+} from './devLiteMode.js';
 import {
   FLOORS, HOUSE, ANNEX, ANNEX_FLOORS, getAnnexAtticCeilingY,
   STORAGE, STORAGE_FLOORS, CAMPER, CAMPER_SHEETS, KEI, KEI_PLAN, SHEET_OFFSETS, getAtticCeilingY,
@@ -275,6 +282,19 @@ export class FirstPersonHouseExplorer {
     this._contextLost = false;
     this._boundListeners = [];
 
+    this.devLiteMode = isDevLiteActive();
+    this._devLiteSwapper = new DevLiteMaterialSwapper();
+    this._lastRaycastTs = 0;
+    this._cachedAim = null;
+    this._lastRenderTs = 0;
+    this._lastCullTs = 0;
+    this._lastCullFloor = null;
+    this._lastCullBldg = null;
+    this._forceDevLiteRender = true;
+    this._propById = new Map();
+    this._doorById = new Map();
+    this._baseHemiIntensity = 0.22;
+
     // Paranormal Entity 「null fire」 & Player 2-Hit Lethality State
     this.playerDead = false;
     this.playerDeathAnim = 0.0;
@@ -286,13 +306,18 @@ export class FirstPersonHouseExplorer {
     this._initScene();
     this._initDarkForestLighting();
 
-    this.house = buildHouse3D(this.scene, this.renderer);
+    this.house = buildHouse3D(this.scene, this.renderer, this.callbacks.prebakedGeomorph || null);
     this.terreno = this.house.terreno;
-    this.atmosphere = createVolumetricAtmosphere(this.scene);
+    this._rebuildInteractableMaps();
+    this.atmosphere = this.devLiteMode ? null : createVolumetricAtmosphere(this.scene);
     this._initFlashlight();
     this.postfx = new SinglePassPostFX(this.renderer);
     this.adaptive = new AdaptiveMobileEngine(this.renderer, this.postfx, this.house, this.scene);
     this.audio = new SpatialForestAudio();
+    if (this.devLiteMode && this.audio.setDevLiteMode) {
+      this.audio.setDevLiteMode(true);
+    }
+
     this.nullFire = new NullFireEntity(this.scene);
     // Route null fire crimson light through AdaptiveMobileEngine's fixed GPU PointLight pool (zero shader recompiles!)
     if (this.house && Array.isArray(this.house.exteriorFillLights) && this.nullFire.glowLight) {
@@ -317,7 +342,7 @@ export class FirstPersonHouseExplorer {
     // BIO-WALKER v1.1 "APEX-BIPED G4 PRO": 3 simultaneous 28-DOF articulated biomechanical walking NPCs
     this.npcSystem = createBioWalkerNpcSystem(this.scene, this.terreno, {
       onFootstep: (npc, nx, nz, intensity, dist) => {
-        if (!this.audio || this.audio.muted || dist > 16.0) return;
+        if (!this.audio || this.audio.muted || this.devLiteMode || dist > 16.0) return;
         if (npc.floor !== this.currentFloor && !(this.currentFloor === 1 && npc.floor === 1)) return;
         const dx = nx - this.playerPos.x;
         const dz = nz - this.playerPos.z;
@@ -328,12 +353,12 @@ export class FirstPersonHouseExplorer {
         this.audio.playFootstep(npc.floor === -60 ? 'tile' : 'gravel', { gainScale: atten, pan });
       },
       onShoulderBump: (_npc, amp, dist) => {
-        if (!this.audio || this.audio.muted || dist > 4.0) return;
+        if (!this.audio || this.audio.muted || this.devLiteMode || dist > 4.0) return;
         if (typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
         else this.audio.playFootstep('grass', { gainScale: Math.min(0.9, 0.45 * amp) });
       },
       onVehicleHit: (_npc, spd, dist) => {
-        if (!this.audio || this.audio.muted || dist > 24.0) return;
+        if (!this.audio || this.audio.muted || this.devLiteMode || dist > 24.0) return;
         if (typeof this.audio.playVehicleCollision === 'function') {
           this.audio.playVehicleCollision(Math.min(0.85, 0.25 + spd * 0.04));
         }
@@ -367,11 +392,11 @@ export class FirstPersonHouseExplorer {
     // BIO-WALKER CROWD-300 + CITIZEN-MIND v1.0 — 297 GPU-Instanced Living Citizens (+3 Heroes = 300 Total NPCs!)
     this.crowd300 = createCrowd300System(this.scene, this.terreno, {
       onShoulderBump: (_c, amp, dist) => {
-        if (!this.audio || this.audio.muted || dist > 4.0) return;
+        if (!this.audio || this.audio.muted || this.devLiteMode || dist > 4.0) return;
         if (typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
       },
       onVehicleHit: (_c, spd, dist) => {
-        if (!this.audio || this.audio.muted || dist > 22.0) return;
+        if (!this.audio || this.audio.muted || this.devLiteMode || dist > 22.0) return;
         if (typeof this.audio.playVehicleCollision === 'function') {
           this.audio.playVehicleCollision(Math.min(0.75, 0.20 + spd * 0.035));
         }
@@ -379,12 +404,13 @@ export class FirstPersonHouseExplorer {
       onCabinReaction: (_c, mood, lineJp) => {
         if (mood === 'FALLEN') {
           this._notifyStatus(lineJp, 'warn');
-          if (this.audio && !this.audio.muted && typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
+          if (this.audio && !this.audio.muted && !this.devLiteMode && typeof this.audio.playCrouchRustle === 'function') this.audio.playCrouchRustle();
         } else if (mood === 'LURCH' || mood === 'STORM_SCARED') {
           this._notifyStatus(lineJp, 'info');
         }
       },
       onRequestVehicleTrip: (citizen, destHub) => {
+        if (this.devLiteMode) return false;
         // Only borrow an idle parked KEI-340 or CAMPER-75 when player is not using it or near its driver seat!
         const candidates = ['kei', 'camper'];
         for (let ci = 0; ci < candidates.length; ci++) {
@@ -413,8 +439,44 @@ export class FirstPersonHouseExplorer {
     this._vehKinPrev = { vx: 0, vy: 0, vz: 0, yaw: 0, key: null };
     this._lastElapsedSec = 0;
 
-    // WILD-ECOSYSTEM 2500 + WILD-MIND v1.0 — 2,500 SoA Living Animals (10 Draw Calls, < 0.6ms CPU!)
+    // WILD-ECOSYSTEM 2500 + WILD-MIND v1.0 — 2,500 SoA Living Animals (10 Draw Calls, < 1ms CPU!)
     this.wildlife2500 = createWildlife2500System(this.scene, this.terreno);
+
+    this.house.onZoneLoaded = (zoneKey, built) => {
+      this._rebuildInteractableMaps();
+      if (zoneKey === 'deepBasement' && built?.root) {
+        this._freezeSubtreeMatrices(built.root);
+        this.adaptive.registerLazyZoneLights(built.root);
+        if (this.devLiteMode) this._devLiteSwapper.applyToSubtree(built.root, true);
+        else prioritizeTexturesForObject(built.root, 120);
+      } else if (zoneKey === 'village' && built?.root) {
+        this._freezeSubtreeMatrices(built.root);
+        this.adaptive.registerLazyZoneLights(built.root);
+        if (this.devLiteMode) this._devLiteSwapper.applyToSubtree(built.root, true);
+        else prioritizeTexturesForObject(built.root, 120);
+      } else if (zoneKey === 'nullErea' && built) {
+        if (built.nullErea?.root) {
+          this._freezeSubtreeMatrices(built.nullErea.root);
+          this.adaptive.registerLazyZoneLights(built.nullErea.root);
+          if (this.devLiteMode) this._devLiteSwapper.applyToSubtree(built.nullErea.root, true);
+          else prioritizeTexturesForObject(built.nullErea.root, 120);
+        }
+        if (built.airshipK11?.root) {
+          this.adaptive.registerLazyZoneLights(built.airshipK11.root, built.airshipK11);
+          if (this.devLiteMode) this._devLiteSwapper.applyToSubtree(built.airshipK11.root, true);
+          else prioritizeTexturesForObject(built.airshipK11.root, 115);
+        }
+        if (this.currentFloor === -40 && built.nullErea) {
+          this.floorY = built.nullErea.b40Y;
+          this._updateCameraTransform(0);
+        }
+      }
+      this.nullFireWorldColliders = buildStaticWorldColliders(this.house);
+      this.nullFireVehicleDescs = buildNullFireVehicleDescriptors(this.house);
+      if (this._nullFireDynCtx) this._nullFireDynCtx.vehicles = this.nullFireVehicleDescs;
+      this._forceDevLiteRender = true;
+      this._updateSpatialZoneCulling();
+    };
 
     if (this.terreno && this.terreno.storm) {
       this.terreno.storm.setThunderCallback((distM) => this.audio.playThunder(distM));
@@ -437,30 +499,70 @@ export class FirstPersonHouseExplorer {
     this._syncCameraFrustum();
     this._updateCameraTransform(0);
     this._freezeStaticBuildingMatrices();
+    if (this.devLiteMode) {
+      this._applyDevLiteVisualState(true);
+    }
     this._updateSpatialZoneCulling();
     this._initGpuPrewarmer();
     this.adaptive.markShadowsDirty();
     this._startLoop();
   }
 
+  _rebuildInteractableMaps() {
+    this._propById.clear();
+    for (const p of this.house?.interactiveProps || []) {
+      if (p && p.id) this._propById.set(p.id, p);
+    }
+    this._doorById.clear();
+    for (const d of this.house?.interactiveDoors || []) {
+      if (d && d.id) this._doorById.set(d.id, d);
+    }
+  }
+
+  _freezeSubtreeMatrices(root) {
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    root.traverse((obj) => {
+      if (!obj.isMesh || obj.userData.doorId || obj.userData.propId || obj.userData.noBatch) return;
+      if (obj.parent && (obj.parent.userData?.doorId || obj.parent.name?.includes('Cab'))) return;
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+    });
+  }
+
+  ensureZoneLoaded(zoneKey) {
+    if (!this.house || typeof this.house.ensureZoneLoaded !== 'function') {
+      return Promise.resolve(null);
+    }
+    return this.house.ensureZoneLoaded(zoneKey);
+  }
+
+  captureScreenshotDataURL() {
+    if (!this.renderer || !this.scene || !this.camera) return '';
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
   _initRenderer() {
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
-      logarithmicDepthBuffer: true,
+      preserveDrawingBuffer: false,
+      logarithmicDepthBuffer: false,
+      reverseDepthBuffer: true,
     });
     // Unlock parallel KHR_parallel_shader_compile (eliminates synchronous getProgramInfoLog boot stalls!)
     this.renderer.debug.checkShaderErrors = false;
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !this.devLiteMode;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
+    initTextureLoader(this.renderer);
 
     const onContextLost = (e) => {
       e.preventDefault();
@@ -525,7 +627,8 @@ export class FirstPersonHouseExplorer {
 
     this.hemiLight.color.setHex(preset.hemiSky);
     this.hemiLight.groundColor.setHex(preset.hemiGround);
-    this.hemiLight.intensity = isNight ? 0.20 : preset.hemiIntensity;
+    this._baseHemiIntensity = isNight ? 0.20 : preset.hemiIntensity;
+    this.hemiLight.intensity = this.devLiteMode ? 1.65 : this._baseHemiIntensity;
 
     if (Array.isArray(preset.sunColor) && preset.sunColor.length >= 3) {
       this.moonLight.color.setRGB(preset.sunColor[0], preset.sunColor[1], preset.sunColor[2]);
@@ -595,14 +698,88 @@ export class FirstPersonHouseExplorer {
     return this.surfaceSuper;
   }
 
+  _applyDevLiteVisualState(on) {
+    if (this.hemiLight) {
+      this.hemiLight.intensity = on ? 1.65 : this._baseHemiIntensity;
+    }
+    if (this.moonLight) {
+      this.moonLight.castShadow = !on;
+    }
+    if (this.northMoon) {
+      this.northMoon.visible = !on;
+    }
+    if (this.flashlight) {
+      this.flashlight.visible = !on || Boolean(this.flashlightOn);
+      this.flashlight.castShadow = Boolean(this.flashlightOn) && !on;
+    }
+    if (this.atmosphere?.group) {
+      this.atmosphere.group.visible = !on;
+    }
+    if (this.house?.fireflies) {
+      this.house.fireflies.visible = !on && this.currentTodId !== 'day';
+    }
+    if (this.npcSystem && Array.isArray(this.npcSystem.npcs)) {
+      for (const npc of this.npcSystem.npcs) {
+        if (npc?.rig?.root) npc.rig.root.visible = !on;
+      }
+    }
+    if (this.crowd300?.root) {
+      this.crowd300.root.visible = !on;
+    }
+    if (this.wildlife2500?.root) {
+      this.wildlife2500.root.visible = !on;
+    }
+    if (on && this.nullFire?.isActive && this.nullFire.isActive()) {
+      this.nullFire.dismiss(false);
+    }
+    if (this._devLiteSwapper) {
+      this._devLiteSwapper.applyToSubtree(this.scene, on);
+    }
+  }
+
+  setDevLiteMode(enabled, persist = true) {
+    const on = Boolean(enabled);
+    setDevLiteActive(on, persist);
+    this.devLiteMode = on;
+    setTexturesDevLiteMode(on);
+    if (this.adaptive && this.adaptive.setDevLite) {
+      this.adaptive.setDevLite(on);
+    }
+    if (this.terreno && this.terreno.setDevLite) {
+      this.terreno.setDevLite(on);
+    }
+    if (this.audio && this.audio.setDevLiteMode) {
+      this.audio.setDevLiteMode(on);
+    }
+    if (!on && !this.atmosphere) {
+      this.atmosphere = createVolumetricAtmosphere(this.scene);
+      if (this.atmosphere?.setAtmospherePreset && this.terreno) {
+        this.atmosphere.setAtmospherePreset(this.terreno.getTimeOfDay());
+      }
+    }
+    this._applyDevLiteVisualState(on);
+    this._syncCameraFrustum();
+    this._updateSpatialZoneCulling();
+    if (!on && this.terreno) {
+      this.terreno.update(this.camera.position, 0, null, null, { forceSync: false });
+      this._initGpuPrewarmer();
+    }
+    this._forceDevLiteRender = true;
+    if (this.callbacks.onDevLiteChange) this.callbacks.onDevLiteChange(on);
+    return on;
+  }
+
   _syncCameraFrustum() {
     const siloRoofOpen = this.currentFloor === -40
       && Boolean(this.house?.nullErea?.silo && !this.house.nullErea.silo.isRoofSealed());
     const underground = this.currentFloor <= 0 && !siloRoofOpen;
     const outdoors = this.currentFloor === 1 && this.activeBuilding === 'courtyard' && !this.drivingVehicle;
+    const hasRevZ = Boolean(this.renderer?.capabilities?.reverseDepthBuffer);
     const inNullForce = this.drivingVehicle === 'null_force';
-    const targetNear = this.currentFloor <= 0 ? 0.08 : (inNullForce ? 0.10 : (outdoors ? 0.22 : 0.16));
-    const targetFar = this.currentFloor === -60 ? 280 : (underground ? 140 : 140000);
+    const targetNear = this.currentFloor <= 0 ? 0.08 : (inNullForce ? 0.10 : (outdoors ? (hasRevZ ? 0.22 : 0.34) : 0.16));
+    const targetFar = this.devLiteMode
+      ? (this.currentFloor === -60 ? 220 : (underground ? 85 : 1800))
+      : (this.currentFloor === -60 ? 280 : (underground ? 140 : 140000));
     const podSpeedKmh = (this.inHyperPod && this.house?.hyperPodSystem?.pod)
       ? (this.house.hyperPodSystem.pod.speedKmh || 0)
       : 0;
@@ -657,6 +834,7 @@ export class FirstPersonHouseExplorer {
     this._prioritizeNearbyZones();
     this._lastShadowTargetX = Number.NaN;
     this._lastShadowTargetZ = Number.NaN;
+    this._forceDevLiteRender = true;
     if (this.adaptive) this.adaptive.markShadowsDirty();
   }
 
@@ -669,7 +847,10 @@ export class FirstPersonHouseExplorer {
 
   _initFlashlight() {
     this.flashlight = new THREE.SpotLight(0xfff0d4, 0.0, 22.0, Math.PI * 0.22, 0.54, 1.40);
-    this.flashlight.castShadow = true;
+    // Keep castShadow FALSE when flashlight is OFF -> eliminates idle 1024x1024 shadow render pass!
+    this.flashlight.userData.isPlayerFlashlight = true;
+    this.flashlight.visible = !this.devLiteMode;
+    this.flashlight.castShadow = false;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.bias = -0.0006;
     this.flashlight.position.set(0.16, -0.14, -0.10);
@@ -705,6 +886,9 @@ export class FirstPersonHouseExplorer {
     this.audio.init();
     this.flashlightOn = force !== null ? force : !this.flashlightOn;
     this.flashlight.intensity = this.flashlightOn ? 6.8 : 0.0;
+    this.flashlight.visible = !this.devLiteMode || this.flashlightOn;
+    this.flashlight.castShadow = this.flashlightOn && !this.devLiteMode;
+    this._forceDevLiteRender = true;
     this.adaptive.markShadowsDirty();
     this.audio.playClick(this.flashlightOn, 'flashlight');
     if (navigator.vibrate) navigator.vibrate(10);
@@ -729,6 +913,7 @@ export class FirstPersonHouseExplorer {
 
   interact() {
     if (this.playerDead) return false;
+    this._forceDevLiteRender = true;
     this.audio.init();
     if (this.drivingVehicle) {
       this.toggleVehicleDrive(this.drivingVehicle, false);
@@ -745,6 +930,7 @@ export class FirstPersonHouseExplorer {
 
   interactAtScreenPoint(clientX, clientY) {
     if (this.playerDead) return false;
+    this._forceDevLiteRender = true;
     this.audio.init();
     if (this.drivingVehicle) return false;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1329,7 +1515,10 @@ export class FirstPersonHouseExplorer {
 
   snapNullSilo(open = true) {
     const ne = this.house.nullErea;
-    if (!ne || !ne.silo) return;
+    if (!ne || !ne.silo) {
+      this.ensureZoneLoaded('nullErea').then(() => this.snapNullSilo(open));
+      return;
+    }
     ne.silo.snapState(open);
     if (this.house.airshipK11 && this.house.airshipK11.dockedInSilo) {
       this.house.airshipK11.pose.y = ne.silo.liftY;
@@ -1340,10 +1529,12 @@ export class FirstPersonHouseExplorer {
   }
 
   snapNullElevator(floor = 1, open = true) {
-    if (this.house.nullElevator) {
-      this.house.nullElevator.snapToFloor(floor, open);
-      if (this.house.nullErea?.root) this.house.nullErea.root.updateMatrixWorld(true);
+    if (!this.house.nullElevator) {
+      this.ensureZoneLoaded('nullErea').then(() => this.snapNullElevator(floor, open));
+      return;
     }
+    this.house.nullElevator.snapToFloor(floor, open);
+    if (this.house.nullErea?.root) this.house.nullErea.root.updateMatrixWorld(true);
   }
 
   setK11ClimbInput(v) {
@@ -1490,7 +1681,11 @@ export class FirstPersonHouseExplorer {
 
   setK11Pose(cx, y, cz, yaw = 0, dockedInSilo = false) {
     const k11 = this.house.airshipK11;
-    if (!k11 || !Number.isFinite(cx) || !Number.isFinite(y) || !Number.isFinite(cz)) return;
+    if (!k11) {
+      this.ensureZoneLoaded('nullErea').then(() => this.setK11Pose(cx, y, cz, yaw, dockedInSilo));
+      return;
+    }
+    if (!Number.isFinite(cx) || !Number.isFinite(y) || !Number.isFinite(cz)) return;
     k11.pose.cx = cx;
     k11.pose.y = y;
     k11.pose.cz = cz;
@@ -1623,7 +1818,11 @@ export class FirstPersonHouseExplorer {
    */
   startK11AutopilotTo(goalX, goalZ, targetId = 'custom') {
     const k11 = this.house.airshipK11;
-    if (!k11 || !this.terreno || !this.terreno.autopilot) return null;
+    if (!k11) {
+      this.ensureZoneLoaded('nullErea').then(() => this.startK11AutopilotTo(goalX, goalZ, targetId));
+      return null;
+    }
+    if (!this.terreno || !this.terreno.autopilot) return null;
     if (!Number.isFinite(goalX) || !Number.isFinite(goalZ)) return null;
     if ((k11.fuelL ?? 0) <= 0.1) {
       this.audio.playAutopilotCue('error');
@@ -2108,7 +2307,10 @@ export class FirstPersonHouseExplorer {
 
   toggleK11Pilot(force = null) {
     const k11 = this.house.airshipK11;
-    if (!k11) return;
+    if (!k11) {
+      if (force !== false) this.ensureZoneLoaded('nullErea').then(() => this.toggleK11Pilot(force));
+      return;
+    }
     const isPiloting = this.drivingVehicle === 'k11';
     const next = force !== null ? Boolean(force) : !isPiloting;
     if (next && isPiloting) return;
@@ -6615,6 +6817,16 @@ export class FirstPersonHouseExplorer {
     this.targetEyeHeight = this.eyeHeight;
     this.yaw = Number.isFinite(yaw) ? _wrapAnglePi(yaw) : this.yaw;
     this.pitch = Number.isFinite(pitch) ? Math.max(-1.22, Math.min(1.18, pitch)) : -0.04;
+    if (this.currentFloor <= 0 && this.currentFloor > -40 && !this.house.deepBasement) {
+      this.ensureZoneLoaded('deepBasement');
+    }
+    if (Math.hypot(x - VILLAGE.centerX, z - VILLAGE.centerZ) < 780.0 && !this.house.village) {
+      this.ensureZoneLoaded('village');
+    }
+    if ((this.currentFloor === -40 || Math.hypot(x - NULL_EREA.originX, z - NULL_EREA.originZ) < 1500.0) && !this.house.nullErea) {
+      this.ensureZoneLoaded('nullErea');
+    }
+    this._forceDevLiteRender = true;
     this._syncCameraFrustum();
     this._updateCameraTransform(0);
     this._updateSpatialZoneCulling();
@@ -6769,6 +6981,7 @@ export class FirstPersonHouseExplorer {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.postfx) this.postfx.resize();
+    this._forceDevLiteRender = true;
     if (this.map3d) this.map3d.resize(w, h);
   }
 
@@ -6876,34 +7089,56 @@ export class FirstPersonHouseExplorer {
     const nearNf = Boolean(nf && nf.pose && Math.hypot(px - nf.pose.cx, pz - nf.pose.cz) < 10.0 && (nf.altitudeAGL ?? 0) < 3.5);
     if (nf && nearNf) nf.root.updateMatrixWorld(true);
 
-    const targets = [
-      ...this.house.interactiveProps
-        .filter((p) => (
-          (p.isElevatorBtn && (this.inElevator || this.nearElevator))
-          || (p.isExtElevatorBtn && (this.inExtElevator || this.nearExtElevator))
-          || (p.isExtElevatorCall && p.floor === this.currentFloor)
-          || (p.isNullElevatorBtn && (this.inNullElevator || this.nearNullElevator))
-          || (p.isNullElevatorCall && p.floor === this.currentFloor)
-          || (p.isHyperElevatorBtn && (
-            (p.hyperElvKey === 'home' && (this.inHyperHomeElv || this.nearHyperHomeElv))
-            || (p.hyperElvKey === 'null' && (this.inHyperNullElv || this.nearHyperNullElv))
-          ))
-          || (p.isHyperElevatorCall && p.floor === this.currentFloor)
-          || ((p.isHyperPodLaunch || p.isHyperPodDoor || p.isHyperPodCall) && this.currentFloor === -60)
-          || (p.isNullSiloBtn && (p.floor === this.currentFloor))
-          || (p.isK11RefuelBtn && (p.floor === this.currentFloor))
-          || (p.isK11Prop && this.activeBuilding === 'k11')
-          || (p.isNullForceProp && nearNf && this.currentFloor === 1)
-          || (!p.isNullForceProp && p.floor === this.currentFloor)
+    const camPos = this.camera.position;
+    const maxDist2 = 4.8 * 4.8;
+    const targets = [];
+    const props = this.house.interactiveProps;
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      if (!(
+        (p.isElevatorBtn && (this.inElevator || this.nearElevator))
+        || (p.isExtElevatorBtn && (this.inExtElevator || this.nearExtElevator))
+        || (p.isExtElevatorCall && p.floor === this.currentFloor)
+        || (p.isNullElevatorBtn && (this.inNullElevator || this.nearNullElevator))
+        || (p.isNullElevatorCall && p.floor === this.currentFloor)
+        || (p.isHyperElevatorBtn && (
+          (p.hyperElvKey === 'home' && (this.inHyperHomeElv || this.nearHyperHomeElv))
+          || (p.hyperElvKey === 'null' && (this.inHyperNullElv || this.nearHyperNullElv))
         ))
-        .map((p) => p.mesh),
-      ...(includeDoors
-        ? this.house.interactiveDoors.filter((d) => (
+        || (p.isHyperElevatorCall && p.floor === this.currentFloor)
+        || ((p.isHyperPodLaunch || p.isHyperPodDoor || p.isHyperPodCall) && this.currentFloor === -60)
+        || (p.isNullSiloBtn && (p.floor === this.currentFloor))
+        || (p.isK11RefuelBtn && (p.floor === this.currentFloor))
+        || (p.isK11Prop && this.activeBuilding === 'k11')
+        || (p.isNullForceProp && nearNf && this.currentFloor === 1)
+        || (!p.isNullForceProp && p.floor === this.currentFloor)
+      )) continue;
+      const m = p.mesh;
+      if (!m) continue;
+      m.getWorldPosition(_tmpWorldPos);
+      const dx = _tmpWorldPos.x - camPos.x;
+      const dy = _tmpWorldPos.y - camPos.y;
+      const dz = _tmpWorldPos.z - camPos.z;
+      if (dx * dx + dy * dy + dz * dz <= maxDist2) targets.push(m);
+    }
+    if (includeDoors) {
+      const doors = this.house.interactiveDoors;
+      for (let i = 0; i < doors.length; i++) {
+        const d = doors[i];
+        if (!(
           (d.isK11 && (this.activeBuilding === 'k11' || this.currentFloor === -40 || nearK11))
           || Math.abs(d.floor - this.currentFloor) <= 1
-        )).map((d) => d.mesh)
-        : []),
-    ];
+        )) continue;
+        const m = d.mesh;
+        if (!m) continue;
+        m.getWorldPosition(_tmpWorldPos);
+        const dx = _tmpWorldPos.x - camPos.x;
+        const dy = _tmpWorldPos.y - camPos.y;
+        const dz = _tmpWorldPos.z - camPos.z;
+        if (dx * dx + dy * dy + dz * dz <= maxDist2) targets.push(m);
+      }
+    }
+    if (targets.length === 0) return null;
     this.raycaster.setFromCamera(ndc, this.camera);
     this.raycaster.far = (nearNf || this.inHyperPod) ? 4.8 : 3.6;
     const hits = this.raycaster.intersectObjects(targets, false);
@@ -6911,7 +7146,8 @@ export class FirstPersonHouseExplorer {
     const hit0 = hits[0];
     const obj = hit0.object;
     if (obj.userData.propId) {
-      const prop = this.house.interactiveProps.find((p) => p.id === obj.userData.propId);
+      const prop = this._propById.get(obj.userData.propId)
+        || this.house.interactiveProps.find((p) => p.id === obj.userData.propId);
       if (prop) {
         let shortPrompt = prop.getLabel();
         const pid = String(prop.id || '');
@@ -6935,7 +7171,8 @@ export class FirstPersonHouseExplorer {
     }
     if (obj.userData.doorId) {
       if (hit0.distance > 1.55) return null;
-      const door = this.house.interactiveDoors.find((d) => d.id === obj.userData.doorId);
+      const door = this._doorById.get(obj.userData.doorId)
+        || this.house.interactiveDoors.find((d) => d.id === obj.userData.doorId);
       if (door) return { kind: 'door', item: door, prompt: door.isOpen ? '閉' : '開' };
     }
     return null;
@@ -9173,6 +9410,7 @@ export class FirstPersonHouseExplorer {
     this._warmupFrameCount = 0;
     this._finalizedPrograms = new WeakSet();
     this._progSeenFrame = new WeakMap();
+    if (this.devLiteMode) return;
 
     this._warmupRT = new THREE.WebGLRenderTarget(1, 1, {
       depthBuffer: true,
@@ -9322,6 +9560,7 @@ export class FirstPersonHouseExplorer {
   }
 
   _isPrewarmerActive() {
+    if (this.devLiteMode) return false;
     const shadersLeft = this._shaderWarmupQueue ? (this._shaderWarmupQueue.length - this._shaderWarmupIdx) : 0;
     const vbosLeft = this._vboWarmupQueue ? (this._vboWarmupQueue.length - this._vboWarmupIdx) : 0;
     if (shadersLeft > 0 || vbosLeft > 0 || this._hasUnfinalizedPrograms()) return true;
@@ -9345,7 +9584,7 @@ export class FirstPersonHouseExplorer {
   }
 
   _stepGpuPrewarmer() {
-    if (this.disposed || this._contextLost || !this.renderer) return;
+    if (this.devLiteMode || this.disposed || this._contextLost || !this.renderer) return;
     this._warmupFrameCount = (this._warmupFrameCount || 0) + 1;
     const tStart = performance.now();
 
@@ -9394,19 +9633,20 @@ export class FirstPersonHouseExplorer {
         const age = this._warmupFrameCount - seenFrame;
         if (age < 2) continue;
         const ready = (typeof prog.isReady === 'function') ? prog.isReady() : true;
-        if (ready || age >= 8) {
+        // Never force synchronous gl.getProgramParameter() while KHR_parallel_shader_compile is still linking!
+        if (ready || age >= 240) {
           try {
             if (typeof prog.getUniforms === 'function') prog.getUniforms();
             if (typeof prog.getAttributes === 'function') prog.getAttributes();
           } catch (_) {}
           this._finalizedPrograms.add(prog);
           finalizedThisFrame++;
-          if (finalizedThisFrame >= 2 || (performance.now() - tStart) >= 2.0) break;
+          if (finalizedThisFrame >= 1 || (performance.now() - tStart) >= 1.5) break;
         }
       }
     }
 
-    // Stage 3: Incremental VBO uploads into 1×1 RT (~0.25ms for 24 geometries -> eliminates 400–900 bufferData dumps!)
+    // Stage 3: Incremental VBO uploads into 1×1 RT with 1-triangle drawRange (uploads full VBO via gl.bufferData with ~0 GPU raster cost!)
     if (
       compiledThisFrame === 0 &&
       finalizedThisFrame === 0 &&
@@ -9416,12 +9656,17 @@ export class FirstPersonHouseExplorer {
       this._vboWarmupIdx < this._vboWarmupQueue.length &&
       this._warmupRT
     ) {
-      const maxBatch = 24;
+      const maxBatch = 12;
+      const savedRanges = [];
       let added = 0;
       while (this._vboWarmupIdx < this._vboWarmupQueue.length && added < maxBatch) {
         const item = this._vboWarmupQueue[this._vboWarmupIdx++];
         const geo = item.geo;
         if (!geo || !geo.attributes?.position) continue;
+        const maxVerts = geo.index ? geo.index.count : geo.attributes.position.count;
+        if (maxVerts < 3) continue;
+        savedRanges.push([geo, geo.drawRange.start, geo.drawRange.count]);
+        geo.setDrawRange(0, 3);
         let proxy = null;
         if (item.kind === 'instanced' && item.instMatrix) {
           proxy = new THREE.InstancedMesh(geo, this._warmupMat, 0);
@@ -9446,6 +9691,10 @@ export class FirstPersonHouseExplorer {
           this.renderer.render(this._warmupScene, this._warmupCam);
         } catch (_) {
         } finally {
+          for (let ri = 0; ri < savedRanges.length; ri++) {
+            const [g, s, c] = savedRanges[ri];
+            g.setDrawRange(s, c);
+          }
           this.renderer.setRenderTarget(prevRT);
           this.renderer.shadowMap.enabled = prevShadow;
           this.renderer.autoClear = prevAutoClear;
@@ -9457,7 +9706,7 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    // Stage 2: Priority-ordered throttled texture & Sobel normal GPU upload (max 2 PNGs + 1 normal/frame)
+    // Stage 2: Priority-ordered throttled texture & KTX2 normal GPU upload (max 2 textures + 1 normal/frame)
     if (performance.now() - tStart < 4.5) {
       flushTextureUploadQueue(this.renderer, {
         budgetMs: (compiledThisFrame > 0 || finalizedThisFrame > 0) ? 0.8 : 1.5,
@@ -9478,6 +9727,7 @@ export class FirstPersonHouseExplorer {
 
   _updateSpatialZoneCulling() {
     if (!this.house) return;
+    const isLite = this.devLiteMode;
     const cx = this.camera ? this.camera.position.x : this.playerPos.x;
     const cz = this.camera ? this.camera.position.z : this.playerPos.z;
     const distComp = Math.hypot(cx - TERRENO_WORLD.compoundCenterX, cz - TERRENO_WORLD.compoundCenterZ);
@@ -9487,6 +9737,24 @@ export class FirstPersonHouseExplorer {
     const distK11 = k11Pose ? Math.hypot(cx - k11Pose.cx, cz - k11Pose.cz) : 99999;
     const nfPose = this.house.nullForce?.pose;
     const distNf = nfPose ? Math.hypot(cx - nfPose.cx, cz - nfPose.cz) : 99999;
+
+    const inHouseBasement = this.currentFloor <= 0 && this.currentFloor > -40;
+    const sealedUnderground = inHouseBasement && !this.inElevator;
+    const deepSubBasement = this.currentFloor <= -2 && this.currentFloor > -40 && !this.inElevator;
+
+    // Proximity-driven lazy zone streaming (keeps startup bundle, RAM, and mesh build cost minimal!)
+    if ((inHouseBasement || this.inElevator || this.nearElevator) && !this.house.deepBasement) {
+      this.ensureZoneLoaded('deepBasement');
+    }
+    if ((distVillage < (isLite ? 220.0 : 780.0) || this.activeBuilding === 'village') && !this.house.village) {
+      this.ensureZoneLoaded('village');
+    }
+    if (
+      (distNull < (isLite ? 280.0 : 1450.0) || this.currentFloor === -40 || this.inNullElevator || this.onNullLift || this.inHyperNullElv || (this.inHyperPod && distNull < 3500.0))
+      && !this.house.nullErea
+    ) {
+      this.ensureZoneLoaded('nullErea');
+    }
 
     // Hierarchical Group-Level Frustum Culling (7 sphere tests skip 800+ behind-camera child meshes!)
     let frust = null;
@@ -9511,23 +9779,85 @@ export class FirstPersonHouseExplorer {
       if (!obj) return;
       const wasHidden = !obj.visible;
       obj.visible = vis;
-      if (vis && wasHidden && boostPri > 0) {
+      if (!isLite && vis && wasHidden && boostPri > 0) {
         prioritizeTexturesForObject(obj, boostPri);
       }
     };
 
-    const inHouseBasement = this.currentFloor <= 0 && this.currentFloor > -40;
+    const compR = isLite ? 140.0 : 420.0;
+    const extElvR = isLite ? 110.0 : 220.0;
+    const vilR = isLite ? 190.0 : 550.0;
+    const nullR = isLite ? 240.0 : 900.0;
+    const k11R = isLite ? 340.0 : 1400.0;
+    const nfR = isLite ? 260.0 : 1800.0;
+    const vehR = isLite ? 140.0 : 550.0;
     const inHyperUnder = this.currentFloor === -60 || this.inHyperPod;
-    const showCompound = !inHyperUnder && ((distComp < 420.0 && inViewSphere(1.5, 9.0, 4.5, 22.0)) || inHouseBasement || this.inElevator || this.inExtElevator || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage');
+    const hideSurface = sealedUnderground || inHyperUnder;
+
+    // Hide entire above-ground compound root when sealed deep underground on B3F/B4F or B60F Hyper-Pod!
+    const elvY = this.house.elevator?.cabY ?? this.floorY;
+    const showCompound = !deepSubBasement && !inHyperUnder && (
+      this.inElevator
+        ? elvY > -5.5
+        : (
+          (distComp < compR && inViewSphere(1.5, 9.0, 4.5, 22.0)) ||
+          this.currentFloor === 0 ||
+          this.currentFloor === -1 ||
+          this.inExtElevator ||
+          this.activeBuilding === 'main' ||
+          this.activeBuilding === 'annex' ||
+          this.activeBuilding === 'storage'
+        )
+    );
     setZoneVis(this.house.root, showCompound, 110);
-    setZoneVis(this.house.garage?.root, !inHyperUnder && ((distComp < 420.0 && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage'), 100);
-    setZoneVis(this.house.extElevator?.root, !inHyperUnder && ((distComp < 220.0 && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator), 95);
+
+    // Per-floor tower cell culling (skip 1F..RF when sealed in B1F/B2F, skip B1F when above ground!)
+    const tc = this.house.towerCells;
+    if (showCompound && tc) {
+      if (this.inElevator) {
+        if (tc.b1f) tc.b1f.visible = elvY <= 0.2;
+        if (tc.above) tc.above.visible = elvY > -2.0;
+      } else if (this.currentFloor === 0 || this.currentFloor === -1) {
+        if (tc.b1f) tc.b1f.visible = true;
+        if (tc.above) tc.above.visible = false;
+      } else {
+        if (tc.b1f) tc.b1f.visible = false;
+        if (tc.above) tc.above.visible = true;
+      }
+    }
+
+    // Hide compound's 160+ interior doors/switches/lamps when far outdoors in the forest/valley!
+    if (this.house.dynamicGroup) {
+      const showCompoundDyn = showCompound && (distComp < (isLite ? 22.0 : 38.0) || this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.activeBuilding === 'storage');
+      this.house.dynamicGroup.visible = showCompoundDyn;
+    }
+
+    setZoneVis(this.house.garage?.root, !hideSurface && ((distComp < compR && inViewSphere(17.0, 2.5, 4.0, 15.0)) || this.activeBuilding === 'garage'), 100);
+    setZoneVis(this.house.extElevator?.root, !hideSurface && ((distComp < extElvR && inViewSphere(-0.8, 9.0, 1.1, 13.0)) || this.inExtElevator), 95);
     setZoneVis(this.house.elevator?.root, !inHyperUnder && distComp < 26.0 && (this.currentFloor <= 1 && this.currentFloor > -40 || this.inElevator) && (this.activeBuilding === 'main' || this.inElevator), 95);
-    setZoneVis(this.house.deepBasement?.root, inHouseBasement || this.inElevator, 115);
-    setZoneVis(this.house.village?.root, !inHyperUnder && (distVillage < 550.0 || this.activeBuilding === 'village'), 110);
-    setZoneVis(this.house.nullErea?.root, !inHyperUnder && (distNull < 900.0 || this.currentFloor === -40 || this.inNullElevator || this.onNullLift), 110);
-    setZoneVis(this.house.airshipK11?.root, !inHyperUnder && (distK11 < 1400.0 || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11'), 105);
-    setZoneVis(this.house.nullForce?.root, !inHyperUnder && (distNf < 1800.0 || this.activeBuilding === 'null_force' || this.drivingVehicle === 'null_force'), 105);
+
+    const showDeep = !inHyperUnder && (inHouseBasement || this.inElevator);
+    setZoneVis(this.house.deepBasement?.root, showDeep, 115);
+
+    // Per-floor spatial cell culling for B2F / B3F / B4F!
+    const fc = this.house.deepBasement?.floorCells;
+    if (showDeep && fc) {
+      if (this.inElevator) {
+        if (fc.b2) fc.b2.visible = elvY > -9.0;
+        if (fc.b3) fc.b3.visible = elvY <= -5.5 && elvY > -13.0;
+        if (fc.b4) fc.b4.visible = elvY <= -11.0;
+      } else {
+        const nearB3Stair = this.playerPos.x < 2.2 && this.playerPos.z > 9.5;
+        if (fc.b2) fc.b2.visible = this.currentFloor === 0 || this.currentFloor === -1 || this.activeFlight === 'st_b2' || this.activeFlight === 'st_b3' || (this.currentFloor === -2 && nearB3Stair);
+        if (fc.b3) fc.b3.visible = this.currentFloor === -2 || this.activeFlight === 'st_b3' || (this.currentFloor === -1 && nearB3Stair);
+        if (fc.b4) fc.b4.visible = this.currentFloor === -3;
+      }
+    }
+
+    setZoneVis(this.house.village?.root, !hideSurface && (distVillage < vilR || this.activeBuilding === 'village'), 110);
+    setZoneVis(this.house.nullErea?.root, !inHyperUnder && (distNull < nullR || this.currentFloor === -40 || this.inNullElevator || this.onNullLift), 110);
+    setZoneVis(this.house.airshipK11?.root, !inHyperUnder && (distK11 < k11R || this.activeBuilding === 'k11' || this.drivingVehicle === 'k11'), 105);
+    setZoneVis(this.house.nullForce?.root, !hideSurface && (distNf < nfR || this.activeBuilding === 'null_force' || this.drivingVehicle === 'null_force'), 105);
 
     const hps = this.house.hyperPodSystem;
     if (hps) {
@@ -9535,42 +9865,56 @@ export class FirstPersonHouseExplorer {
       const distHyperHome = Math.hypot(cx - HYPER_HOME_STATION.cx, cz - HYPER_HOME_STATION.cz);
       const distHyperNull = Math.hypot(cx - HYPER_NULL_STATION.cx, cz - HYPER_NULL_STATION.cz);
       const distHyperPod = hps.pod ? Math.hypot(cx - hps.pod.x, cz - hps.pod.z) : 99999;
-      setZoneVis(hps.homeRoot, distHyperHome < 460.0 || this.inHyperHomeElv || (inHyperUnder && distHyperHome < 550.0), 110);
-      setZoneVis(hps.nullRoot, distHyperNull < 920.0 || this.inHyperNullElv || (inHyperUnder && distHyperNull < 550.0), 110);
+      const hHomeR = isLite ? 160.0 : 460.0;
+      const hNullR = isLite ? 240.0 : 920.0;
+      setZoneVis(hps.homeRoot, (!sealedUnderground && distHyperHome < hHomeR) || this.inHyperHomeElv || (inHyperUnder && distHyperHome < 550.0), 110);
+      setZoneVis(hps.nullRoot, (!sealedUnderground && distHyperNull < hNullR) || this.inHyperNullElv || (inHyperUnder && distHyperNull < 550.0), 110);
       setZoneVis(hps.podRoot, this.inHyperPod || (inHyperUnder && distHyperPod < 450.0), 110);
       setZoneVis(hps.tunnelRoot, this.inHyperPod || this.currentFloor === -60);
     }
+
     if (this.house.camper?.root) {
       const p = this.house.camper.pose;
       const py = this.house.camper.root.position.y + 1.8;
-      setZoneVis(this.house.camper.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper'), 95);
+      setZoneVis(this.house.camper.root, !hideSurface && ((Math.hypot(cx - p.cx, cz - p.cz) < vehR && inViewSphere(p.cx, py, p.cz, 6.2)) || this.drivingVehicle === 'camper' || this.activeBuilding === 'camper'), 95);
     }
     if (this.house.kei?.root) {
       const p = this.house.kei.pose;
       const py = this.house.kei.root.position.y + 1.1;
-      setZoneVis(this.house.kei.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei'), 95);
+      setZoneVis(this.house.kei.root, !hideSurface && ((Math.hypot(cx - p.cx, cz - p.cz) < vehR && inViewSphere(p.cx, py, p.cz, 3.6)) || this.drivingVehicle === 'kei' || this.activeBuilding === 'kei'), 95);
     }
     if (this.house.armorCamper?.root) {
       const p = this.house.armorCamper.pose;
       const py = this.house.armorCamper.root.position.y + 2.2;
-      setZoneVis(this.house.armorCamper.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor'), 95);
+      setZoneVis(this.house.armorCamper.root, !hideSurface && ((Math.hypot(cx - p.cx, cz - p.cz) < vehR && inViewSphere(p.cx, py, p.cz, 10.5)) || this.drivingVehicle === 'armor' || this.activeBuilding === 'armor'), 95);
     }
     if (this.house.towContainer?.root) {
       const p = this.house.towContainer.pose;
       const py = this.house.towContainer.root.position.y + 1.8;
-      setZoneVis(this.house.towContainer.root, !inHyperUnder && ((Math.hypot(cx - p.cx, cz - p.cz) < 550.0 && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container'), 95);
+      setZoneVis(this.house.towContainer.root, !hideSurface && ((Math.hypot(cx - p.cx, cz - p.cz) < vehR && inViewSphere(p.cx, py, p.cz, 5.2)) || this.activeBuilding === 'container'), 95);
     }
     if (this.house.fireflies) {
-      this.house.fireflies.visible = !inHyperUnder && distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
+      this.house.fireflies.visible = !isLite && !inHyperUnder && distComp < 60.0 && this.currentFloor === 1 && this.currentTodId !== 'day';
     }
     if (this.atmosphere?.group) {
       const inIndoorComp = !inHyperUnder && this.currentFloor >= 1 && (this.activeBuilding === 'main' || this.activeBuilding === 'annex' || this.currentTodId === 'night');
-      setZoneVis(this.atmosphere.group, inIndoorComp && distComp < 48.0);
+      setZoneVis(this.atmosphere.group, !isLite && inIndoorComp && distComp < 48.0);
     }
   }
 
   _updateWorldSystems(dt, elapsed) {
-    this._updateSpatialZoneCulling();
+    const nowTs = performance.now();
+    if (
+      !this.devLiteMode ||
+      this._lastCullFloor !== this.currentFloor ||
+      this._lastCullBldg !== this.activeBuilding ||
+      (nowTs - this._lastCullTs) >= 250.0
+    ) {
+      this._lastCullTs = nowTs;
+      this._lastCullFloor = this.currentFloor;
+      this._lastCullBldg = this.activeBuilding;
+      this._updateSpatialZoneCulling();
+    }
     this._updateAutomaticDoors(dt);
 
     let anyDoorAnimating = false;
@@ -9870,80 +10214,85 @@ export class FirstPersonHouseExplorer {
     }
 
     let deepAnimUpdated = false;
-    if (this.house.b4Lab && this.currentFloor === -3) {
-      this.house.b4Lab.update(dt, elapsed);
-      deepAnimUpdated = true;
-    }
-    if (this.house.b3Thermal && this.currentFloor === -2) {
-      this.house.b3Thermal.update(dt, elapsed);
-      deepAnimUpdated = true;
-    }
-    if (deepAnimUpdated && this._deepDynamicGroup) {
-      this._deepDynamicGroup.updateMatrixWorld(true);
+    if (!this.devLiteMode) {
+      if (this.house.b4Lab && this.currentFloor === -3) {
+        this.house.b4Lab.update(dt, elapsed);
+        deepAnimUpdated = true;
+      }
+      if (this.house.b3Thermal && this.currentFloor === -2) {
+        this.house.b3Thermal.update(dt, elapsed);
+        deepAnimUpdated = true;
+      }
+      if (deepAnimUpdated && this._deepDynamicGroup) {
+        this._deepDynamicGroup.updateMatrixWorld(true);
+      }
     }
 
     this.house.windTimeUniform.value = elapsed;
     this._syncCameraFrustum();
-    const deepSub = this._isInSubterraneanCavern(this.camera.position.x, this.camera.position.z, this.camera.position.y);
+    const deepSub = this.devLiteMode ? false : this._isInSubterraneanCavern(this.camera.position.x, this.camera.position.z, this.camera.position.y);
 
     if (this.terreno) {
       let flashState = null;
-      if (this.flashlightOn) {
-        this.camera.getWorldPosition(_flashWorldPos);
-        this.camera.getWorldDirection(_flashWorldDir);
-        flashState = { enabled: true, position: _flashWorldPos, direction: _flashWorldDir, intensity: 4.5 };
-      }
+      let rps = null;
+      if (!this.devLiteMode) {
+        if (this.flashlightOn) {
+          this.camera.getWorldPosition(_flashWorldPos);
+          this.camera.getWorldDirection(_flashWorldDir);
+          flashState = { enabled: true, position: _flashWorldPos, direction: _flashWorldDir, intensity: 4.5 };
+        }
 
-      // REAL ENGINE 1.0: Zero-allocation live physical field state (player capsule + 5 vehicle 3D OBBs + K-11 downwash)
-      if (!this._realPhysState) {
-        this._realPhysState = {
-          playerX: 0, playerY: 0, playerZ: 0,
-          playerVx: 0, playerVz: 0,
-          playerRadius: 0.44, playerHeight: 1.72, inVehicle: false,
-          vehicles: [
-            { pose: this.house.camper?.pose, halfW: CAMPER.width * 0.5, halfL: CAMPER.length * 0.5, halfH: 1.55, centerOffsetY: 1.65, speed: 0 },
-            { pose: this.house.armorCamper?.pose, halfW: ARMOR_CAMPER.width * 0.5, halfL: ARMOR_CAMPER.length * 0.5, halfH: 1.85, centerOffsetY: 1.98, speed: 0 },
-            { pose: this.house.towContainer?.pose, halfW: TOW_CONTAINER.width * 0.5, halfL: TOW_CONTAINER.length * 0.5, halfH: 1.52, centerOffsetY: 1.70, speed: 0 },
-            { pose: this.house.kei?.pose, halfW: KEI.width * 0.5, halfL: KEI.length * 0.5, halfH: 0.90, centerOffsetY: 0.96, speed: 0 },
-            { pose: this.house.airshipK11?.pose, halfW: AIRSHIP_K11.cabin.outerWidth * 0.5, halfL: AIRSHIP_K11.cabin.outerLength * 0.5, halfH: 2.25, centerOffsetY: 2.40, speed: 0 },
-          ],
-          k11: { active: false, x: 0, y: 0, z: 0, downwash: 0 },
-        };
-      }
-      const rps = this._realPhysState;
-      rps.playerX = this.playerPos.x;
-      rps.playerY = this.floorY + this.jumpOffset;
-      rps.playerZ = this.playerPos.z;
-      rps.playerVx = this.playerVel.x;
-      rps.playerVz = this.playerVel.z;
-      rps.playerHeight = this.crouching ? 1.18 : 1.72;
-      rps.inVehicle = Boolean(
-        this.drivingVehicle ||
-        this.activeBuilding === 'camper' || this.activeBuilding === 'armor' ||
-        this.activeBuilding === 'container' || this.activeBuilding === 'kei' ||
-        this.activeBuilding === 'k11',
-      );
-      rps.vehicles[0].speed = this.house.camper?.speed || 0;
-      rps.vehicles[1].speed = this.house.armorCamper?.speed || 0;
-      rps.vehicles[2].speed = this.house.towContainer?.hitched ? (this.house.armorCamper?.speed || 0) : 0;
-      rps.vehicles[3].speed = this.house.kei?.speed || 0;
-      const k11Obj = this.house.airshipK11;
-      rps.vehicles[4].speed = (k11Obj?.groundSpeedKmh || 0) / 3.6;
-      if (k11Obj && !k11Obj.dockedInSilo) {
-        rps.k11.active = true;
-        rps.k11.x = k11Obj.pose.cx;
-        rps.k11.y = k11Obj.pose.y;
-        rps.k11.z = k11Obj.pose.cz;
-        rps.k11.downwash = Math.min(1.6, 0.55 + Math.abs(k11Obj.velY || 0) * 0.12 + (k11Obj.groundSpeedKmh || 0) * 0.004);
-      } else {
-        rps.k11.active = false;
-        rps.k11.downwash = 0;
+        // REAL ENGINE 1.0: Zero-allocation live physical field state (player capsule + 5 vehicle 3D OBBs + K-11 downwash)
+        if (!this._realPhysState) {
+          this._realPhysState = {
+            playerX: 0, playerY: 0, playerZ: 0,
+            playerVx: 0, playerVz: 0,
+            playerRadius: 0.44, playerHeight: 1.72, inVehicle: false,
+            vehicles: [
+              { pose: this.house.camper?.pose, halfW: CAMPER.width * 0.5, halfL: CAMPER.length * 0.5, halfH: 1.55, centerOffsetY: 1.65, speed: 0 },
+              { pose: this.house.armorCamper?.pose, halfW: ARMOR_CAMPER.width * 0.5, halfL: ARMOR_CAMPER.length * 0.5, halfH: 1.85, centerOffsetY: 1.98, speed: 0 },
+              { pose: this.house.towContainer?.pose, halfW: TOW_CONTAINER.width * 0.5, halfL: TOW_CONTAINER.length * 0.5, halfH: 1.52, centerOffsetY: 1.70, speed: 0 },
+              { pose: this.house.kei?.pose, halfW: KEI.width * 0.5, halfL: KEI.length * 0.5, halfH: 0.90, centerOffsetY: 0.96, speed: 0 },
+              { pose: this.house.airshipK11?.pose, halfW: AIRSHIP_K11.cabin.outerWidth * 0.5, halfL: AIRSHIP_K11.cabin.outerLength * 0.5, halfH: 2.25, centerOffsetY: 2.40, speed: 0 },
+            ],
+            k11: { active: false, x: 0, y: 0, z: 0, downwash: 0 },
+          };
+        }
+        rps = this._realPhysState;
+        rps.playerX = this.playerPos.x;
+        rps.playerY = this.floorY + this.jumpOffset;
+        rps.playerZ = this.playerPos.z;
+        rps.playerVx = this.playerVel.x;
+        rps.playerVz = this.playerVel.z;
+        rps.playerHeight = this.crouching ? 1.18 : 1.72;
+        rps.inVehicle = Boolean(
+          this.drivingVehicle ||
+          this.activeBuilding === 'camper' || this.activeBuilding === 'armor' ||
+          this.activeBuilding === 'container' || this.activeBuilding === 'kei' ||
+          this.activeBuilding === 'k11',
+        );
+        rps.vehicles[0].speed = this.house.camper?.speed || 0;
+        rps.vehicles[1].speed = this.house.armorCamper?.speed || 0;
+        rps.vehicles[2].speed = this.house.towContainer?.hitched ? (this.house.armorCamper?.speed || 0) : 0;
+        rps.vehicles[3].speed = this.house.kei?.speed || 0;
+        const k11Obj = this.house.airshipK11;
+        rps.vehicles[4].speed = (k11Obj?.groundSpeedKmh || 0) / 3.6;
+        if (k11Obj && !k11Obj.dockedInSilo) {
+          rps.k11.active = true;
+          rps.k11.x = k11Obj.pose.cx;
+          rps.k11.y = k11Obj.pose.y;
+          rps.k11.z = k11Obj.pose.cz;
+          rps.k11.downwash = Math.min(1.6, 0.55 + Math.abs(k11Obj.velY || 0) * 0.12 + (k11Obj.groundSpeedKmh || 0) * 0.004);
+        } else {
+          rps.k11.active = false;
+          rps.k11.downwash = 0;
+        }
       }
 
       this.terreno.update(this.camera.position, elapsed, flashState, rps);
 
       // Step 3 simultaneous BIO-WALKER G4 articulated walking NPCs (surface + B60F 1,000 km/h pod transit!)
-      if (this.npcSystem && (!deepSub || this.currentFloor === -60)) {
+      if (this.npcSystem && !this.devLiteMode && (!deepSub || this.currentFloor === -60)) {
         const nctx = this._npcWorldCtx;
         nctx.playerX = this.playerPos.x;
         nctx.playerY = this.floorY + this.jumpOffset;
@@ -10080,9 +10429,9 @@ export class FirstPersonHouseExplorer {
       }
 
       const tod = this.terreno.getTimeOfDay();
-      const stormInt = this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
-      const lightning = this.terreno.storm ? this.terreno.storm.getLightningFlash() : 0;
-      const weatherLightning = this.terreno.atmoUniforms?.uWeatherLightning?.value || 0;
+      const stormInt = (!this.devLiteMode && this.terreno.storm) ? this.terreno.storm.getIntensity() : 0;
+      const lightning = (!this.devLiteMode && this.terreno.storm) ? this.terreno.storm.getLightningFlash() : 0;
+      const weatherLightning = (!this.devLiteMode && this.terreno.atmoUniforms?.uWeatherLightning?.value) || 0;
 
       if (tod && this.moonLight) {
         const sd = this.terreno.atmoUniforms.uSunDir.value;
@@ -10094,7 +10443,7 @@ export class FirstPersonHouseExplorer {
         this.moonLight.position.set(tx + sd.x * 46.0, ty + sd.y * 46.0, tz + sd.z * 46.0);
         this.moonLight.updateMatrixWorld();
         this.moonLight.target.updateMatrixWorld();
-        if (this.terreno.storm?.group?.visible) this.terreno.storm.group.updateMatrixWorld(true);
+        if (!this.devLiteMode && this.terreno.storm?.group?.visible) this.terreno.storm.group.updateMatrixWorld(true);
         if (this.house.airshipK11?.root?.visible) this.house.airshipK11.root.updateMatrixWorld(true);
         if (this.house.nullForce?.root?.visible) this.house.nullForce.root.updateMatrixWorld(true);
         if (this.house.nullErea?.root?.visible) this.house.nullErea.root.updateMatrixWorld(true);
@@ -10109,7 +10458,10 @@ export class FirstPersonHouseExplorer {
         }
         // Real-time severe storm darkening + subterranean cavern darkening + futuristic B60F white-station fill + lightning!
         const inHyperB60 = this.currentFloor === -60 || this.inHyperPod;
-        if (inHyperB60) {
+        if (this.devLiteMode) {
+          this.moonLight.intensity = 1.15;
+          this.hemiLight.intensity = 1.65;
+        } else if (inHyperB60) {
           this.moonLight.intensity = 0.08;
           this.hemiLight.intensity = 0.72;
           if (this.northMoon) this.northMoon.intensity = 0.04;
@@ -10154,11 +10506,13 @@ export class FirstPersonHouseExplorer {
           }
         }
         if (
-          !Number.isFinite(this._lastShadowTargetX) ||
-          (
-            Math.hypot(tx - this._lastShadowTargetX, tz - this._lastShadowTargetZ) > 12.0 &&
-            (elapsed - (this._lastShadowMoveTime || 0)) >= 0.25 &&
-            this._isNearAnyShadowCaster(tx, tz)
+          !this.devLiteMode && (
+            !Number.isFinite(this._lastShadowTargetX) ||
+            (
+              Math.hypot(tx - this._lastShadowTargetX, tz - this._lastShadowTargetZ) > 12.0 &&
+              (elapsed - (this._lastShadowMoveTime || 0)) >= 0.25 &&
+              this._isNearAnyShadowCaster(tx, tz)
+            )
           )
         ) {
           this._lastShadowTargetX = tx;
@@ -10168,58 +10522,66 @@ export class FirstPersonHouseExplorer {
         }
       }
 
-      // Spatial Storm Rain, Roof-Material Resonance, Thunder & Wind Howl Audio!
-      let stormMuffle = 1.0;
-      let roofKind = 'outdoor';
-      if (this.currentFloor === -60 || this.inHyperPod) {
-        stormMuffle = 0.01;
-        roofKind = 'underground';
-      } else if (deepSub) {
-        stormMuffle = 0.02;
-        roofKind = 'underground';
-      } else if (this.currentFloor === -40) {
-        const roofOpen = nullSilo ? nullSilo.roofProgress : 0;
-        stormMuffle = 0.02 + roofOpen * 0.62;
-        roofKind = 'underground';
-      } else if (this.currentFloor <= 0) {
-        stormMuffle = 0.02;
-        roofKind = 'underground';
-      } else if (this.activeBuilding === 'k11') {
-        const hatchOpen = doorOpenMap['DK11-W'] || doorOpenMap['DK11-R'];
-        stormMuffle = hatchOpen ? 0.54 : 0.16;
-        roofKind = 'composite';
-      } else if (this.activeBuilding === 'armor') {
-        const shClosed = this.house.armorCamper?.shutters?.shuttersClosed;
-        stormMuffle = shClosed ? 0.08 : 0.24;
-        roofKind = 'metal';
-      } else if (this.activeBuilding === 'garage' || this.activeBuilding === 'container' || this.activeBuilding === 'kei' || this.activeBuilding === 'storage') {
-        stormMuffle = 0.34;
-        roofKind = 'metal';
-      } else if (this.activeBuilding !== 'courtyard') {
-        stormMuffle = 0.22;
-        roofKind = 'timber';
-      }
-      this._activeRoofKind = roofKind;
-      const wSt = this.terreno.weather ? this.terreno.weather.getState(this.floorY) : null;
-      const effectivePrecipAudio = Math.max(
-        stormInt,
-        wSt ? Math.min(0.88, (wSt.rainRate || 0) * 0.72 + (wSt.hailRate || 0) * 0.55) : 0,
-      );
-      this.audio.updateStorm(effectivePrecipAudio, stormMuffle, roofKind);
+      if (!this.devLiteMode) {
+        // Spatial Storm Rain, Roof-Material Resonance, Thunder & Wind Howl Audio!
+        let stormMuffle = 1.0;
+        let roofKind = 'outdoor';
+        if (this.currentFloor === -60 || this.inHyperPod) {
+          stormMuffle = 0.01;
+          roofKind = 'underground';
+        } else if (deepSub) {
+          stormMuffle = 0.02;
+          roofKind = 'underground';
+        } else if (this.currentFloor === -40) {
+          const roofOpen = nullSilo ? nullSilo.roofProgress : 0;
+          stormMuffle = 0.02 + roofOpen * 0.62;
+          roofKind = 'underground';
+        } else if (this.currentFloor <= 0) {
+          stormMuffle = 0.02;
+          roofKind = 'underground';
+        } else if (this.activeBuilding === 'k11') {
+          const hatchOpen = doorOpenMap['DK11-W'] || doorOpenMap['DK11-R'];
+          stormMuffle = hatchOpen ? 0.54 : 0.16;
+          roofKind = 'composite';
+        } else if (this.activeBuilding === 'armor') {
+          const shClosed = this.house.armorCamper?.shutters?.shuttersClosed;
+          stormMuffle = shClosed ? 0.08 : 0.24;
+          roofKind = 'metal';
+        } else if (this.activeBuilding === 'garage' || this.activeBuilding === 'container' || this.activeBuilding === 'kei' || this.activeBuilding === 'storage') {
+          stormMuffle = 0.34;
+          roofKind = 'metal';
+        } else if (this.activeBuilding !== 'courtyard') {
+          stormMuffle = 0.22;
+          roofKind = 'timber';
+        }
+        this._activeRoofKind = roofKind;
+        const wSt = this.terreno.weather ? this.terreno.weather.getState(this.floorY) : null;
+        const effectivePrecipAudio = Math.max(
+          stormInt,
+          wSt ? Math.min(0.88, (wSt.rainRate || 0) * 0.72 + (wSt.hailRate || 0) * 0.55) : 0,
+        );
+        this.audio.updateStorm(effectivePrecipAudio, stormMuffle, roofKind);
 
-      // Fire weather-system thunder ONLY when storm's own thunder callback didn't already trigger for a storm bolt!
-      if (weatherLightning > 0.72 && this._prevWeatherLightning <= 0.72 && lightning <= 0.25 && effectivePrecipAudio > 0.12) {
-        this.audio.playThunder(140 + Math.random() * 540);
+        // Fire weather-system thunder ONLY when storm's own thunder callback didn't already trigger for a storm bolt!
+        if (weatherLightning > 0.72 && this._prevWeatherLightning <= 0.72 && lightning <= 0.25 && effectivePrecipAudio > 0.12) {
+          this.audio.playThunder(140 + Math.random() * 540);
+        }
+        this._prevWeatherLightning = weatherLightning;
+        this._prevLightning = Math.max(lightning, weatherLightning);
       }
-      this._prevWeatherLightning = weatherLightning;
-      this._prevLightning = Math.max(lightning, weatherLightning);
-    }
-    if (this.atmosphere?.group?.visible) {
-      this.atmosphere.update(elapsed, this.house.camper.pose, this.house.kei.pose);
     }
 
     const propStates = {};
     for (const p of this.house.interactiveProps) propStates[p.id] = p.isOn;
+
+    // DEV HYPER-LITE MODE: skip atmosphere, flickering interior lights, fireflies, and spatial audio landform queries!
+    if (this.devLiteMode) {
+      return { anyDoorAnimating, doorOpenMap, propStates, deepSub };
+    }
+
+    if (this.atmosphere?.group?.visible) {
+      this.atmosphere.update(elapsed, this.house.camper.pose, this.house.kei.pose);
+    }
 
     const flickerCfg = [
       ['Tatami_Lantern', propStates.lantern_1f, 0.05, 0.025],
@@ -10427,7 +10789,7 @@ export class FirstPersonHouseExplorer {
     }
 
     // Paranormal Hunter Entity 「null fire」 Update (3,000m Sudden Manifestation / 2m×4m Solid Physics / 400 km/h Pursuit / 2-Hit Kill)
-    if (this.nullFire) {
+    if (this.nullFire && (!this.devLiteMode || this.nullFire.isActive())) {
       const { pos: nfPlayerPos, vel: nfPlayerVel, hitRadius } = this._getNullFirePlayerKinematics();
       const getTerrH = this.terreno ? (tx, tz) => this.terreno.getHeightAt(tx, tz) : null;
       const dynCtx = this._nullFireDynCtx;
@@ -10805,15 +11167,41 @@ export class FirstPersonHouseExplorer {
   _startLoop() {
     let prev = performance.now();
     const start = prev;
+    this.devLiteFrameStats = { rendered: 0, skipped: 0, lastWorkMs: 0 };
     const tick = (now) => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
       if (!Number.isFinite(now)) return;
+      if (this._contextLost) return;
+
+      // DEV HYPER-LITE MODE: throttle render loop (~22 FPS moving / ~8 FPS idle) to prevent compositor saturation!
+      if (this.devLiteMode) {
+        const hasMotion = this._forceDevLiteRender
+          || this.keys.size > 0
+          || Math.abs(this.virtualMove.x) > 0.01
+          || Math.abs(this.virtualMove.z) > 0.01
+          || this.isDragging
+          || Boolean(this.drivingVehicle)
+          || Boolean(this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.k11)
+          || this.inElevator || this.inExtElevator || this.inNullElevator || this.onNullLift
+          || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv
+          || (this.mapOpen && this.mapMode === '3d');
+        const minIntervalMs = hasMotion ? 45.0 : 125.0;
+        if (!this._forceDevLiteRender && this._lastRenderTs > 0 && (now - this._lastRenderTs) < minIntervalMs) {
+          this.devLiteFrameStats.skipped++;
+          return;
+        }
+        this._forceDevLiteRender = false;
+        this._lastRenderTs = now;
+        this.devLiteFrameStats.rendered++;
+      }
+
+      const workStart = performance.now();
       const rawDtMs = Math.max(0, now - prev);
-      const dt = Number.isFinite(rawDtMs) ? Math.max(0, Math.min(0.05, rawDtMs / 1000)) : 0;
+      const dtCap = this.devLiteMode ? 0.10 : 0.05;
+      const dt = Number.isFinite(rawDtMs) ? Math.max(0, Math.min(dtCap, rawDtMs / 1000)) : 0;
       const elapsed = Math.max(0, (now - start) / 1000);
       prev = now;
-      if (this._contextLost) return;
 
       this._updateMovement(dt, elapsed);
       this._updateCameraTransform(elapsed);
@@ -10829,28 +11217,30 @@ export class FirstPersonHouseExplorer {
       this.prevYaw = this.yaw;
       this.prevPitch = this.pitch;
 
-      this.adaptive.update(rawDtMs, dt, {
-        anyDoorAnimating,
-        flashlightOn: this.flashlightOn
-          || this.house.camper.headlightsOn
-          || this.house.kei.headlightsOn
-          || this.house.armorCamper.headlightsOn
-          || Boolean(this.house.airshipK11 && this.house.airshipK11.headlightsOn),
-        cameraMoved,
-        currentFloor: this.currentFloor,
-        activeFlight: this.activeFlight,
-        activeBuilding: this.activeBuilding,
-        inElevator: this.inElevator,
-        inExtElevator: this.inExtElevator,
-        inNullElevator: this.inNullElevator,
-        doorOpenMap,
-        propStates,
-        playerX: this.playerPos.x,
-        playerZ: this.playerPos.z,
-        warmupBusy: this._isPrewarmerActive(),
-      });
+      if (!this.devLiteMode) {
+        this.adaptive.update(rawDtMs, dt, {
+          anyDoorAnimating,
+          flashlightOn: this.flashlightOn
+            || this.house.camper.headlightsOn
+            || this.house.kei.headlightsOn
+            || this.house.armorCamper.headlightsOn
+            || Boolean(this.house.airshipK11 && this.house.airshipK11.headlightsOn),
+          cameraMoved,
+          currentFloor: this.currentFloor,
+          activeFlight: this.activeFlight,
+          activeBuilding: this.activeBuilding,
+          inElevator: this.inElevator,
+          inExtElevator: this.inExtElevator,
+          inNullElevator: this.inNullElevator,
+          doorOpenMap,
+          propStates,
+          playerX: this.playerPos.x,
+          playerZ: this.playerPos.z,
+          warmupBusy: this._isPrewarmerActive(),
+        });
+      }
 
-      if (this.scene.fog) {
+      if (this.scene.fog && !this.devLiteMode) {
         const stormInt = this.terreno && this.terreno.storm ? this.terreno.storm.getIntensity() : 0;
         const outdoorFog = 0.00018 + stormInt * 0.0018;
         let targetFog = outdoorFog;
@@ -10870,7 +11260,8 @@ export class FirstPersonHouseExplorer {
       const todPreset = this.terreno ? this.terreno.getTimeOfDay() : null;
       const outdoorExp = todPreset ? todPreset.exposure : 1.12;
       let targetExposure = 1.15;
-      if (this.flashlightOn) targetExposure = 1.06;
+      if (this.devLiteMode) targetExposure = 1.12;
+      else if (this.flashlightOn) targetExposure = 1.06;
       else if (this.currentFloor === -60 || this.inHyperPod || this.inHyperHomeElv || this.inHyperNullElv) targetExposure = 1.16;
       else if (deepSub) targetExposure = 1.22;
       else if (this.inElevator || this.inExtElevator || this.inNullElevator) targetExposure = 1.18;
@@ -10886,6 +11277,7 @@ export class FirstPersonHouseExplorer {
       else if (room && (room.id === 'exterior_mountain' || room.id === 'exterior')) targetExposure = outdoorExp;
       else if (room && (room.id.includes('passage') || room.id.includes('gallery') || room.id.includes('stair'))) targetExposure = 1.24;
       else targetExposure = outdoorExp;
+
       const renderMap3DNow = Boolean(this.mapOpen && this.mapMode === '3d');
       let posePayload = null;
       if (this.callbacks.onPoseUpdate || renderMap3DNow) {
@@ -11075,15 +11467,28 @@ export class FirstPersonHouseExplorer {
           if (this.callbacks.onMap3DFrame) this.callbacks.onMap3DFrame(m3d, posePayload);
         } else {
           this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
-          this._stepGpuPrewarmer();
+          if (!this.devLiteMode) this._stepGpuPrewarmer();
         }
       } else {
         this.postfx.render(this.scene, this.camera, elapsed, targetExposure);
-        this._stepGpuPrewarmer();
+        if (!this.devLiteMode) this._stepGpuPrewarmer();
+      }
+      if (this.devLiteMode) {
+        const workMs = performance.now() - workStart;
+        this.devLiteFrameStats.lastWorkMs = workMs;
+        this.adaptive.update(workMs, dt);
       }
 
-      const aim = (this.mapOpen || this.playerDead) ? null : this._raycastInteractable();
-      if (this.callbacks.onAimChange) this.callbacks.onAimChange(aim);
+      if (this.mapOpen || this.playerDead) {
+        this._cachedAim = null;
+      } else {
+        const rayInterval = this.devLiteMode ? 220.0 : ((cameraMoved || anyDoorAnimating) ? 50.0 : 110.0);
+        if ((now - this._lastRaycastTs) >= rayInterval) {
+          this._lastRaycastTs = now;
+          this._cachedAim = this._raycastInteractable();
+        }
+      }
+      if (this.callbacks.onAimChange) this.callbacks.onAimChange(this._cachedAim);
       if (posePayload && this.callbacks.onPoseUpdate) {
         this.callbacks.onPoseUpdate(posePayload);
       }

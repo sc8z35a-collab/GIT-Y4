@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { FLOOR_B2F, FLOOR_B3F, FLOOR_B4F, STAIR_B1_B2, STAIR_B2_B3 } from './deepBasementData.js';
 import { makeSurfaceMat, makeFrontMat } from './textures.js';
-import { batchStaticGroups } from './mobileBatcher.js';
+import { batchStaticGroupsByCell } from './mobileBatcher.js';
+import { isDevLiteActive } from './devLiteMode.js';
 import { buildB3fExpansion3D } from './buildB3fExpansion3d.js';
 
 /**
@@ -76,7 +77,7 @@ export function buildDeepBasement3D(ctx) {
 
   // Procedural Realistic Architectural Studio Mirror Material (Subtle diagonal glass sheen + brushed reflection!)
   const makeStudioMirrorMat = () => {
-    if (typeof document === 'undefined') {
+    if (typeof document === 'undefined' || isDevLiteActive()) {
       return new THREE.MeshStandardMaterial({ color: 0xcfdbe6, roughness: 0.05, metalness: 0.94 });
     }
     const cv = document.createElement('canvas');
@@ -1228,13 +1229,18 @@ export function buildDeepBasement3D(ctx) {
   });
 
   // =========================================================================
-  // 5. UV-BAKED STATIC BATCHING FOR DEEP BASEMENT B2F + B3F + B4F!
+  // 5. PER-FLOOR SPATIAL CELL BATCHING FOR DEEP BASEMENT (B2F / B3F / B4F)!
   // =========================================================================
-  const { batchedGroup: deepBatched, stats: deepBatchStats } = batchStaticGroups([deepStatic]);
+  const { batchedGroup: deepBatched, cells: floorCells, stats: deepBatchStats } = batchStaticGroupsByCell(
+    [deepStatic],
+    (center) => (center.y > -7.2 ? 'b2' : (center.y > -11.2 ? 'b3' : 'b4')),
+  );
   deepRoot.add(deepBatched);
+  deepRoot.userData.floorCells = floorCells;
 
   return {
     root: deepRoot,
+    floorCells,
     batchStats: deepBatchStats,
     b3Thermal,
     b4Lab,

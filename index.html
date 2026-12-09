@@ -11,9 +11,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-BstbB-0l.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/three-vendor-wF90gFn_.js">
-  <link rel="stylesheet" crossorigin href="./assets/dev-D0Rx1y9n.css">
+  <script type="module" crossorigin src="./assets/dev-Cfiz3pWI.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
+  <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
 <body>
   <div id="stage" class="stage">
@@ -165,6 +165,15 @@
           <span class="switch-track"></span>
         </label>
 
+        <label class="setting-row setting-toggle setting-toggle-dev">
+          <div class="setting-title-col">
+            <span>開発者用 超超軽量</span>
+            <small>7+g+h / 137gh（GPU 1/30・全負荷 1/10）</small>
+          </div>
+          <input id="toggle-dev-lite" type="checkbox" />
+          <span class="switch-track"></span>
+        </label>
+
         <div class="setting-ai-box">
           <div class="setting-label-row">
             <div class="setting-title-col">
@@ -212,6 +221,22 @@
             <button id="btn-aero-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
             <button id="btn-aero-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-aero-ai-weights" type="file" accept=".json,application/json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>WILD-ECOSYSTEM 2500 (動物生態系AI)</span>
+              <small id="wild-ai-meta">内蔵 2500体生態系（捕食・群れ・大移動・迷子・飲水）</small>
+            </div>
+            <span id="wild-ai-badge" class="ai-badge">2500 WILD</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a id="btn-colab-wild-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/WILD_ECOSYSTEM_2500_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU v6e</a>
+            <button id="btn-wild-ai-import" class="setting-action-btn setting-action-accent" type="button">重み読込</button>
+            <button id="btn-wild-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
+            <input id="input-wild-ai-weights" type="file" accept=".json,application/json" class="hidden" />
           </div>
         </div>
 
