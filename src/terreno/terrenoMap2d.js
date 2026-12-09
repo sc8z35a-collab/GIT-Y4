@@ -2707,6 +2707,38 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // Colab Pro High-RAM CPU #2 (1,500 Cloud Citizens) & CPU #4 (128 Vehicles + 48 Airships) 2D Map Dots!
+    if (subLayer === 0 && state?.colabCloudDots && state.colabCloudDots.length >= 2) {
+      ctx.save();
+      const cd = state.colabCloudDots;
+      const r = (zoom >= 24 ? 2.2 : 1.5) * dpr;
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.88)';
+      for (let i = 0; i < cd.length; i += 2) {
+        const p = worldToPx(cd[i], cd[i + 1]);
+        if (p.px < -8 * dpr || p.px > CW + 8 * dpr || p.py < -8 * dpr || p.py > CH + 8 * dpr) continue;
+        ctx.fillRect(p.px - r * 0.7, p.py - r * 0.7, r * 1.4, r * 1.4);
+      }
+      ctx.restore();
+    }
+    if (subLayer === 0 && state?.colabVehicleDots && state.colabVehicleDots.length >= 2) {
+      ctx.save();
+      const vd = state.colabVehicleDots;
+      const r = (zoom >= 24 ? 3.0 : 2.1) * dpr;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.92)';
+      for (let i = 0; i < vd.length; i += 2) {
+        const p = worldToPx(vd[i], vd[i + 1]);
+        if (p.px < -8 * dpr || p.px > CW + 8 * dpr || p.py < -8 * dpr || p.py > CH + 8 * dpr) continue;
+        ctx.beginPath();
+        ctx.moveTo(p.px, p.py - r);
+        ctx.lineTo(p.px + r * 0.8, p.py);
+        ctx.lineTo(p.px, p.py + r);
+        ctx.lineTo(p.px - r * 0.8, p.py);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     if (subLayer === 0 && Array.isArray(state?.crowdDots) && state.crowdDots.length > 0) {
       ctx.save();
       const dots = state.crowdDots;

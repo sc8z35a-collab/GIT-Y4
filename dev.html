@@ -65,19 +65,23 @@
       <div id="perf-grid" class="perf-grid"></div>
     </aside>
 
-    <!-- Sole Main Partner ("アイラ・OMEGA") Compact HUD Pill -->
-    <aside id="partner-hud-pill" aria-label="唯一のメイン相棒" style="position:fixed;left:10px;top:10px;z-index:22;max-width:255px;background:rgba(8,12,24,0.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(192,132,252,0.38);border-radius:12px;padding:6px 9px;color:#f1f5f9;font-size:11px;line-height:1.35;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
+    <!-- Sole Main Partner ("アイラ・GOD") Compact HUD Pill + Live Qwen2.5 Chat -->
+    <aside id="partner-hud-pill" aria-label="唯一のメイン相棒" style="position:fixed;left:10px;top:10px;z-index:22;max-width:265px;background:rgba(8,12,24,0.74);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(192,132,252,0.42);border-radius:12px;padding:6px 9px;color:#f1f5f9;font-size:11px;line-height:1.35;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <strong id="partner-hud-name" style="color:#e879f9;font-size:11.5px;white-space:nowrap;">✨ アイラ・OMEGA</strong>
-        <span id="partner-hud-tier" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(126,34,206,0.5);color:#f5d0fe;font-weight:700;white-space:nowrap;">唯一の相棒</span>
+        <strong id="partner-hud-name" style="color:#e879f9;font-size:11.5px;white-space:nowrap;">✨ アイラ・GOD</strong>
+        <span id="partner-hud-tier" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(126,34,206,0.55);color:#f5d0fe;font-weight:700;white-space:nowrap;">4CPU Zero-AI</span>
       </div>
-      <div id="partner-hud-state" style="color:#cbd5e1;font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🤝 同行サポート中</div>
-      <div id="partner-hud-speech" style="color:#fde68a;font-size:10px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">「準備OK！今日はどこまで冒険しようか？」</div>
+      <div id="partner-hud-state" style="color:#cbd5e1;font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">☁️ CPU#1 接続待機中</div>
+      <div id="partner-hud-speech" style="color:#fde68a;font-size:10px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">「設定から4台のColab CPUを繋いでね！本物の日本語LLMで話すよ！」</div>
       <div style="display:flex;gap:4px;margin-top:5px;">
         <button class="partner-cmd-btn" data-pcmd="FOLLOW" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🤝同行</button>
         <button class="partner-cmd-btn" data-pcmd="SCOUT" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🧭偵察</button>
         <button class="partner-cmd-btn" data-pcmd="PROTECT" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🛡️護衛</button>
         <button class="partner-cmd-btn" data-pcmd="CAMP" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">⛺待機</button>
+      </div>
+      <div style="display:flex;gap:4px;margin-top:5px;">
+        <input id="input-partner-chat" type="text" placeholder="💬 アイラに話しかける..." style="flex:1;min-width:0;background:rgba(15,23,42,0.88);color:#f8fafc;border:1px solid rgba(192,132,252,0.40);border-radius:6px;padding:4px 6px;font-size:10.5px;box-sizing:border-box;" />
+        <button id="btn-partner-chat-send" type="button" style="background:rgba(147,51,234,0.85);color:#fff;border:none;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;">送信</button>
       </div>
     </aside>
 
@@ -323,20 +327,86 @@
           <textarea id="input-reno-code" rows="2" placeholder="①発行したOfferをReno5 A(./reno-legion.html)へ貼る → Answerをここに貼って②接続" style="width:100%;margin-top:6px;background:rgba(4,20,20,0.75);color:#a7f3d0;border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:6px 8px;font-size:11px;font-family:monospace;resize:none;box-sizing:border-box;"></textarea>
         </div>
 
+        <div class="setting-ai-box" style="border:1px solid rgba(245,158,11,0.45);background:rgba(28,18,6,0.42);">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>⚡ 4台 Colab Pro High-RAM CPU (51GB×4 = 204GB)</span>
+              <small id="cluster4-meta">POCO AI処理 0.00ms（NPC・動物・乗物を4台へ100%完全分担）</small>
+            </div>
+            <span id="cluster4-badge" class="ai-badge">0/4 CLOUD</span>
+          </div>
+          <label class="setting-toggle" style="margin:6px 0 8px;">
+            <span>POCO完全ゼロAIモード (NPC・動物・乗物AI全オフ)</span>
+            <input id="toggle-poco-zero-ai" type="checkbox" checked />
+          </label>
+          <div class="setting-ai-btns">
+            <button id="btn-colab-all-connect" class="setting-action-btn setting-action-accent" type="button">⚡ 4台一括接続</button>
+            <button id="btn-colab-all-disconnect" class="setting-action-btn setting-action-danger" type="button">全切断</button>
+          </div>
+        </div>
+
         <div class="setting-ai-box">
           <div class="setting-label-row">
             <div class="setting-title-col">
-              <span>クラウドAIノード (Google Colab Pro CPU)</span>
-              <small id="colab-cpu-meta">未接続 — 激安CPUランタイムでさらに+500人＋1B〜4B世界監督AI稼働</small>
+              <span>☁️ CPU #1: 相棒アイラ・GOD (24B MoE + Qwen2.5 LLM)</span>
+              <small id="colab-cpu1-meta">未接続 — 51GB全振り唯一の相棒＋リアルタイム日本語会話</small>
+            </div>
+            <span id="colab-cpu1-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU1_AIRA_GOD_Partner_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU#1起動</a>
+            <button id="btn-colab-cpu1-connect" class="setting-action-btn setting-action-accent" type="button">接続</button>
+            <button id="btn-colab-cpu1-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <input id="input-colab-cpu1-url" type="text" placeholder="CPU#1 の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(24,10,36,0.82);color:#f5d0fe;border:1px solid rgba(192,132,252,0.42);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>☁️ CPU #2: 人間市民1,500人＋24B世界監督</span>
+              <small id="colab-cpu-meta">未接続 — 51GB全振り全人間NPC(全74行動/6界隈/噂/宿屋)</small>
             </div>
             <span id="colab-cpu-badge" class="ai-badge">OFFLINE</span>
           </div>
           <div class="setting-ai-btns">
-            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU_OVERMIND_500_AI_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU起動</a>
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU2_CIVILIZATION_1000_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU#2起動</a>
             <button id="btn-colab-cpu-connect" class="setting-action-btn setting-action-accent" type="button">接続</button>
             <button id="btn-colab-cpu-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
           </div>
-          <input id="input-colab-cpu-url" type="text" placeholder="Colabに表示された wss://xxxx.trycloudflare.com を貼って接続" style="width:100%;margin-top:6px;background:rgba(28,20,6,0.80);color:#fde68a;border:1px solid rgba(245,158,11,0.40);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
+          <input id="input-colab-cpu-url" type="text" placeholder="CPU#2 の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(28,20,6,0.80);color:#fde68a;border:1px solid rgba(245,158,11,0.40);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>☁️ CPU #3: 野生動物5,000〜6,000体 生態系 (24B MoE)</span>
+              <small id="colab-cpu3-meta">未接続 — 51GB全振り7種・200群れ・捕食/迷子/大移動</small>
+            </div>
+            <span id="colab-cpu3-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU3_WILDLIFE_4500_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU#3起動</a>
+            <button id="btn-colab-cpu3-connect" class="setting-action-btn setting-action-accent" type="button">接続</button>
+            <button id="btn-colab-cpu3-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <input id="input-colab-cpu3-url" type="text" placeholder="CPU#3 の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(6,24,18,0.82);color:#a7f3d0;border:1px solid rgba(52,211,153,0.42);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>☁️ CPU #4: 128乗物・48武装飛行船・操縦＆NULL FIRE (24B)</span>
+              <small id="colab-cpu4-meta">未接続 — 51GB全振り全AI乗物/空中銃撃戦/自動運転/NULL FIRE</small>
+            </div>
+            <span id="colab-cpu4-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU4_VEHICLES_AERO_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU#4起動</a>
+            <button id="btn-colab-cpu4-connect" class="setting-action-btn setting-action-accent" type="button">接続</button>
+            <button id="btn-colab-cpu4-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <input id="input-colab-cpu4-url" type="text" placeholder="CPU#4 の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(6,20,34,0.82);color:#bae6fd;border:1px solid rgba(56,189,248,0.42);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
         </div>
 
         <div class="settings-actions">

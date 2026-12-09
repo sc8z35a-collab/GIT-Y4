@@ -460,6 +460,19 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     carbine.visible = !inCabin && combatOn;
   }
 
+  let cloudZeroAiMode = false;
+  let lastCloudPoseAt = 0;
+
+  function setCloudZeroAiMode(enabled) {
+    cloudZeroAiMode = Boolean(enabled);
+    if (cloudZeroAiMode && worker) {
+      try { worker.terminate(); } catch { /* ignore */ }
+      worker = null;
+      workerInFlight = false;
+    }
+    return cloudZeroAiMode;
+  }
+
   function update(dt, elapsed, worldCtx = null) {
     const safeDt = Math.min(0.08, Math.max(0.001, dt));
     const playerX = worldCtx?.playerX ?? 0;
@@ -476,6 +489,75 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
 
     state.speechTimer = Math.max(0, state.speechTimer - safeDt);
     state.fireCooldown = Math.max(0, state.fireCooldown - safeDt);
+
+    // ---- 0. ZERO-AI PURE CLOUD RENDERER PATH (Colab Pro CPU #1 — 0.00 ms local AI on POCO F7!) ----
+    const useRemote = Boolean(remoteBridge && remoteBridge.isPartnerOffloadActive && remoteBridge.isPartnerOffloadActive());
+    if (cloudZeroAiMode) {
+      if (!useRemote) {
+        // Strictly ZERO local partner AI / kinematics on POCO F7 while waiting for CPU #1!
+        rig.visible = false;
+        boltMesh.visible = false;
+        workerMeta.source = 'cloud-standby';
+        state.stateJp = '☁️ CPU#1 接続待機中 (POCO AI 0%)';
+        return;
+      }
+
+      // Send ultra-light 96-byte player/world sync to CPU #1 at 20 Hz (zero obs128 building!)
+      brainAccum += safeDt;
+      if (brainAccum >= 0.05) {
+        brainAccum = 0;
+        if (typeof remoteBridge.sendPartnerWorldSync === 'function') {
+          remoteBridge.sendPartnerWorldSync(worldCtx, state.commandMode, elapsed);
+        } else {
+          remoteBridge.sendPartnerObs(buildObs128(worldCtx));
+        }
+      }
+
+      const full = typeof remoteBridge.getLatestCloudFullPose === 'function'
+        ? remoteBridge.getLatestCloudFullPose()
+        : null;
+      if (full && full.receivedAt > (state._lastCloudAt || 0)) {
+        state._lastCloudAt = full.receivedAt;
+        lastCloudPoseAt = performance.now();
+        state.prevX = state.x; state.prevY = state.y; state.prevZ = state.z;
+        state.prevYaw = state.yaw; state.prevPhase = state.phase;
+        state.x = clamp(full.x, TERRENO_WORLD.playMinX + 50, TERRENO_WORLD.playMaxX - 50);
+        state.z = clamp(full.z, TERRENO_WORLD.playMinZ + 50, TERRENO_WORLD.playMaxZ - 50);
+        state.y = full.inCabin ? full.y : sampleH(state.x, state.z);
+        state.yaw = full.yaw;
+        state.phase = full.phase;
+        state.vx = -Math.sin(full.yaw) * full.speed;
+        state.vz = -Math.cos(full.yaw) * full.speed;
+        state.inCabinKey = full.inCabin ? (pVeh?.key || 'pod') : null;
+        if (full.boltActive) {
+          boltMesh.visible = true;
+          boltMesh.position.set(full.boltX, full.boltY, full.boltZ);
+          boltMesh.rotation.y = full.yaw;
+        } else {
+          boltMesh.visible = false;
+        }
+        applyNeuralOutput(full.intent, full.uttIdx, full.motor, full.nav, full.emo, full.experts, full.inferMs, 'colab-cpu1');
+        state.stateJp = full.combatOn
+          ? '🚨 CPU#1 GOD 迎撃援護中！'
+          : (full.inCabin ? '🚐 CPU#1 同乗サポート中' : `☁️ CPU#1 ${COMMAND_LABELS_JP[state.commandMode] || '同行中'}`);
+      }
+
+      if (playerFloor !== 1 && !worldCtx?.playerInPod && playerFloor !== -60) {
+        rig.visible = false;
+        return;
+      }
+      rig.visible = Boolean(full);
+      if (!full) return;
+      const alpha = lastCloudPoseAt > 0 ? clamp((performance.now() - lastCloudPoseAt) / 60.0, 0, 1) : 1.0;
+      const ix = state.prevX + (state.x - state.prevX) * alpha;
+      const iy = state.prevY + (state.y - state.prevY) * alpha;
+      const iz = state.prevZ + (state.z - state.prevZ) * alpha;
+      const iyaw = wrapPi(state.prevYaw + wrapPi(state.yaw - state.prevYaw) * alpha);
+      const iph = state.prevPhase + wrapPi(state.phase - state.prevPhase) * alpha;
+      poseRig(ix, iy, iz, iyaw, iph, full.speed, elapsed, full.umbrellaOn ? 1 : stormInt, full.lanternOn ? 1 : isNight, full.inCabin, full.combatOn);
+      return;
+    }
+
     state.prevX = state.x; state.prevY = state.y; state.prevZ = state.z;
     state.prevYaw = state.yaw; state.prevPhase = state.phase;
 
@@ -495,9 +577,8 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
       }
     }
 
-    // 1. Trigger Async Brain Inference (Priority: Remote Motorola g52j > Local Core #2 Worker > Built-in)
+    // 1. Trigger Async Brain Inference (Priority: Remote Colab CPU#1 / g52j > Local Core #2 Worker > Built-in)
     brainAccum += safeDt;
-    const useRemote = Boolean(remoteBridge && remoteBridge.isPartnerOffloadActive && remoteBridge.isPartnerOffloadActive());
     if (useRemote) {
       const remRes = remoteBridge.getLatestPartnerResult();
       if (remRes && remRes.receivedAt > (state._lastRemAt || 0)) {
@@ -670,17 +751,34 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     return state.commandMode;
   }
 
+  function receiveLlmDirective(msg) {
+    if (!msg) return;
+    if (msg.commandMode && COMMAND_LABELS_JP[String(msg.commandMode).toUpperCase()]) {
+      state.commandMode = String(msg.commandMode).toUpperCase();
+    }
+    if (msg.stateJp) state.stateJp = String(msg.stateJp).slice(0, 48);
+    if (msg.speechJp) {
+      state.speechJp = String(msg.speechJp).slice(0, 140);
+      state.speechTimer = 14.0;
+      state.trust = clamp(state.trust + 0.6, 0, 100);
+      if (typeof callbacks.onPartnerSpeech === 'function') callbacks.onPartnerSpeech(state.speechJp);
+    }
+  }
+
   function getMeta() {
     return { ...workerMeta, inferMs: Number(state.inferMs.toFixed(2)), totalInferences: state.totalInferences, activeExperts: [...state.activeExperts] };
   }
 
   function getSummary() {
     const meta = getMeta();
-    const isOmega = Boolean(meta.source === 'remote-g52j' || (meta.totalParams || 0) >= 5e8);
+    const isGod = meta.source === 'colab-cpu1';
+    const isOmega = Boolean(isGod || meta.source === 'remote-g52j' || (meta.totalParams || 0) >= 5e8);
     return {
-      nameJp: isOmega ? 'アイラ・OMEGA' : state.nameJp,
+      nameJp: isGod ? 'アイラ・GOD' : (isOmega ? 'アイラ・OMEGA' : state.nameJp),
       roleTitleJp: '唯一のメイン相棒',
       isOmega,
+      isGod,
+      cloudZeroAiMode,
       source: meta.source,
       commandMode: state.commandMode,
       commandJp: COMMAND_LABELS_JP[state.commandMode] || state.commandMode,
@@ -700,7 +798,8 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
   return {
     root, state,
     update, renderInterpolated,
+    setCloudZeroAiMode,
     loadWeightsFromArrayBuffer, resetWeights,
-    setCommandMode, getMeta, getSummary, dispose,
+    setCommandMode, receiveLlmDirective, getMeta, getSummary, dispose,
   };
 }

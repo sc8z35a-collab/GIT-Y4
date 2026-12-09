@@ -53,6 +53,8 @@ import { createPartnerApexSystem } from './npc/partnerApexSystem.js';
 import { createRemoteAiBridge } from './npc/remoteAiBridge.js';
 import { createRenoLegionSystem } from './npc/renoLegionSystem.js';
 import { createColabOvermindSystem } from './npc/colabOvermindSystem.js';
+import { createColabWildlifeSystem } from './npc/colabWildlifeSystem.js';
+import { createColabVehiclesSystem } from './npc/colabVehiclesSystem.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -446,12 +448,17 @@ export class FirstPersonHouseExplorer {
     // WILD-ECOSYSTEM 4500 + WILD-MIND v1.0 — 4,500 SoA Living Animals (10 Draw Calls, < 1ms CPU!)
     this.wildlife2500 = createWildlife2500System(this.scene, this.terreno);
 
-    // Dual-Phone Offload Bridge (POCO F7 <-> Motorola moto g52j 5G via zero-server LAN WebRTC DataChannel)
-    this.remoteAiBridge = createRemoteAiBridge((status) => {
-      if (this.callbacks.onRemoteAiStatusChange) this.callbacks.onRemoteAiStatusChange(status);
+    // CPU #1 Cloud Partner & LAN Offload Bridge (Colab Pro High-RAM CPU #1 24B MoE + Qwen2.5 LLM, or moto g52j LAN)
+    this.remoteAiBridge = createRemoteAiBridge({
+      onStatusChange: (status) => {
+        if (this.callbacks.onRemoteAiStatusChange) this.callbacks.onRemoteAiStatusChange(status);
+      },
+      onPartnerLlmSpeech: (msg) => {
+        if (this.partnerApex?.receiveLlmDirective) this.partnerApex.receiveLlmDirective(msg);
+      },
     });
 
-    // AETHER-BUDDY MoE 20M/100M/200M — Bespoke 28-DOF Articulated Partner NPC ("アイラ")
+    // Sole Main Partner ("アイラ・GOD") — Pure 60-120 FPS Renderer in Zero-AI Mode (0.00 ms AI on POCO F7!)
     this.partnerApex = createPartnerApexSystem(this.scene, this.terreno, {
       onPartnerShotNullFire: () => {
         if (this.audio && !this.audio.muted && !this.devLiteMode && typeof this.audio.playClick === 'function') {
@@ -463,12 +470,12 @@ export class FirstPersonHouseExplorer {
       },
     });
 
-    // 3rd Node Offload (OPPO Reno5 A -> +300 Extra Elite Citizens rendered at 0 AI CPU on POCO F7!)
+    // Optional LAN Phone Node (OPPO Reno5 A -> +300 Extra Elite Citizens)
     this.renoLegion = createRenoLegionSystem(this.scene, this.terreno, (status) => {
       if (this.callbacks.onRenoLegionStatusChange) this.callbacks.onRenoLegionStatusChange(status);
     });
 
-    // 4th Node Cloud Offload (Google Colab Pro CPU -> +500 Cloud Citizens + 1B-4B Overmind + Optional Real LLM!)
+    // CPU #2 Cloud Offload (Colab Pro High-RAM CPU #2 -> 1,500 Human Civilization + 24B-30B Overmind!)
     this.colabOvermind = createColabOvermindSystem(this.scene, this.terreno, {
       onStatusChange: (status) => {
         if (this.callbacks.onColabOvermindStatusChange) this.callbacks.onColabOvermindStatusChange(status);
@@ -477,6 +484,35 @@ export class FirstPersonHouseExplorer {
         if (ev?.textJp) this._notifyStatus(`${ev.titleJp}: ${ev.textJp}`, ev.tone || 'info');
       },
     });
+
+    // CPU #3 Cloud Offload (Colab Pro High-RAM CPU #3 -> 4,500-6,000 Wild Animals + 24B-30B Eco-Apex!)
+    this.colabWildlife = createColabWildlifeSystem(this.scene, this.terreno, {
+      onStatusChange: (status) => {
+        if (this.callbacks.onColabWildlifeStatusChange) this.callbacks.onColabWildlifeStatusChange(status);
+      },
+      onWildlifeEvent: (ev) => {
+        if (ev?.textJp) this._notifyStatus(`🐾 ${ev.textJp}`, 'info');
+      },
+    });
+
+    // CPU #4 Cloud Offload (Colab Pro High-RAM CPU #4 -> 128 Vehicles + 48 Armed Airships + Autopilot/Null-Fire 24B-30B!)
+    this.colabVehicles = createColabVehiclesSystem(this.scene, this.terreno, {
+      onStatusChange: (status) => {
+        if (this.callbacks.onColabVehiclesStatusChange) this.callbacks.onColabVehiclesStatusChange(status);
+      },
+      onVehicleEvent: (ev) => {
+        if (ev?.textJp) this._notifyStatus(`✈️ ${ev.textJp}`, ev.tone || 'info');
+      },
+    });
+
+    // 4-Machine Cloud Pure-Renderer Mode (POCO F7 runs ZERO local NPC / Animal / Vehicle-AI processing!)
+    let savedZeroAi = true;
+    try {
+      const rawZ = typeof localStorage !== 'undefined' ? localStorage.getItem('terreno_poco_zero_ai_mode_v1') : null;
+      if (rawZ === '0') savedZeroAi = false;
+    } catch (_) {}
+    this.pocoZeroAiMode = savedZeroAi;
+    this._syncPocoZeroAiState();
 
     // Sync ULTRA-MAX AI caps strictly with SD Frame-Interpolation mode (100% 30FPS AI budget!)
     const initialUltraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
@@ -772,15 +808,16 @@ export class FirstPersonHouseExplorer {
       this.house.fireflies.visible = !on && this.currentTodId !== 'day';
     }
     if (this.npcSystem && Array.isArray(this.npcSystem.npcs)) {
+      const showLocalNpc = !on && !this.pocoZeroAiMode;
       for (const npc of this.npcSystem.npcs) {
-        if (npc?.rig?.root) npc.rig.root.visible = !on;
+        if (npc?.rig?.root) npc.rig.root.visible = showLocalNpc;
       }
     }
     if (this.crowd300?.root) {
-      this.crowd300.root.visible = !on;
+      this.crowd300.root.visible = !on && !this.pocoZeroAiMode;
     }
     if (this.wildlife2500?.root) {
-      this.wildlife2500.root.visible = !on;
+      this.wildlife2500.root.visible = !on && !this.pocoZeroAiMode;
     }
     if (this.partnerApex?.root) {
       this.partnerApex.root.visible = !on;
@@ -790,6 +827,12 @@ export class FirstPersonHouseExplorer {
     }
     if (this.colabOvermind?.root && on) {
       this.colabOvermind.root.visible = false;
+    }
+    if (this.colabWildlife?.root && on) {
+      this.colabWildlife.root.visible = false;
+    }
+    if (this.colabVehicles?.root && on) {
+      this.colabVehicles.root.visible = false;
     }
     if (on && this.nullFire?.isActive && this.nullFire.isActive()) {
       this.nullFire.dismiss(false);
@@ -5488,8 +5531,23 @@ export class FirstPersonHouseExplorer {
       }
     }
 
-    // 3. Query Unified AERO-HUNTER 3D Neural/Analytical Brain!
+    // 3. Query Unified AERO-HUNTER 3D Brain (Zero-AI mode: 100% Colab CPU #4 cloud directive, 0.00 ms local NN!)
     const frontClr = Math.min(this._aerialRadar24[0], this._aerialRadar24[1], this._aerialRadar24[2], this._aerialRadar24[8]);
+    this._lastAerialFrontClr = frontClr;
+    if (this.pocoZeroAiMode) {
+      const cloudAi = this.colabVehicles?.getAeroDirective ? this.colabVehicles.getAeroDirective(entityKey) : null;
+      if (cloudAi) {
+        const activeUrg = threatActive ? Math.max(0.45, cloudAi.evadeUrgency) : (frontClr < 0.72 ? (0.72 - frontClr) : 0.0);
+        if (activeUrg > 0.04) {
+          const jukeAccel = (craftId === 0 ? 58.0 : 28.0) * activeUrg * dt;
+          out.evadeW = activeUrg;
+          out.addVx = (cloudAi.ax * cy + (-cloudAi.az) * sy * 0.25) * jukeAccel;
+          out.addVz = (-cloudAi.ax * sy + (-cloudAi.az) * cy * 0.25) * jukeAccel;
+          out.addVy = cloudAi.ay * jukeAccel * 0.85;
+        }
+      }
+      return out;
+    }
     if (threatActive || frontClr < 0.72 || this.aeroHunterPolicy.getMeta().isCustom) {
       const gdx = goalX - wx;
       const gdy = goalY - wy;
@@ -5654,14 +5712,22 @@ export class FirstPersonHouseExplorer {
   }
 
   getCommunityHubState() {
-    if (!this.crowd300) return null;
+    const cloudSnap = this.pocoZeroAiMode && this.colabOvermind?.getCivSnapshot ? this.colabOvermind.getCivSnapshot() : null;
+    const base = cloudSnap || (this.crowd300 ? this.crowd300.getCommunitiesSnapshot() : { communities: [], circles: [], stats: {}, recentEvents: [] });
+    const wildStats = this.pocoZeroAiMode
+      ? (this.colabWildlife ? this.colabWildlife.getStats() : null)
+      : (this.wildlife2500 ? this.wildlife2500.getStats() : null);
     return {
-      ...this.crowd300.getCommunitiesSnapshot(),
-      wildlife: this.wildlife2500 ? this.wildlife2500.getStats() : null,
+      ...base,
+      pocoZeroAiMode: Boolean(this.pocoZeroAiMode),
+      wildlife: wildStats,
       partner: this.partnerApex ? this.partnerApex.getSummary() : null,
       remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
       renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
       colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
+      colabWildlife: this.colabWildlife ? this.colabWildlife.getStatus() : null,
+      colabVehicles: this.colabVehicles ? this.colabVehicles.getStatus() : null,
+      cluster4: this.getCluster4Status(),
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
         destNameJp: this.npcChauffeur.destNameJp,
@@ -5736,14 +5802,104 @@ export class FirstPersonHouseExplorer {
   setPartnerCommandMode(mode) {
     if (!this.partnerApex) return null;
     const m = this.partnerApex.setCommandMode(mode);
+    if (this.remoteAiBridge?.sendPartnerCommand) this.remoteAiBridge.sendPartnerCommand(m);
     const sum = this.partnerApex.getSummary();
     if (sum?.speechJp) this._notifyStatus(`アイラ: 「${sum.speechJp}」`, 'ok');
     return m;
   }
 
-  // Dual-Phone Offload Bridge (Motorola moto g52j 5G — Sole Main Partner OMEGA 1.5B-2.3B)
+  _syncPocoZeroAiState() {
+    const z = Boolean(this.pocoZeroAiMode);
+    if (this.npcSystem && Array.isArray(this.npcSystem.npcs)) {
+      for (const npc of this.npcSystem.npcs) {
+        if (npc?.rig?.root) npc.rig.root.visible = !z && !this.devLiteMode;
+      }
+    }
+    if (this.crowd300?.root) this.crowd300.root.visible = !z && !this.devLiteMode;
+    if (this.wildlife2500?.root) this.wildlife2500.root.visible = !z && !this.devLiteMode;
+    if (this.partnerApex?.setCloudZeroAiMode) this.partnerApex.setCloudZeroAiMode(z);
+    const np = this.terreno?.autopilot?.neuralPolicy;
+    if (np) {
+      np._cloudBypass = z;
+      np._getCloudDriveDirective = () => (this.colabVehicles?.getDriveDirective ? this.colabVehicles.getDriveDirective() : null);
+    }
+    if (z && this.nullFire?.isActive && this.nullFire.isActive() && !this.colabVehicles?.getStatus?.()?.connected) {
+      this.nullFire.dismiss(false);
+    }
+  }
+
+  isPocoZeroAiMode() {
+    return Boolean(this.pocoZeroAiMode);
+  }
+
+  setPocoZeroAiMode(enabled, persist = true) {
+    this.pocoZeroAiMode = Boolean(enabled);
+    if (persist) {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('terreno_poco_zero_ai_mode_v1', this.pocoZeroAiMode ? '1' : '0');
+      } catch (_) {}
+    }
+    this._syncPocoZeroAiState();
+    this._notifyStatus(
+      this.pocoZeroAiMode
+        ? '⚡ POCO完全ゼロAIモード ON（NPC・動物・乗物AIをすべて4台Colabへ完全オフロード）'
+        : '📱 ローカルAIモード ON（端末単体でNPC・動物・乗物AIを実行）',
+      'ok',
+    );
+    if (this.callbacks.onPocoZeroAiChange) this.callbacks.onPocoZeroAiChange(this.pocoZeroAiMode);
+    return this.pocoZeroAiMode;
+  }
+
+  // CPU #1 Cloud Partner (Colab Pro High-RAM CPU #1: 24B MoE + Qwen2.5-7B/14B Japanese LLM!) & moto g52j LAN
   getRemoteAiBridgeStatus() {
     return this.remoteAiBridge ? this.remoteAiBridge.getStatus() : { connected: false };
+  }
+
+  async connectPartnerColabCpu(wsUrl) {
+    if (!this.remoteAiBridge) throw new Error('Partner Bridge unavailable');
+    const ok = await this.remoteAiBridge.connectWebSocket(wsUrl);
+    this._notifyStatus('☁️ Colab CPU #1（相棒アイラ・GOD 24B MoE＋本物日本語LLM）接続完了！', 'ok');
+    return ok;
+  }
+
+  disconnectPartnerColabCpu() {
+    if (!this.remoteAiBridge) return;
+    this.remoteAiBridge.disconnect();
+    this._notifyStatus('Colab CPU #1（相棒GOD）を切断しました', 'info');
+  }
+
+  sendPartnerChat(textJp) {
+    const clean = String(textJp || '').trim();
+    if (!clean) return false;
+    const sum = this.partnerApex?.getSummary ? this.partnerApex.getSummary() : null;
+    const nf = this.nullFire;
+    const nfActive = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive());
+    const worldSummary = {
+      playerX: Math.round(this.playerPos.x),
+      playerY: Math.round(this.floorY),
+      playerZ: Math.round(this.playerPos.z),
+      stormInt: Number((this.terreno?.storm ? this.terreno.storm.getIntensity() : 0).toFixed(2)),
+      nightFactor: Number((this._npcWorldCtx?.nightFactor || 0).toFixed(2)),
+      nullFireActive: nfActive,
+      drivingVehicle: this.drivingVehicle || '',
+      commandMode: sum?.commandMode || 'FOLLOW',
+    };
+    const sent = Boolean(this.remoteAiBridge?.sendPartnerChat && this.remoteAiBridge.sendPartnerChat(clean, worldSummary));
+    if (sent) {
+      this._notifyStatus(`💬 送信: 「${clean}」→ CPU #1 LLM思考中...`, 'info');
+      return true;
+    }
+    // Instant helpful reply when CPU #1 is not connected yet
+    let nextMode = null;
+    let reply = `「${clean}」だね！CPU #1 を接続すれば本物の日本語LLM (Qwen2.5) でリアルタイム会話できるよ！`;
+    if (/偵察|先|探|見/.test(clean)) { nextMode = 'SCOUT'; reply = '了解！先行偵察モードに切り替えて周囲を確認するよ！'; }
+    else if (/守|護衛|危|敵|戦/.test(clean)) { nextMode = 'PROTECT'; reply = '任せて！密着護衛モードで絶対に守り抜くよ！'; }
+    else if (/休|待|キャンプ|止/.test(clean)) { nextMode = 'CAMP'; reply = 'わかった、ここでキャンプ待機して警戒してるね！'; }
+    else if (/ついて|一緒|同行|行こう/.test(clean)) { nextMode = 'FOLLOW'; reply = 'オッケー！いつでも同行サポートで行くよ！'; }
+    if (this.partnerApex?.receiveLlmDirective) {
+      this.partnerApex.receiveLlmDirective({ speechJp: reply, commandMode: nextMode });
+    }
+    return false;
   }
 
   async createRemoteAiOfferCode() {
@@ -5761,10 +5917,10 @@ export class FirstPersonHouseExplorer {
   disconnectRemoteAiBridge() {
     if (!this.remoteAiBridge) return;
     this.remoteAiBridge.disconnect();
-    this._notifyStatus('moto g52j ノードを切断しました（ローカル推論へ自動切替）', 'info');
+    this._notifyStatus('相棒外部ノードを切断しました', 'info');
   }
 
-  // 3rd-Phone Offload Bridge (OPPO Reno5 A — +300 Extra Elite Citizens LEGION-300!)
+  // Optional LAN Phone Node (OPPO Reno5 A — +300 Extra Elite Citizens LEGION-300!)
   getRenoLegionStatus() {
     return this.renoLegion ? this.renoLegion.getStatus() : { connected: false, activeCitizens: 0 };
   }
@@ -5787,7 +5943,7 @@ export class FirstPersonHouseExplorer {
     this._notifyStatus('OPPO Reno5 A ノードを切断しました', 'info');
   }
 
-  // 4th-Node Cloud Offload (Google Colab Pro CPU — +500 Cloud Citizens + 1B-4B Overmind + Optional LLM!)
+  // CPU #2 Cloud Offload (Colab Pro High-RAM CPU #2 — 1,500 Human Civilization + 24B-30B Overmind!)
   getColabOvermindStatus() {
     return this.colabOvermind ? this.colabOvermind.getStatus() : { connected: false, activeCitizens: 0 };
   }
@@ -5795,14 +5951,80 @@ export class FirstPersonHouseExplorer {
   async connectColabOvermind(wsUrl) {
     if (!this.colabOvermind) throw new Error('Colab Overmind system unavailable');
     const ok = await this.colabOvermind.connect(wsUrl);
-    this._notifyStatus('☁️ Google Colab Pro CPU (+500クラウド文明＆世界監督AI) へ接続完了！', 'ok');
+    this._notifyStatus('☁️ Colab CPU #2（1,500人人間文明＆24B世界監督）接続完了！', 'ok');
     return ok;
   }
 
   disconnectColabOvermind() {
     if (!this.colabOvermind) return;
     this.colabOvermind.disconnect();
-    this._notifyStatus('Google Colab Pro CPU ノードを切断しました', 'info');
+    this._notifyStatus('Colab CPU #2（人間文明）を切断しました', 'info');
+  }
+
+  // CPU #3 Cloud Offload (Colab Pro High-RAM CPU #3 — 4,500-6,000 Wild Animals Biosphere + 24B Eco-Apex!)
+  getColabWildlifeStatus() {
+    return this.colabWildlife ? this.colabWildlife.getStatus() : { connected: false, activeAnimals: 0 };
+  }
+
+  async connectColabWildlife(wsUrl) {
+    if (!this.colabWildlife) throw new Error('Colab Wildlife system unavailable');
+    const ok = await this.colabWildlife.connect(wsUrl);
+    this._notifyStatus('☁️ Colab CPU #3（野生動物5,000〜6,000体 生態系AI）接続完了！', 'ok');
+    return ok;
+  }
+
+  disconnectColabWildlife() {
+    if (!this.colabWildlife) return;
+    this.colabWildlife.disconnect();
+    this._notifyStatus('Colab CPU #3（野生動物生態系）を切断しました', 'info');
+  }
+
+  // CPU #4 Cloud Offload (Colab Pro High-RAM CPU #4 — 128 Vehicles + 48 Armed Airships + Autopilot/Null-Fire 24B!)
+  getColabVehiclesStatus() {
+    return this.colabVehicles ? this.colabVehicles.getStatus() : { connected: false, activeVehicles: 0, activeAirships: 0 };
+  }
+
+  async connectColabVehicles(wsUrl) {
+    if (!this.colabVehicles) throw new Error('Colab Vehicles system unavailable');
+    const ok = await this.colabVehicles.connect(wsUrl);
+    this._notifyStatus('☁️ Colab CPU #4（128乗物・48武装飛行船・オートパイロット＆NULL FIRE脳）接続完了！', 'ok');
+    return ok;
+  }
+
+  disconnectColabVehicles() {
+    if (!this.colabVehicles) return;
+    this.colabVehicles.disconnect();
+    this._notifyStatus('Colab CPU #4（乗り物・飛行船AI）を切断しました', 'info');
+  }
+
+  async connectAll4ColabNodes({ cpu1, cpu2, cpu3, cpu4 } = {}) {
+    const tasks = [];
+    if (cpu1 && String(cpu1).trim()) tasks.push(this.connectPartnerColabCpu(cpu1).catch((e) => ({ err: `CPU#1: ${e.message}` })));
+    if (cpu2 && String(cpu2).trim()) tasks.push(this.connectColabOvermind(cpu2).catch((e) => ({ err: `CPU#2: ${e.message}` })));
+    if (cpu3 && String(cpu3).trim()) tasks.push(this.connectColabWildlife(cpu3).catch((e) => ({ err: `CPU#3: ${e.message}` })));
+    if (cpu4 && String(cpu4).trim()) tasks.push(this.connectColabVehicles(cpu4).catch((e) => ({ err: `CPU#4: ${e.message}` })));
+    const results = await Promise.all(tasks);
+    const errs = results.filter((r) => r && r.err).map((r) => r.err);
+    if (errs.length > 0) this._notifyStatus(`一部接続エラー: ${errs.join(' / ')}`, 'warn');
+    else if (tasks.length > 0) this._notifyStatus(`⚡ 4台 Colab Pro High-RAM CPU クラスタ (${tasks.length}台) 一括接続完了！`, 'ok');
+    return this.getCluster4Status();
+  }
+
+  disconnectAll4ColabNodes() {
+    if (this.remoteAiBridge) this.remoteAiBridge.disconnect();
+    if (this.colabOvermind) this.colabOvermind.disconnect();
+    if (this.colabWildlife) this.colabWildlife.disconnect();
+    if (this.colabVehicles) this.colabVehicles.disconnect();
+    this._notifyStatus('4台 Colab Pro CPU クラスタをすべて切断しました', 'info');
+  }
+
+  getCluster4Status() {
+    const c1 = this.getRemoteAiBridgeStatus();
+    const c2 = this.getColabOvermindStatus();
+    const c3 = this.getColabWildlifeStatus();
+    const c4 = this.getColabVehiclesStatus();
+    const onlineCount = (c1.connected ? 1 : 0) + (c2.connected ? 1 : 0) + (c3.connected ? 1 : 0) + (c4.connected ? 1 : 0);
+    return { pocoZeroAiMode: Boolean(this.pocoZeroAiMode), onlineCount, cpu1: c1, cpu2: c2, cpu3: c3, cpu4: c4 };
   }
 
   joinNpcCommunity(commId) {
@@ -7220,6 +7442,8 @@ export class FirstPersonHouseExplorer {
     if (this.remoteAiBridge?.disconnect) this.remoteAiBridge.disconnect();
     if (this.renoLegion?.dispose) this.renoLegion.dispose();
     if (this.colabOvermind?.dispose) this.colabOvermind.dispose();
+    if (this.colabWildlife?.dispose) this.colabWildlife.dispose();
+    if (this.colabVehicles?.dispose) this.colabVehicles.dispose();
     if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
@@ -10628,85 +10852,104 @@ export class FirstPersonHouseExplorer {
           }
         }
 
-        nctx.wildlife = this.wildlife2500 || null;
+        nctx.wildlife = this.pocoZeroAiMode ? null : (this.wildlife2500 || null);
         nctx.remoteAiBridge = this.remoteAiBridge || null;
+        const activeAutoRoute = this.autopilotRoutes.camper || this.autopilotRoutes.armor || this.autopilotRoutes.kei || this.autopilotRoutes.k11 || null;
+        const autoPts = activeAutoRoute?.points;
+        nctx.autopilotGoal = autoPts && autoPts.length > 0 ? autoPts[autoPts.length - 1] : null;
+        nctx.k11Pose = this.house.airshipK11?.pose || null;
+        nctx.nullForcePose = this.house.nullForce?.pos || null;
+        nctx.frontClearance = Number.isFinite(this._lastAerialFrontClr) ? this._lastAerialFrontClr : 1.0;
 
-        const interpActive = Boolean(this.adaptive?.isFrameInterpActive && this.adaptive.isFrameInterpActive());
-        if (interpActive && this._aiInterp) {
-          const st = this._aiInterp;
-          // Adapt sim tick interval between 20 Hz (50ms) and 30 Hz (33.3ms) so POCO F7 holds 40..120 FPS uncapped
-          // while spending 100% of the 30FPS AI budget on ULTRA-MAX crowd + wildlife + 20M/100M/200M partner!
-          const targetSimHz = st.emaRawDtMs > 20.5 ? 20 : (st.emaRawDtMs > 16.5 ? 24 : 28);
-          st.simInterval += ((1 / targetSimHz) - st.simInterval) * Math.min(1, dt * 3.0);
-          const simInt = st.simInterval;
-          st.crowdAccum = Math.min(simInt * 2.0, st.crowdAccum + dt);
-          st.wildAccum = Math.min(simInt * 2.0, st.wildAccum + dt);
-
-          let steppedCrowd = false;
-          if (st.crowdAccum >= simInt) {
-            const stepDt = Math.min(0.065, st.crowdAccum);
-            st.crowdAccum = Math.max(0, st.crowdAccum - simInt);
-            if (this.crowd300) this.crowd300.update(stepDt, elapsed, nctx);
-            if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
-            steppedCrowd = true;
-          } else if (this.crowd300?.renderInterpolated) {
-            this.crowd300.renderInterpolated(Math.max(0, Math.min(1, st.crowdAccum / simInt)), elapsed, nctx);
-          }
-
-          // Stagger Phase B (wildlife 4500 + 3 heroes + partner MoE) onto a DIFFERENT frame than Phase A!
-          if (st.wildAccum >= simInt && (!steppedCrowd || st.wildAccum >= simInt * 1.45)) {
-            const stepDt = Math.min(0.065, st.wildAccum);
-            st.wildAccum = Math.max(0, st.wildAccum - simInt);
-            this.npcSystem.update(stepDt, elapsed, nctx);
-            if (this.wildlife2500) this.wildlife2500.update(stepDt, elapsed, nctx);
-            if (this.partnerApex) this.partnerApex.update(stepDt, elapsed, nctx);
-            if (this.renoLegion) this.renoLegion.update(stepDt, elapsed, nctx);
-            if (this.colabOvermind) this.colabOvermind.update(stepDt, elapsed, nctx);
-          } else {
-            const alphaW = Math.max(0, Math.min(1, st.wildAccum / simInt));
-            if (this.wildlife2500?.renderInterpolated) this.wildlife2500.renderInterpolated(alphaW, elapsed, nctx);
-            if (this.partnerApex?.renderInterpolated) this.partnerApex.renderInterpolated(alphaW, elapsed, nctx);
-            if (this.renoLegion?.renderInterpolated) this.renoLegion.renderInterpolated(alphaW, elapsed, nctx);
-            if (this.colabOvermind?.renderInterpolated) this.colabOvermind.renderInterpolated(alphaW, elapsed, nctx);
-          }
-
-          const dispFps = st.emaRawDtMs > 0.5 ? (1000 / st.emaRawDtMs) : 60;
-          const simHz = 1 / simInt;
+        if (this.pocoZeroAiMode) {
+          // ⚡ ZERO-AI PURE 3D RENDERER MODE (POCO F7 runs 0.00 ms NPC / Animal / Vehicle AI!)
+          // All 4 Colab Pro High-RAM CPUs stream smooth binary state -> POCO renders InstancedMeshes at 60-120 FPS!
+          if (this.partnerApex) this.partnerApex.update(dt, elapsed, nctx);
+          if (this.colabOvermind) this.colabOvermind.update(dt, elapsed, nctx);
+          if (this.colabWildlife) this.colabWildlife.update(dt, elapsed, nctx);
+          if (this.colabVehicles) this.colabVehicles.update(dt, elapsed, nctx);
+          if (this.renoLegion) this.renoLegion.update(dt, elapsed, nctx);
           if (this.adaptive?.setInterpTelemetry) {
+            const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 60;
             this.adaptive.setInterpTelemetry({
-              active: true,
-              simHz: Math.round(simHz),
-              ratio: Number(Math.max(1.0, dispFps / simHz).toFixed(2)),
-              phaseSplit: true,
-            });
-          }
-        } else {
-          // HD / FHD native 1:1 mode — Frame Interpolation strictly OFF
-          this.npcSystem.update(dt, elapsed, nctx);
-          if (this.crowd300) {
-            this.crowd300.update(dt, elapsed, nctx);
-            if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
-          }
-          if (this.wildlife2500) {
-            this.wildlife2500.update(dt, elapsed, nctx);
-          }
-          if (this.partnerApex) {
-            this.partnerApex.update(dt, elapsed, nctx);
-          }
-          if (this.renoLegion) {
-            this.renoLegion.update(dt, elapsed, nctx);
-          }
-          if (this.colabOvermind) {
-            this.colabOvermind.update(dt, elapsed, nctx);
-          }
-          if (this.adaptive?.setInterpTelemetry) {
-            const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 30;
-            this.adaptive.setInterpTelemetry({
-              active: false,
-              simHz: Math.round(dispFps),
+              active: Boolean(this.adaptive?.isFrameInterpActive && this.adaptive.isFrameInterpActive()),
+              simHz: 0, // 0 = 100% Cloud Offloaded!
               ratio: 1.0,
               phaseSplit: false,
             });
+          }
+        } else {
+          const interpActive = Boolean(this.adaptive?.isFrameInterpActive && this.adaptive.isFrameInterpActive());
+          if (interpActive && this._aiInterp) {
+            const st = this._aiInterp;
+            const targetSimHz = st.emaRawDtMs > 20.5 ? 20 : (st.emaRawDtMs > 16.5 ? 24 : 28);
+            st.simInterval += ((1 / targetSimHz) - st.simInterval) * Math.min(1, dt * 3.0);
+            const simInt = st.simInterval;
+            st.crowdAccum = Math.min(simInt * 2.0, st.crowdAccum + dt);
+            st.wildAccum = Math.min(simInt * 2.0, st.wildAccum + dt);
+
+            let steppedCrowd = false;
+            if (st.crowdAccum >= simInt) {
+              const stepDt = Math.min(0.065, st.crowdAccum);
+              st.crowdAccum = Math.max(0, st.crowdAccum - simInt);
+              if (this.crowd300) this.crowd300.update(stepDt, elapsed, nctx);
+              if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
+              steppedCrowd = true;
+            } else if (this.crowd300?.renderInterpolated) {
+              this.crowd300.renderInterpolated(Math.max(0, Math.min(1, st.crowdAccum / simInt)), elapsed, nctx);
+            }
+
+            if (st.wildAccum >= simInt && (!steppedCrowd || st.wildAccum >= simInt * 1.45)) {
+              const stepDt = Math.min(0.065, st.wildAccum);
+              st.wildAccum = Math.max(0, st.wildAccum - simInt);
+              this.npcSystem.update(stepDt, elapsed, nctx);
+              if (this.wildlife2500) this.wildlife2500.update(stepDt, elapsed, nctx);
+              if (this.partnerApex) this.partnerApex.update(stepDt, elapsed, nctx);
+              if (this.renoLegion) this.renoLegion.update(stepDt, elapsed, nctx);
+              if (this.colabOvermind) this.colabOvermind.update(stepDt, elapsed, nctx);
+              if (this.colabWildlife) this.colabWildlife.update(stepDt, elapsed, nctx);
+              if (this.colabVehicles) this.colabVehicles.update(stepDt, elapsed, nctx);
+            } else {
+              const alphaW = Math.max(0, Math.min(1, st.wildAccum / simInt));
+              if (this.wildlife2500?.renderInterpolated) this.wildlife2500.renderInterpolated(alphaW, elapsed, nctx);
+              if (this.partnerApex?.renderInterpolated) this.partnerApex.renderInterpolated(alphaW, elapsed, nctx);
+              if (this.renoLegion?.renderInterpolated) this.renoLegion.renderInterpolated(alphaW, elapsed, nctx);
+              if (this.colabOvermind?.renderInterpolated) this.colabOvermind.renderInterpolated(alphaW, elapsed, nctx);
+              if (this.colabWildlife?.renderInterpolated) this.colabWildlife.renderInterpolated(alphaW, elapsed);
+              if (this.colabVehicles?.renderInterpolated) this.colabVehicles.renderInterpolated(alphaW);
+            }
+
+            const dispFps = st.emaRawDtMs > 0.5 ? (1000 / st.emaRawDtMs) : 60;
+            const simHz = 1 / simInt;
+            if (this.adaptive?.setInterpTelemetry) {
+              this.adaptive.setInterpTelemetry({
+                active: true,
+                simHz: Math.round(simHz),
+                ratio: Number(Math.max(1.0, dispFps / simHz).toFixed(2)),
+                phaseSplit: true,
+              });
+            }
+          } else {
+            this.npcSystem.update(dt, elapsed, nctx);
+            if (this.crowd300) {
+              this.crowd300.update(dt, elapsed, nctx);
+              if (this.remoteAiBridge) this.remoteAiBridge.flushCrowdBatch();
+            }
+            if (this.wildlife2500) this.wildlife2500.update(dt, elapsed, nctx);
+            if (this.partnerApex) this.partnerApex.update(dt, elapsed, nctx);
+            if (this.renoLegion) this.renoLegion.update(dt, elapsed, nctx);
+            if (this.colabOvermind) this.colabOvermind.update(dt, elapsed, nctx);
+            if (this.colabWildlife) this.colabWildlife.update(dt, elapsed, nctx);
+            if (this.colabVehicles) this.colabVehicles.update(dt, elapsed, nctx);
+            if (this.adaptive?.setInterpTelemetry) {
+              const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 30;
+              this.adaptive.setInterpTelemetry({
+                active: false,
+                simHz: Math.round(dispFps),
+                ratio: 1.0,
+                phaseSplit: false,
+              });
+            }
           }
         }
       }
@@ -11147,7 +11390,14 @@ export class FirstPersonHouseExplorer {
           this._notifyStatus(`「null fire」の銃弾に被弾！ (${info.hitsTaken}/${info.maxHits}) — あと一発で死亡`, 'warn');
           if (this.callbacks.onNullFireHit) this.callbacks.onNullFireHit(info);
         },
-        aeroHunterPolicy: this.aeroHunterPolicy,
+        aeroHunterPolicy: this.pocoZeroAiMode
+          ? (this.colabVehicles?.getStatus?.()?.connected
+            ? {
+              encodeObservation: () => null,
+              infer: () => this.colabVehicles.getAeroDirective('null_fire') || { ax: 0, ay: 0, az: 0, yawRate: 0, evadeUrgency: 0, fireOrBrake: 0, isNeural: false },
+            }
+            : null)
+          : this.aeroHunterPolicy,
         onPlayerDeath: (st) => {
           this.playerDead = true;
           this.playerDeathAnim = 0.0;
@@ -11172,7 +11422,7 @@ export class FirstPersonHouseExplorer {
         },
       });
       nfState.playerDead = this.playerDead;
-      if (this.crowd300 && this.nullFire.isActive() && this.nullFire.bullets) {
+      if (!this.pocoZeroAiMode && this.crowd300 && this.nullFire.isActive() && this.nullFire.bullets) {
         const bullets = this.nullFire.bullets;
         for (let bi = 0; bi < bullets.length; bi++) {
           const b = bullets[bi];
@@ -11746,15 +11996,20 @@ export class FirstPersonHouseExplorer {
           autopilotRoute: activeRoute ? activeRoute.points : null,
           autopilotTargetId: activeRoute ? activeRoute.targetId : null,
           weatherState: this.terreno?.weather ? this.terreno.weather.getState(this.floorY) : null,
-          npcs: this.npcSystem ? this.npcSystem.getNpcMapData() : [],
-          crowdDots: this.crowd300 ? this.crowd300.getMapDots() : null,
+          npcs: this.pocoZeroAiMode ? [] : (this.npcSystem ? this.npcSystem.getNpcMapData() : []),
+          crowdDots: this.pocoZeroAiMode ? null : (this.crowd300 ? this.crowd300.getMapDots() : null),
           venues: this.crowd300 ? this.crowd300.getMapVenues() : null,
-          communities: this.crowd300 ? this.crowd300.communities : null,
-          omni74Map: this.crowd300 ? this.crowd300.getOmni74MapOverlay() : null,
-          wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
+          communities: this.pocoZeroAiMode
+            ? (this.colabOvermind?.getCivSnapshot?.()?.communities || [])
+            : (this.crowd300 ? this.crowd300.communities : null),
+          omni74Map: this.pocoZeroAiMode ? null : (this.crowd300 ? this.crowd300.getOmni74MapOverlay() : null),
+          wildlifeMap: this.pocoZeroAiMode
+            ? (this.colabWildlife ? this.colabWildlife.getMapData() : null)
+            : (this.wildlife2500 ? this.wildlife2500.getMapData() : null),
           partner: this.partnerApex ? this.partnerApex.getSummary() : null,
           renoLegionDots: this.renoLegion ? this.renoLegion.getMapDots() : null,
           colabCloudDots: this.colabOvermind ? this.colabOvermind.getMapDots() : null,
+          colabVehicleDots: this.colabVehicles ? this.colabVehicles.getMapDots() : null,
           nullFire: this.getNullFireState(),
         };
       }
@@ -11800,12 +12055,16 @@ export class FirstPersonHouseExplorer {
         if (this.callbacks.onTelemetry) {
           this.callbacks.onTelemetry({
             ...this.adaptive.getTelemetry(),
+            pocoZeroAiMode: Boolean(this.pocoZeroAiMode),
             batch: this.house.batchStats,
             terreno: this.terreno ? this.terreno.getStats() : null,
             partner: this.partnerApex ? this.partnerApex.getSummary() : null,
             remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
             renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
             colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
+            colabWildlife: this.colabWildlife ? this.colabWildlife.getStatus() : null,
+            colabVehicles: this.colabVehicles ? this.colabVehicles.getStatus() : null,
+            cluster4: this.getCluster4Status(),
           });
         }
       }

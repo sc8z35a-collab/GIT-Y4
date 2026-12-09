@@ -2081,8 +2081,18 @@ export function createTerrenoLocalPlanner(geomorph, storm, neuralPolicy) {
       steerCmd: 0, throttleCmd: 0, steerBias: 0, speedScale: 1.0,
       kTurnIntent: -1.0, reverseIntent: -1.0, confidence: 0.0, isTitanV6: false,
     };
-    const isTitanMode = Boolean(neuralPolicy && neuralPolicy.getMeta && neuralPolicy.getMeta().isTitanV6);
-    if (neuralPolicy) {
+    const cloudDriveDir = neuralPolicy?._cloudBypass && typeof neuralPolicy._getCloudDriveDirective === 'function'
+      ? neuralPolicy._getCloudDriveDirective()
+      : null;
+    if (cloudDriveDir) {
+      neuralOut.steerCmd = clamp(cloudDriveDir.steer || 0, -1, 1);
+      neuralOut.steerBias = neuralOut.steerCmd * 0.45;
+      neuralOut.throttleCmd = clamp((cloudDriveDir.throttle || 0.7) - (cloudDriveDir.brake || 0), -1, 1);
+      neuralOut.speedScale = clamp(0.65 + (cloudDriveDir.throttle || 0.7) * 0.55 - (cloudDriveDir.brake || 0) * 0.55, 0.25, 1.25);
+      neuralOut.confidence = 0.85;
+    }
+    const isTitanMode = Boolean(!neuralPolicy?._cloudBypass && neuralPolicy && neuralPolicy.getMeta && neuralPolicy.getMeta().isTitanV6);
+    if (neuralPolicy && !neuralPolicy._cloudBypass) {
       if (isTitanMode) {
         route._titanAccumDt = (route._titanAccumDt || 0) + (Number.isFinite(dt) && dt > 0 ? dt : 0.016);
         const shouldStepTitan = !route._lastNeuralOut || route._titanAccumDt >= 0.095 || wasBlocked;
