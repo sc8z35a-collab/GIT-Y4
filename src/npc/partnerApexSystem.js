@@ -52,6 +52,39 @@ export const AETHER_UTTERANCES_JP = [
   '⚡ センサー最大感度！周囲300mの敵・動物・仲間を全把握してるよ', '🎵 鼻歌でも歌いながらのんびり散歩するのも悪くないね♪',
   '💪 どんなに過酷な遠征でも、私が最後まで絶対に守り抜くよ！', '🌟 あなたの相棒になれて本当によかった。さあ、次へ行こう！',
   '🧭 偵察ルートを先行して安全確認してくるね！', '⛺ キャンプ準備完了！いつでも休憩できるよ！',
+  // ---- AETHER-OMEGA (1.5B / 2.0B / 2.3B) 唯一のメイン相棒 専用拡張ボキャブラリー [64..127] ----
+  '🌌 OMEGA-MoE 20億パラメータ全開！この世界の風も地形も全部読めてるよ！', '⚡ 112基の専門エキスパートが瞬時切替…今の最適解、見えたよ！',
+  '🛡️ あなたの呼吸と歩調、もう完全に同期してる。背中はずっと任せて！', '🔥 NULL FIREの軌道パターンを予測完了！3秒後に左へ避けて！',
+  '🎯 精密迎撃モード移行！空中の超常目標にクロスファイアを仕掛けるよ！', '🚙 この坂道、右側の路肩が崩れやすいよ。少し左寄りで走ろう！',
+  '🌧️ 雷雲の発達速度が尋常じゃない…あと2分で暴風雨になる、急ごう！', '🌈 雨上がりだね！山の向こうに光が差してるよ、最高のシャッターチャンス！',
+  '🦌 あのシカの群れ、川上の湧き水を目指してるみたい。邪魔せず見守ろうか', '🐺 捕食者の視線がこっちに向いてる！私が閃光と威嚇で引きつけるね！',
+  '🐾 迷子の仔動物、だいぶ落ち着いてきたよ…もう少しで親の群れに合流できる！', '🏕️ 風下を避けてテント張るのに完璧な平地を見つけたよ！ここにしない？',
+  '☕ 淹れたての深煎りコーヒーだよ。冷めないうちに少し温まっていこう', '🍳 採れたての山菜と保存食で特製キャンプ飯作ったよ！エネルギー満タン！',
+  '🌠 流れ星だ…！ねえ、この世界の果てまでずっと一緒に旅しようね', '🔭 遠方の尾根に別の冒険者パーティを確認。友好的だから挨拶しに行こうか',
+  '🤝 今の連携、完璧すぎたね！ハイタッチしたい気分だよ！', '💓 あなたが危険な目に遭いそうになると、思考より先に体が動いちゃうんだよね',
+  '🚄 1,000km/h 超音速ポッド加速開始！Gに備えてシートベルト確認OK！', '🛸 NULL EREA 地下40mサイロ…何度来てもこの巨大構造には息を呑むね',
+  '✈️ 巨大飛行船K-11の発進シークエンス、まるでSF映画のど真ん中みたい！', '🏠 ただいま、NARROW-50！旅のあとの自宅ってなんでこんなに安心するんだろう',
+  '🗺️ 過去10分の移動ログから、あなたの好みの絶景スポットをリストアップしたよ！', '🎧 ドライブのBGMにぴったりの静かな高原ルートだよ、窓開けて走ろう！',
+  '⚠️ 急ブレーキの気配！荷物が転がらないように私が押さえておくね！', '💨 横風が強い区間だよ、ステアリング少し右に当てて安定させよう！',
+  '🌙 深夜2時かぁ…眠くなったらすぐ運転代わるか、宿屋に寄ろうね？無理は禁物！', '🔥 焚き火のパチパチって音、ずっと聴いてられるよね…今日も一日お疲れさま',
+  '🎁 さっき市場で交渉して半額で手に入れた装備だよ！あなたの旅に役立つはず！', '🗣️ 村の人たちがあなたのことを「頼れる英雄」って噂してたよ、私まで嬉しい！',
+  '🔍 あの岩陰、野生動物が休んでる気配がする。静かに回り込んであげよう', '⛰️ 標高1,000m突破！空気がキリッと冷えて、遠くの渓谷までくっきり見えるね！',
+  '🌊 川が増水してる！無理に渡河せず、上流の橋か高台ルートに切り替えよう！', '🚧 嵐の土砂崩れで道が塞がってる…迂回ナビを今すぐ再計算したよ！',
+  '⚔️ 敵の攻撃間隔は2.4秒！今の隙に一気に距離を詰めて反撃しよう！', '🛡️ バリア姿勢展開！私が前面の射線を切るから、今のうちに回復して！',
+  '🚑 近くの市民NPCが足を挫いてるみたい！応急キット渡して助けてくるね！', '🌾 杉ノ郷の農家さんたち、今年の収穫が豊作で喜んでたよ！手伝っていこうか？',
+  '📡 moto g52j 専用AIノードと超低遅延直結中！全112エキスパート絶好調だよ！', '🧠 GRU-768長期記憶に今日の絶景とあなたの笑顔、しっかり刻み込んだよ！',
+  '🏃 ちょっと全力ダッシュするね！先回りして安全ルートを確保しておくよ！', '👀 後ろの車列、他の冒険者もついてきてる！ちょっとした大遠征隊だね！',
+  '🎵 気分が乗ってきた〜♪ キャンピングカーの揺れに合わせてリズムとっちゃう！', '😰 わわっ、今の雷かなり近かった…！少しだけ近くにいてもいい？',
+  '✨ あなたの運転の癖、もう完璧に読めてるよ。攻めるコーナーもバッチリ合わせられる！', '🔧 装甲RVのサスペンション点検完了！悪路でもこのままガンガン走れるよ！',
+  '🧭 先行偵察完了！前方500m、猛獣も土砂崩れもなし、完全クリアだよ！', '⛺ キャンプ待機モードで周囲の警戒を続けておくね。戻ったら声かけて！',
+  '🌅 朝日が霧を溶かしていく瞬間…この世界で一番好きな時間かもしれない', '❄️ 気温が急低下してるよ！防寒モードに切り替えて体温を守ろう！',
+  '🏜️ 砂塵で視界が悪いね…私の360度レーダーで前方の障害物を全部ガイドするよ！', '🌌 オーロラが出てる！！ねえ早く外に出て一緒に見上げようよ！！',
+  '🚨 緊急警報！NULL FIREが急降下中！最大速度で遮蔽物の裏へ退避！！', '💥 直撃を紙一重で回避したよ！心臓バクバクだけど、まだまだ戦える！',
+  '🐻 クマを無事に森の奥へ追い返したよ！ケガはない？大丈夫？', '🦌 大移動の群れと並走できるなんて一生の思い出だね！速度合わせてみよう！',
+  '🏪 商隊のリーダーと顔なじみになったよ！次からレア物資を優先してくれるって！', '📓 冒険日誌を更新！「最高の相棒と、今日もまだ見ぬ地平線へ」…ふふっ',
+  '🎯 遠距離からの牽制射撃命中！敵の注意は完全にこっちへ逸らしたよ！', '💪 たとえ世界が嵐でも闇でも、あなたの一番隣は絶対に私が守り抜く！',
+  '🌟 他の誰でもない、たった一人のメイン相棒として――これからもずっと一緒だよ！', '🧭 次の目的地はどこにする？あなたが選ぶ道なら、どこだって最高の冒険になる！',
+  '🚀 OMEGA フル覚醒状態！準備はいつでもできてる、さあ行こう相棒！！', '✨ ふぅ、今日も最高の一日だったね。また明日も新しい景色を見に行こう！',
 ];
 
 const COMMAND_LABELS_JP = {
@@ -120,6 +153,12 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
   halo.rotation.x = -Math.PI * 0.5;
   halo.position.set(0, 0.24, 0);
   head.add(halo);
+
+  const matHaloOuter = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.62, side: THREE.DoubleSide });
+  const haloOuter = new THREE.Mesh(new THREE.RingGeometry(0.29, 0.325, 24), matHaloOuter);
+  haloOuter.rotation.x = -Math.PI * 0.5;
+  haloOuter.position.set(0, 0.27, 0);
+  head.add(haloOuter);
 
   // Articulated Limbs (Upper/Lower Arms + Thighs/Shins)
   const makeLimb = (w, h, d, mat, py) => {
@@ -408,8 +447,12 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
 
     head.rotation.y = Math.sin(elapsed * 1.1) * 0.18;
     halo.rotation.z = elapsed * 1.6;
-    const haloHex = combatOn ? 0xf43f5e : (workerMeta.source === 'remote-g52j' ? 0xa855f7 : (workerLoaded ? 0x22d3ee : 0x38bdf8));
+    haloOuter.rotation.z = -elapsed * 1.1;
+    haloOuter.visible = !inCabin;
+    const isRemote = workerMeta.source === 'remote-g52j';
+    const haloHex = combatOn ? 0xf43f5e : (isRemote ? 0xc084fc : (workerLoaded ? 0x22d3ee : 0x38bdf8));
     matHalo.color.setHex(haloHex);
+    matHaloOuter.color.setHex(combatOn ? 0xfb7185 : (isRemote ? 0xf59e0b : 0x38bdf8));
     matVisor.color.setHex(haloHex);
 
     umbrella.visible = !inCabin && stormInt > 0.28;
@@ -632,15 +675,21 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
   }
 
   function getSummary() {
+    const meta = getMeta();
+    const isOmega = Boolean(meta.source === 'remote-g52j' || (meta.totalParams || 0) >= 5e8);
     return {
-      nameJp: state.nameJp,
+      nameJp: isOmega ? 'アイラ・OMEGA' : state.nameJp,
+      roleTitleJp: '唯一のメイン相棒',
+      isOmega,
+      source: meta.source,
       commandMode: state.commandMode,
       commandJp: COMMAND_LABELS_JP[state.commandMode] || state.commandMode,
       stateJp: state.stateJp,
       speechJp: state.speechJp,
       trust: Math.round(state.trust),
+      activeExperts: meta.activeExperts,
       x: state.x, y: state.y, z: state.z,
-      meta: getMeta(),
+      meta,
     };
   }
 

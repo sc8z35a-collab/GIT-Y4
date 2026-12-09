@@ -51,6 +51,7 @@ import { createCrowd300System } from './npc/crowd300System.js';
 import { createWildlife2500System } from './npc/wildlife2500System.js';
 import { createPartnerApexSystem } from './npc/partnerApexSystem.js';
 import { createRemoteAiBridge } from './npc/remoteAiBridge.js';
+import { createRenoLegionSystem } from './npc/renoLegionSystem.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -461,6 +462,11 @@ export class FirstPersonHouseExplorer {
       },
     });
 
+    // 3rd Node Offload (OPPO Reno5 A -> +300 Extra Elite Citizens rendered at 0 AI CPU on POCO F7!)
+    this.renoLegion = createRenoLegionSystem(this.scene, this.terreno, (status) => {
+      if (this.callbacks.onRenoLegionStatusChange) this.callbacks.onRenoLegionStatusChange(status);
+    });
+
     // Sync ULTRA-MAX AI caps strictly with SD Frame-Interpolation mode (100% 30FPS AI budget!)
     const initialUltraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
     if (this.crowd300?.setPerformanceProfile) this.crowd300.setPerformanceProfile({ ultraMax: initialUltraMax });
@@ -767,6 +773,9 @@ export class FirstPersonHouseExplorer {
     }
     if (this.partnerApex?.root) {
       this.partnerApex.root.visible = !on;
+    }
+    if (this.renoLegion?.root && on) {
+      this.renoLegion.root.visible = false;
     }
     if (on && this.nullFire?.isActive && this.nullFire.isActive()) {
       this.nullFire.dismiss(false);
@@ -5637,6 +5646,7 @@ export class FirstPersonHouseExplorer {
       wildlife: this.wildlife2500 ? this.wildlife2500.getStats() : null,
       partner: this.partnerApex ? this.partnerApex.getSummary() : null,
       remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
+      renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
         destNameJp: this.npcChauffeur.destNameJp,
@@ -5681,14 +5691,14 @@ export class FirstPersonHouseExplorer {
     return next;
   }
 
-  // AETHER-BUDDY MoE 20M/100M/200M Partner ("アイラ") APIs
+  // AETHER-BUDDY MoE 20M/100M/200M/2.0B Partner ("アイラ・OMEGA") APIs
   async loadPartnerApexWeights(arrayBuffer) {
     if (!this.partnerApex) return null;
     const meta = await this.partnerApex.loadWeightsFromArrayBuffer(arrayBuffer);
     if (meta && meta.loaded) {
-      const mTotal = ((meta.totalParams || 0) / 1e6).toFixed(1);
+      const mTotal = meta.totalParams >= 5e8 ? `${(meta.totalParams / 1e9).toFixed(2)}B` : `${((meta.totalParams || 0) / 1e6).toFixed(1)}M`;
       const mAct = ((meta.activeParams || 0) / 1e6).toFixed(1);
-      this._notifyStatus(`✨ 相棒AI「アイラ」${meta.tier || 'MoE'} (${mTotal}M総 / ${mAct}M活性) をロード完了！`, 'ok');
+      this._notifyStatus(`✨ 唯一の相棒「アイラ」${meta.tier || 'MoE'} (${mTotal}総 / ${mAct}M活性) をロード完了！`, 'ok');
     }
     return meta;
   }
@@ -5716,7 +5726,7 @@ export class FirstPersonHouseExplorer {
     return m;
   }
 
-  // Dual-Phone Offload Bridge (Motorola moto g52j 5G AI Compute Node)
+  // Dual-Phone Offload Bridge (Motorola moto g52j 5G — Sole Main Partner OMEGA 1.5B-2.3B)
   getRemoteAiBridgeStatus() {
     return this.remoteAiBridge ? this.remoteAiBridge.getStatus() : { connected: false };
   }
@@ -5729,14 +5739,37 @@ export class FirstPersonHouseExplorer {
   async applyRemoteAiAnswerCode(code) {
     if (!this.remoteAiBridge) throw new Error('Remote AI Bridge unavailable');
     const ok = await this.remoteAiBridge.applyWebRtcAnswerCode(code);
-    this._notifyStatus('📱 Motorola moto g52j 5G AI計算ノードへ接続しました！', 'ok');
+    this._notifyStatus('📱 Motorola moto g52j 5G (OMEGA相棒ノード) へ接続しました！', 'ok');
     return ok;
   }
 
   disconnectRemoteAiBridge() {
     if (!this.remoteAiBridge) return;
     this.remoteAiBridge.disconnect();
-    this._notifyStatus('外部AI計算ノード (g52j) を切断しました（ローカル推論へ自動切替）', 'info');
+    this._notifyStatus('moto g52j ノードを切断しました（ローカル推論へ自動切替）', 'info');
+  }
+
+  // 3rd-Phone Offload Bridge (OPPO Reno5 A — +300 Extra Elite Citizens LEGION-300!)
+  getRenoLegionStatus() {
+    return this.renoLegion ? this.renoLegion.getStatus() : { connected: false, activeCitizens: 0 };
+  }
+
+  async createRenoOfferCode() {
+    if (!this.renoLegion) throw new Error('Reno Legion Bridge unavailable');
+    return this.renoLegion.createWebRtcOfferCode();
+  }
+
+  async applyRenoAnswerCode(code) {
+    if (!this.renoLegion) throw new Error('Reno Legion Bridge unavailable');
+    const ok = await this.renoLegion.applyWebRtcAnswerCode(code);
+    this._notifyStatus('⚡ OPPO Reno5 A (+300人エリート群衆ノード) へ接続しました！', 'ok');
+    return ok;
+  }
+
+  disconnectRenoLegion() {
+    if (!this.renoLegion) return;
+    this.renoLegion.disconnect();
+    this._notifyStatus('OPPO Reno5 A ノードを切断しました', 'info');
   }
 
   joinNpcCommunity(commId) {
@@ -7152,6 +7185,7 @@ export class FirstPersonHouseExplorer {
     this._disposeGpuPrewarmer();
     if (this.partnerApex?.dispose) this.partnerApex.dispose();
     if (this.remoteAiBridge?.disconnect) this.remoteAiBridge.disconnect();
+    if (this.renoLegion?.dispose) this.renoLegion.dispose();
     if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
@@ -10592,10 +10626,12 @@ export class FirstPersonHouseExplorer {
             this.npcSystem.update(stepDt, elapsed, nctx);
             if (this.wildlife2500) this.wildlife2500.update(stepDt, elapsed, nctx);
             if (this.partnerApex) this.partnerApex.update(stepDt, elapsed, nctx);
+            if (this.renoLegion) this.renoLegion.update(stepDt, elapsed, nctx);
           } else {
             const alphaW = Math.max(0, Math.min(1, st.wildAccum / simInt));
             if (this.wildlife2500?.renderInterpolated) this.wildlife2500.renderInterpolated(alphaW, elapsed, nctx);
             if (this.partnerApex?.renderInterpolated) this.partnerApex.renderInterpolated(alphaW, elapsed, nctx);
+            if (this.renoLegion?.renderInterpolated) this.renoLegion.renderInterpolated(alphaW, elapsed, nctx);
           }
 
           const dispFps = st.emaRawDtMs > 0.5 ? (1000 / st.emaRawDtMs) : 60;
@@ -10620,6 +10656,9 @@ export class FirstPersonHouseExplorer {
           }
           if (this.partnerApex) {
             this.partnerApex.update(dt, elapsed, nctx);
+          }
+          if (this.renoLegion) {
+            this.renoLegion.update(dt, elapsed, nctx);
           }
           if (this.adaptive?.setInterpTelemetry) {
             const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 30;
@@ -11675,6 +11714,7 @@ export class FirstPersonHouseExplorer {
           omni74Map: this.crowd300 ? this.crowd300.getOmni74MapOverlay() : null,
           wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
           partner: this.partnerApex ? this.partnerApex.getSummary() : null,
+          renoLegionDots: this.renoLegion ? this.renoLegion.getMapDots() : null,
           nullFire: this.getNullFireState(),
         };
       }
@@ -11724,6 +11764,7 @@ export class FirstPersonHouseExplorer {
             terreno: this.terreno ? this.terreno.getStats() : null,
             partner: this.partnerApex ? this.partnerApex.getSummary() : null,
             remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
+            renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
           });
         }
       }

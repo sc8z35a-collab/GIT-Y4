@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-U-tScFQU.js"></script>
+  <script type="module" crossorigin src="./assets/dev-CVem6w74.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
   <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
@@ -65,6 +65,22 @@
     <!-- Optional Minimal Numeric Telemetry (Toggled from 設定) -->
     <aside id="perf-panel" class="perf-panel hidden" aria-label="計測">
       <div id="perf-grid" class="perf-grid"></div>
+    </aside>
+
+    <!-- Sole Main Partner ("アイラ・OMEGA") Compact HUD Pill -->
+    <aside id="partner-hud-pill" aria-label="唯一のメイン相棒" style="position:fixed;left:10px;top:10px;z-index:22;max-width:255px;background:rgba(8,12,24,0.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(192,132,252,0.38);border-radius:12px;padding:6px 9px;color:#f1f5f9;font-size:11px;line-height:1.35;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+        <strong id="partner-hud-name" style="color:#e879f9;font-size:11.5px;white-space:nowrap;">✨ アイラ・OMEGA</strong>
+        <span id="partner-hud-tier" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(126,34,206,0.5);color:#f5d0fe;font-weight:700;white-space:nowrap;">唯一の相棒</span>
+      </div>
+      <div id="partner-hud-state" style="color:#cbd5e1;font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🤝 同行サポート中</div>
+      <div id="partner-hud-speech" style="color:#fde68a;font-size:10px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">「準備OK！今日はどこまで冒険しようか？」</div>
+      <div style="display:flex;gap:4px;margin-top:5px;">
+        <button class="partner-cmd-btn" data-pcmd="FOLLOW" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🤝同行</button>
+        <button class="partner-cmd-btn" data-pcmd="SCOUT" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🧭偵察</button>
+        <button class="partner-cmd-btn" data-pcmd="PROTECT" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🛡️護衛</button>
+        <button class="partner-cmd-btn" data-pcmd="CAMP" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">⛺待機</button>
+      </div>
     </aside>
 
     <!-- Consolidated Minimalist Settings Sheet -->
@@ -255,13 +271,14 @@
         <div class="setting-ai-box">
           <div class="setting-label-row">
             <div class="setting-title-col">
-              <span>相棒AI アイラ (AETHER MoE 20M〜200M)</span>
-              <small id="partner-ai-meta">内蔵軽量モデル（専用Core#2 / g52jで20M〜200M稼働）</small>
+              <span>唯一のメイン相棒 アイラ・OMEGA (1.5B〜2.3B Q4)</span>
+              <small id="partner-ai-meta">内蔵軽量モデル（g52jで1.5B/2.0B/2.3B OMEGA全振り稼働）</small>
             </div>
-            <span id="partner-ai-badge" class="ai-badge">MoE READY</span>
+            <span id="partner-ai-badge" class="ai-badge">OMEGA READY</span>
           </div>
           <div class="setting-ai-btns">
-            <a id="btn-colab-partner-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/AETHER_BUDDY_MoE_200M_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU 200M</a>
+            <a id="btn-colab-omega-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/AETHER_OMEGA_2B_MOTOG52J_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">TPU 2.0B</a>
+            <a id="btn-colab-partner-tpu" class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/AETHER_BUDDY_MoE_200M_TPU_v6e_PureJAX_Ultra.ipynb" target="_blank" rel="noopener noreferrer">200M</a>
             <button id="btn-partner-ai-import" class="setting-action-btn setting-action-accent" type="button">.aether読込</button>
             <button id="btn-partner-ai-reset" class="setting-action-btn hidden" type="button">標準</button>
             <input id="input-partner-ai-weights" type="file" accept=".aether,.bin,application/octet-stream" class="hidden" />
@@ -277,8 +294,8 @@
         <div class="setting-ai-box">
           <div class="setting-label-row">
             <div class="setting-title-col">
-              <span>外部AIノード連携 (Motorola moto g52j 5G)</span>
-              <small id="g52j-meta">未接続 — g52jで200M相棒 + 1M群衆NPCをLANオフロード</small>
+              <span>専用AIノード連携 (Motorola moto g52j 5G)</span>
+              <small id="g52j-meta">未接続 — g52jに1.5B〜2.3B OMEGA相棒を100%全振りLAN直結</small>
             </div>
             <span id="g52j-badge" class="ai-badge">OFFLINE</span>
           </div>
@@ -289,6 +306,23 @@
             <button id="btn-g52j-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
           </div>
           <textarea id="input-g52j-code" rows="2" placeholder="①発行したOfferをg52jへコピー → g52jのAnswerをここに貼って②接続" style="width:100%;margin-top:6px;background:rgba(9,14,24,0.75);color:#cbd5e1;border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:6px 8px;font-size:11px;font-family:monospace;resize:none;box-sizing:border-box;"></textarea>
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>追加300人AIノード連携 (OPPO Reno5 A)</span>
+              <small id="reno-meta">未接続 — Reno5 Aでさらに+300人(50M〜200M MoE)を同時追加</small>
+            </div>
+            <span id="reno-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="./reno-legion.html" target="_blank" rel="noopener noreferrer">Reno画面</a>
+            <button id="btn-reno-offer" class="setting-action-btn setting-action-accent" type="button">①コード発行</button>
+            <button id="btn-reno-connect" class="setting-action-btn" type="button">②応答で接続</button>
+            <button id="btn-reno-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <textarea id="input-reno-code" rows="2" placeholder="①発行したOfferをReno5 A(./reno-legion.html)へ貼る → Answerをここに貼って②接続" style="width:100%;margin-top:6px;background:rgba(4,20,20,0.75);color:#a7f3d0;border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:6px 8px;font-size:11px;font-family:monospace;resize:none;box-sizing:border-box;"></textarea>
         </div>
 
         <div class="settings-actions">

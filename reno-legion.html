@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#030a0b" />
+  <title>LEGION-300 追加300人AI計算ノード (OPPO Reno5 A 専用)</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #03090a; color: #e2e8f0;
+      font-family: system-ui, -apple-system, 'Noto Sans JP', sans-serif;
+      padding: 12px; line-height: 1.45; min-height: 100vh;
+    }
+    .card {
+      background: linear-gradient(180deg, #071619 0%, #061014 100%);
+      border: 1px solid #134e4a; border-radius: 14px;
+      padding: 14px; margin-bottom: 12px;
+    }
+    .card-reno {
+      border-color: rgba(16, 185, 129, 0.50);
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.12);
+    }
+    h1 { font-size: 16px; color: #34d399; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h2 { font-size: 13px; color: #5eead4; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge {
+      display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: #134e4a; color: #99f6e4; font-weight: 700;
+    }
+    .badge.ok { background: #065f46; color: #6ee7b7; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+    button, .file-btn {
+      background: #059669; color: #fff; border: none; border-radius: 10px;
+      padding: 10px 13px; font-size: 13px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    button.sec, .file-btn.sec { background: #0f292e; color: #cbd5e1; border: 1px solid #115e59; }
+    button:active { transform: scale(0.98); }
+    select {
+      background: #071619; color: #e2e8f0; border: 1px solid #115e59;
+      border-radius: 8px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+    }
+    textarea {
+      width: 100%; min-height: 68px; background: #020708; color: #34d399;
+      border: 1px solid #115e59; border-radius: 10px; padding: 8px;
+      font-family: ui-monospace, monospace; font-size: 11px; resize: vertical;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .stat { background: #040d10; border: 1px solid #115e59; border-radius: 10px; padding: 9px 10px; }
+    .stat small { color: #5eead4; display: block; font-size: 11px; }
+    .stat strong { color: #f8fafc; font-size: 15px; font-family: ui-monospace, monospace; }
+    .log {
+      font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8;
+      max-height: 150px; overflow-y: auto; white-space: pre-wrap; margin-top: 6px;
+    }
+    input[type="file"] { display: none; }
+    .hint { font-size: 11px; color: #94a3b8; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card card-reno">
+    <h1>⚡ LEGION-300 追加300人AI計算ノード (OPPO Reno5 A) <span id="link-badge" class="badge">待機中</span></h1>
+    <p class="hint">
+      <b>OPPO Reno5 A (Snapdragon 765G / 6GB RAM)</b> に <b>追加+300人のエリート群衆NPC</b> の頭脳と行動を100%専有実行！<br/>
+      接続するだけでPOCO F7側の既存300人＋動物4,500体＋g52j相棒に <b>さらに+300体（合計5,104体！）</b> が加わります。
+    </p>
+    <div class="row">
+      <span class="badge" id="tier-badge">内蔵エリート300即稼働</span>
+      <label class="hint" style="margin:0;">並列コア:
+        <select id="sel-workers">
+          <option value="6" selected>6並列 (Snapdragon 765G全力)</option>
+          <option value="4">4並列 (発熱抑制)</option>
+          <option value="2">2並列 (省電力)</option>
+        </select>
+      </label>
+      <button id="btn-wakelock" class="sec" type="button">🔋 画面常時点灯</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1. LEGION-300 MoE モデル読込（任意・50M / 100M / 200M Q4_ROW）</h2>
+    <p class="hint">※モデル未読込でも内蔵エリート300人頭脳で即稼働します。TPU v6e-1 の <code>reno_legion_*.aether</code> を読むと <b>50M〜200M Sparse MoE + 300人個別GRU-192長期記憶</b> へ覚醒！</p>
+    <div class="row">
+      <label class="file-btn" for="file-legion">🧠 LEGION-300 .aether 読込 (50M〜200M)</label>
+      <input id="file-legion" type="file" accept=".aether,.legion,.bin,application/octet-stream" />
+      <button id="btn-bench" class="sec" type="button">⚡ Reno5 A 300体ベンチ</button>
+    </div>
+    <div id="model-status" class="hint">稼働中: 内蔵エリート300人シミュレーション（冒険家240・農家30・見守り30）</div>
+  </div>
+
+  <div class="card">
+    <h2>2. POCO F7 と第2直結LANペアリング（moto g52jと同時接続OK！）</h2>
+    <p class="hint">① POCO F7「設定 → 追加300人AIノード (OPPO Reno5 A) → ①コード発行」のOfferコードを下に貼って接続してください。</p>
+    <textarea id="txt-offer" placeholder="ここに POCO F7 (Reno5 A枠) の Offer コードを貼り付け..."></textarea>
+    <div class="row">
+      <button id="btn-accept-offer" type="button">🔗 接続受付 ＆ Answerコード生成</button>
+      <button id="btn-copy-answer" class="sec" type="button">📋 Answerをコピー</button>
+    </div>
+    <textarea id="txt-answer" readonly placeholder="ここに生成された Answer コードをコピーして POCO F7 へ貼り付け..." style="margin-top:8px;color:#6ee7b7;"></textarea>
+  </div>
+
+  <div class="card">
+    <h2>3. リアルタイム +300人エリート群衆モニター</h2>
+    <div class="grid">
+      <div class="stat"><small>300体 AI Tick 時間</small><strong id="m-step-ms">-- ms</strong></div>
+      <div class="stat"><small>モデル規模 / 活性量</small><strong id="m-params">内蔵300体</strong></div>
+      <div class="stat"><small>累計AI意思決定数</small><strong id="m-decisions">0</strong></div>
+      <div class="stat"><small>同期パケット送信数</small><strong id="m-pkts">0</strong></div>
+    </div>
+    <div id="log" class="log">[Reno5 A Node] 起動完了。+300人のエリート群衆シミュレーション準備OK！</div>
+  </div>
+
+  <script>
+    const LEGION_COUNT = 300;
+    const PKT_WORLD_SYNC = 21;
+    const PKT_LEGION_STATE = 22;
+    const logEl = document.getElementById('log');
+    function log(msg) {
+      const ts = new Date().toTimeString().slice(0, 8);
+      logEl.textContent = `[${ts}] ${msg}\n` + logEl.textContent.slice(0, 4000);
+    }
+
+    // ---- Each of 6 Workers runs 50 of the +300 Extra Citizens (Zero Contention!) ----
+    const LEGION_WORKER_SRC = `
+      const LGN_MAGIC = 0x334E474C; // "LGN3"
+      const Q4_LUT = new Float32Array(16);
+      for (let i = 0; i < 16; i++) Q4_LUT[i] = i - 8;
+      const silu = (x) => (x > -60 ? x / (1.0 + Math.exp(-x)) : 0.0);
+      const sigmoid = (x) => (x > -60 ? (x < 60 ? 1.0 / (1.0 + Math.exp(-x)) : 1.0) : 0.0);
+
+      function ln(x, g, b, out, n) {
+        let m = 0; for (let i = 0; i < n; i++) m += x[i]; m /= n;
+        let v = 0; for (let i = 0; i < n; i++) { const d = x[i] - m; v += d * d; }
+        const inv = 1.0 / Math.sqrt(v / n + 1e-5);
+        for (let i = 0; i < n; i++) out[i] = ((x[i] - m) * inv) * g[i] + b[i];
+      }
+
+      function mvQ4(wU8, byteOff, sc, scOff, bias, bOff, x, out, outD, inD) {
+        const rowB = inD >>> 1, rowB4 = rowB & ~3;
+        for (let i = 0; i < outD; i++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          const r = byteOff + i * rowB;
+          let kb = 0, j = 0;
+          for (; kb < rowB4; kb += 4, j += 8) {
+            const o = r + kb;
+            const b0 = wU8[o], b1 = wU8[o + 1], b2 = wU8[o + 2], b3 = wU8[o + 3];
+            s0 += Q4_LUT[b0 & 15] * x[j]     + Q4_LUT[b0 >>> 4] * x[j + 1];
+            s1 += Q4_LUT[b1 & 15] * x[j + 2] + Q4_LUT[b1 >>> 4] * x[j + 3];
+            s2 += Q4_LUT[b2 & 15] * x[j + 4] + Q4_LUT[b2 >>> 4] * x[j + 5];
+            s3 += Q4_LUT[b3 & 15] * x[j + 6] + Q4_LUT[b3 >>> 4] * x[j + 7];
+          }
+          let s = s0 + s1 + s2 + s3;
+          for (; kb < rowB; kb++, j += 2) {
+            const bv = wU8[r + kb];
+            s += Q4_LUT[bv & 15] * x[j] + Q4_LUT[bv >>> 4] * x[j + 1];
+          }
+          out[i] = s * sc[scOff + i] + bias[bOff + i];
+        }
+      }
+
+      let rank = 0, startIdx = 0, count = 50;
+      let xArr, zArr, yawArr, spdArr, gxArr, gzArr, roleArr, actArr, moodArr, expArr;
+      let thirstArr, hungerArr, fatigueArr, braveryArr, thinkTimer;
+      let model = null;
+      let gruStates = null; // count * G individual long-term memories!
+      let obs96 = new Float32Array(96);
+      let cursor = 0;
+
+      const LANDMARKS = [
+        [2, 5], [140, -180], [-240, 210], [420, 380], [-520, -420],
+        [780, -190], [-850, 620], [1150, 840], [-1250, -900], [320, -680],
+      ];
+
+      function initCitizens(r, sIdx, cnt) {
+        rank = r; startIdx = sIdx; count = cnt;
+        xArr = new Float32Array(cnt); zArr = new Float32Array(cnt);
+        yawArr = new Float32Array(cnt); spdArr = new Float32Array(cnt);
+        gxArr = new Float32Array(cnt); gzArr = new Float32Array(cnt);
+        roleArr = new Uint8Array(cnt); actArr = new Uint8Array(cnt);
+        moodArr = new Uint8Array(cnt); expArr = new Uint16Array(cnt);
+        thirstArr = new Float32Array(cnt); hungerArr = new Float32Array(cnt);
+        fatigueArr = new Float32Array(cnt); braveryArr = new Float32Array(cnt);
+        thinkTimer = new Float32Array(cnt);
+
+        for (let i = 0; i < cnt; i++) {
+          const gid = sIdx + i;
+          const ang = (gid * 2.39996) % (Math.PI * 2);
+          const rad = 18 + (gid % 65) * 4.5;
+          xArr[i] = Math.cos(ang) * rad;
+          zArr[i] = Math.sin(ang) * rad;
+          yawArr[i] = ang;
+          const lm = LANDMARKS[gid % LANDMARKS.length];
+          gxArr[i] = lm[0] + Math.cos(gid) * 45;
+          gzArr[i] = lm[1] + Math.sin(gid) * 45;
+          const p = (gid % 10);
+          roleArr[i] = p < 8 ? 0 : (p === 8 ? 1 : 2); // 80% Adv, 10% Farm, 10% Guard
+          braveryArr[i] = 0.25 + ((gid * 73) % 70) / 100.0;
+          thirstArr[i] = ((gid * 19) % 50) / 100.0;
+          hungerArr[i] = ((gid * 31) % 50) / 100.0;
+          fatigueArr[i] = ((gid * 11) % 40) / 100.0;
+          thinkTimer[i] = (i / cnt);
+        }
+      }
+
+      function loadLegionModel(ab) {
+        const dv = new DataView(ab);
+        if (dv.getUint32(0, true) !== LGN_MAGIC) throw new Error('LGN3ヘッダ不一致（reno_legion_*.aether を選択してください）');
+        const hdrLen = dv.getUint32(4, true);
+        const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(ab, 8, hdrLen)));
+        const pay = (8 + hdrLen + 3) & ~3;
+        const T = {};
+        for (const t of meta.tensors) {
+          if (t.dtype === 'q4') {
+            T[t.name] = { data: new Uint8Array(ab, pay + t.offset, t.byteLen), sc: new Float32Array(ab, pay + t.scaleOffset, t.rows) };
+          } else {
+            T[t.name] = { data: new Float32Array(ab, pay + t.offset, t.len) };
+          }
+        }
+        const D = meta.dim, G = meta.gruDim, L = meta.numLayers, E = meta.numExperts, H = meta.expertHid, S = meta.sharedHid;
+        model = {
+          meta, T, D, G, L, E, H, S, obsD: meta.obsDim, actD: meta.actDim, modD: meta.modDim,
+          x: new Float32Array(D), lnB: new Float32Array(D), gi: new Float32Array(3*G), gh: new Float32Array(3*G),
+          gruP: new Float32Array(D), rLog: new Float32Array(E),
+          shG: new Float32Array(S), shU: new Float32Array(S),
+          exG: new Float32Array(H), exU: new Float32Array(H),
+          tmpD: new Float32Array(D), accD: new Float32Array(D),
+          actL: new Float32Array(meta.actDim), modO: new Float32Array(meta.modDim),
+        };
+        gruStates = new Float32Array(count * G);
+        return meta;
+      }
+
+      function runLegionMoe(localIdx) {
+        const m = model, T = m.T, D = m.D, G = m.G, L = m.L, E = m.E, H = m.H, S = m.S;
+        const hSlice = gruStates.subarray(localIdx * G, (localIdx + 1) * G);
+
+        mvQ4(T.stemW.data, 0, T.stemW.sc, 0, T.stemB.data, 0, obs96, m.x, D, m.obsD);
+        ln(m.x, T.stemLnG.data, T.stemLnB.data, m.x, D);
+        for (let i = 0; i < D; i++) m.x[i] = silu(m.x[i]);
+
+        mvQ4(T.gruWih.data, 0, T.gruWih.sc, 0, T.gruBih.data, 0, m.x, m.gi, 3*G, D);
+        mvQ4(T.gruWhh.data, 0, T.gruWhh.sc, 0, T.gruBhh.data, 0, hSlice, m.gh, 3*G, G);
+        for (let i = 0; i < G; i++) {
+          const r = sigmoid(m.gi[i] + m.gh[i]);
+          const z = sigmoid(m.gi[G+i] + m.gh[G+i]);
+          const n = Math.tanh(m.gi[2*G+i] + r * m.gh[2*G+i]);
+          let hn = (1 - z) * n + z * hSlice[i];
+          if (hn > 10) hn = 10; else if (hn < -10) hn = -10;
+          hSlice[i] = hn;
+        }
+        mvQ4(T.gruProjW.data, 0, T.gruProjW.sc, 0, T.gruProjB.data, 0, hSlice, m.gruP, D, G);
+        for (let i = 0; i < D; i++) m.x[i] += m.gruP[i];
+
+        const eWBytes = (H * D) >>> 1;
+        let topExp = 0;
+        for (let l = 0; l < L; l++) {
+          const p = 'l' + l + '_';
+          ln(m.x, T[p+'lnG'].data, T[p+'lnB'].data, m.lnB, D);
+          mvQ4(T[p+'shWG'].data, 0, T[p+'shWG'].sc, 0, T[p+'shBG'].data, 0, m.lnB, m.shG, S, D);
+          mvQ4(T[p+'shWU'].data, 0, T[p+'shWU'].sc, 0, T[p+'shBU'].data, 0, m.lnB, m.shU, S, D);
+          for (let i = 0; i < S; i++) m.shG[i] = silu(m.shG[i]) * m.shU[i];
+          mvQ4(T[p+'shWD'].data, 0, T[p+'shWD'].sc, 0, T[p+'shBD'].data, 0, m.shG, m.accD, D, S);
+
+          mvQ4(T[p+'rW'].data, 0, T[p+'rW'].sc, 0, T[p+'rB'].data, 0, m.lnB, m.rLog, E, D);
+          let t0 = 0, t1 = 1;
+          if (m.rLog[1] > m.rLog[0]) { t0 = 1; t1 = 0; }
+          for (let e = 2; e < E; e++) {
+            if (m.rLog[e] > m.rLog[t0]) { t1 = t0; t0 = e; }
+            else if (m.rLog[e] > m.rLog[t1]) { t1 = e; }
+          }
+          if (l === 0) topExp = t0;
+          const mv = Math.max(m.rLog[t0], m.rLog[t1]);
+          const w0e = Math.exp(m.rLog[t0] - mv), w1e = Math.exp(m.rLog[t1] - mv);
+          const inv = 1.0 / Math.max(1e-8, w0e + w1e);
+
+          for (let ki = 0; ki < 2; ki++) {
+            const ei = ki === 0 ? t0 : t1, gw = (ki === 0 ? w0e : w1e) * inv;
+            mvQ4(T[p+'eWG'].data, ei*eWBytes, T[p+'eWG'].sc, ei*H, T[p+'eBG'].data, ei*H, m.lnB, m.exG, H, D);
+            mvQ4(T[p+'eWU'].data, ei*eWBytes, T[p+'eWU'].sc, ei*H, T[p+'eBU'].data, ei*H, m.lnB, m.exU, H, D);
+            for (let i = 0; i < H; i++) m.exG[i] = silu(m.exG[i]) * m.exU[i];
+            mvQ4(T[p+'eWD'].data, ei*eWBytes, T[p+'eWD'].sc, ei*D, T[p+'eBD'].data, ei*D, m.exG, m.tmpD, D, H);
+            for (let i = 0; i < D; i++) m.accD[i] += m.tmpD[i] * gw;
+          }
+          for (let i = 0; i < D; i++) m.x[i] += m.accD[i];
+        }
+        ln(m.x, T.outLnG.data, T.outLnB.data, m.lnB, D);
+        mvQ4(T.actW.data, 0, T.actW.sc, 0, T.actB.data, 0, m.lnB, m.actL, m.actD, D);
+        mvQ4(T.modW.data, 0, T.modW.sc, 0, T.modB.data, 0, m.lnB, m.modO, m.modD, D);
+        let bi = 0, bv = -1e9;
+        for (let i = 0; i < m.actD; i++) if (m.actL[i] > bv) { bv = m.actL[i]; bi = i; }
+        return { intent: bi, spdBias: Math.tanh(m.modO[0]), topExp };
+      }
+
+      function stepBatch(dt, world, neuralBudget) {
+        const t0 = performance.now();
+        let decisions = 0;
+        const px = world.px, pz = world.pz, storm = world.storm, night = world.night;
+        const nfAct = world.nfAct, nfx = world.nfx, nfz = world.nfz;
+
+        // Neural updates for slice of citizens (FIFO round-robin -> all 300 think with 50M-200M MoE every ~1.0s!)
+        const nRuns = model ? Math.min(count, neuralBudget) : 0;
+        for (let k = 0; k < nRuns; k++) {
+          const i = (cursor++) % count;
+          obs96.fill(0);
+          obs96[roleArr[i]] = 1.0;
+          obs96[13] = braveryArr[i];
+          obs96[16] = nfAct ? Math.max(0, 1 - Math.hypot(nfx - xArr[i], nfz - zArr[i]) / 250) : 0;
+          obs96[20] = thirstArr[i]; obs96[21] = hungerArr[i]; obs96[32] = fatigueArr[i];
+          obs96[34] = night; obs96[50] = storm;
+          obs96[38] = Math.max(0, 1 - Math.hypot(px - xArr[i], pz - zArr[i]) / 80);
+          const r = runLegionMoe(i);
+          actArr[i] = r.intent;
+          expArr[i] = r.topExp;
+          decisions++;
+        }
+
+        // Smooth Kinematics for all 50 citizens in this worker!
+        const out = new ArrayBuffer(count * 16);
+        const dv = new DataView(out);
+        for (let i = 0; i < count; i++) {
+          thirstArr[i] = Math.min(1, thirstArr[i] + dt * 0.002);
+          hungerArr[i] = Math.min(1, hungerArr[i] + dt * 0.0015);
+          fatigueArr[i] = Math.min(1, fatigueArr[i] + dt * 0.0012);
+
+          let tx = gxArr[i], tz = gzArr[i], desSpd = 2.4;
+          if (nfAct && Math.hypot(nfx - xArr[i], nfz - zArr[i]) < 160) {
+            if (braveryArr[i] > 0.58) { tx = nfx; tz = nfz; desSpd = 5.4; actArr[i] = 11; }
+            else { tx = xArr[i] + (xArr[i] - nfx); tz = zArr[i] + (zArr[i] - nfz); desSpd = 6.2; actArr[i] = 14; }
+          } else if (storm > 0.5 || fatigueArr[i] > 0.85) {
+            tx = 4; tz = 6; desSpd = 3.2; actArr[i] = 17;
+            if (Math.hypot(tx - xArr[i], tz - zArr[i]) < 18) { fatigueArr[i] *= 0.92; thirstArr[i] *= 0.9; hungerArr[i] *= 0.9; desSpd = 0.2; }
+          } else if (Math.hypot(tx - xArr[i], tz - zArr[i]) < 10) {
+            const gid = startIdx + i;
+            const nextLm = LANDMARKS[(gid + Math.floor(performance.now() * 0.001)) % LANDMARKS.length];
+            // Bias 35% of citizens to roam within 250m of the player so the world always feels alive!
+            if ((gid % 3) === 0) {
+              const a = (gid * 1.7 + performance.now() * 0.0002);
+              gxArr[i] = px + Math.cos(a) * (35 + (gid % 90));
+              gzArr[i] = pz + Math.sin(a) * (35 + (gid % 90));
+            } else {
+              gxArr[i] = nextLm[0] + Math.cos(gid * 3.1) * 55;
+              gzArr[i] = nextLm[1] + Math.sin(gid * 2.7) * 55;
+            }
+          }
+          const dx = tx - xArr[i], dz = tz - zArr[i];
+          const d = Math.hypot(dx, dz);
+          if (d > 0.5) {
+            yawArr[i] = Math.atan2(-dx, -dz);
+            const step = Math.min(d, desSpd * dt);
+            xArr[i] += (dx / d) * step;
+            zArr[i] += (dz / d) * step;
+            spdArr[i] = desSpd;
+          } else {
+            spdArr[i] = 0;
+          }
+
+          const off = i * 16;
+          dv.setFloat32(off, xArr[i], true);
+          dv.setFloat32(off + 4, zArr[i], true);
+          dv.setInt16(off + 8, Math.round(Math.max(-1, Math.min(1, yawArr[i] / Math.PI)) * 32767), true);
+          dv.setUint8(off + 10, Math.min(255, Math.round(spdArr[i] * 10)));
+          dv.setUint8(off + 11, actArr[i]);
+          dv.setUint8(off + 12, roleArr[i] & 3);
+          dv.setUint8(off + 13, 0);
+          dv.setUint16(off + 14, expArr[i], true);
+        }
+        return { out, decisions, ms: performance.now() - t0 };
+      }
+
+      self.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.cmd === 'INIT') {
+          initCitizens(m.rank, m.startIdx, m.count);
+          self.postMessage({ cmd: 'INIT_OK', rank });
+        } else if (m.cmd === 'LOAD_MODEL') {
+          try {
+            const meta = loadLegionModel(m.buf);
+            self.postMessage({ cmd: 'MODEL_OK', rank, meta });
+          } catch (err) {
+            self.postMessage({ cmd: 'ERR', msg: String(err) });
+          }
+        } else if (m.cmd === 'STEP') {
+          const r = stepBatch(m.dt, m.world, m.neuralBudget);
+          self.postMessage({ cmd: 'STEP_RES', rank, startIdx, count, decisions: r.decisions, ms: r.ms, buf: r.out }, [r.out]);
+        }
+      };
+    `;
+
+    const workerUrl = URL.createObjectURL(new Blob([LEGION_WORKER_SRC], { type: 'application/javascript' }));
+    let workers = [];
+    let worldState = { px: 0, py: 0, pz: 0, storm: 0, night: 0, nfAct: false, nfx: 0, nfy: 0, nfz: 0 };
+    let dc = null, pc = null, tickTimer = null, stepBusy = false;
+    let totalDecisions = 0, totalPkts = 0;
+
+    let renoInfo = {
+      type: 'RENO_INFO',
+      deviceName: 'OPPO Reno5 A (Snapdragon 765G)',
+      modelLoaded: false,
+      modelLabel: '内蔵エリート300頭脳',
+      modelParams: 0,
+      activeCitizens: LEGION_COUNT,
+      workers: 6,
+      stepMs: 0,
+    };
+
+    function sendRenoInfo() {
+      if (dc && dc.readyState === 'open') dc.send(JSON.stringify(renoInfo));
+    }
+
+    function workerRpc(w, msg, transfer = []) {
+      return new Promise((resolve) => {
+        const prev = w.onmessage;
+        w.onmessage = (ev) => { w.onmessage = prev; resolve(ev.data); };
+        w.postMessage(msg, transfer);
+      });
+    }
+
+    async function rebuildWorkers() {
+      for (const w of workers) w.terminate();
+      workers = [];
+      const W = Math.max(1, Math.min(6, Number(document.getElementById('sel-workers').value) || 6));
+      renoInfo.workers = W;
+      const chunk = Math.ceil(LEGION_COUNT / W);
+      for (let r = 0; r < W; r++) {
+        const sIdx = r * chunk;
+        const cnt = Math.max(0, Math.min(chunk, LEGION_COUNT - sIdx));
+        if (cnt <= 0) break;
+        const w = new Worker(workerUrl);
+        workers.push(w);
+        await workerRpc(w, { cmd: 'INIT', rank: r, startIdx: sIdx, count: cnt });
+      }
+      log(`✅ ${workers.length}並列ワーカーで追加300人のエリート群衆を初期化完了！`);
+    }
+
+    async function stepAll300(dt, neuralBudgetPerWorker = 6) {
+      if (!workers.length) return null;
+      const t0 = performance.now();
+      const results = await Promise.all(
+        workers.map((w) => workerRpc(w, { cmd: 'STEP', dt, world: worldState, neuralBudget: neuralBudgetPerWorker }))
+      );
+      const totalMs = performance.now() - t0;
+      const pkt = new ArrayBuffer(8 + LEGION_COUNT * 16);
+      const dv = new DataView(pkt);
+      dv.setInt32(0, PKT_LEGION_STATE, true);
+      dv.setInt32(4, LEGION_COUNT, true);
+      const u8 = new Uint8Array(pkt);
+      let decs = 0;
+      for (const r of results) {
+        decs += r.decisions;
+        u8.set(new Uint8Array(r.buf), 8 + r.startIdx * 16);
+      }
+      totalDecisions += decs;
+      renoInfo.stepMs = Number(totalMs.toFixed(1));
+      document.getElementById('m-step-ms').textContent = `${totalMs.toFixed(1)} ms (${workers.length}並列)`;
+      document.getElementById('m-decisions').textContent = totalDecisions.toLocaleString();
+      return pkt;
+    }
+
+    rebuildWorkers();
+    document.getElementById('sel-workers').addEventListener('change', rebuildWorkers);
+
+    document.getElementById('file-legion').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      log(`📦 ${f.name} (${(f.size / 1048576).toFixed(1)} MB) を全${workers.length}並列ワーカーへ配備中...`);
+      const ab = await f.arrayBuffer();
+      let meta = null;
+      for (const w of workers) {
+        const copy = ab.slice(0);
+        const res = await workerRpc(w, { cmd: 'LOAD_MODEL', buf: copy }, [copy]);
+        if (res.cmd === 'ERR') { log('❌ ' + res.msg); return; }
+        meta = res.meta;
+      }
+      if (meta) {
+        const totM = (meta.totalParams / 1e6).toFixed(1);
+        const actM = (meta.activeParams / 1e6).toFixed(2);
+        renoInfo.modelLoaded = true;
+        renoInfo.modelLabel = `${meta.tier} (${totM}M)`;
+        renoInfo.modelParams = meta.totalParams;
+        document.getElementById('tier-badge').textContent = `${meta.tier} (${totM}M)`;
+        document.getElementById('m-params').textContent = `${totM}M / 活性${actM}M`;
+        document.getElementById('model-status').textContent = `✅ ${meta.tier} (${totM}M総 / 活性${actM}M + 300人個別GRU-192) 配備完了！`;
+        sendRenoInfo();
+        log(`🔥 LEGION-300 MoE 覚醒完了！全300人が個別GRU記憶＋${totM}M頭脳で思考します！`);
+      }
+    });
+
+    document.getElementById('btn-bench').addEventListener('click', async () => {
+      if (stepBusy) return;
+      stepBusy = true;
+      try {
+        const t0 = performance.now();
+        // Run all 300 citizens (50/worker) in 1 full sweep!
+        await stepAll300(0.1, 50);
+        const msFull = performance.now() - t0;
+        log(`⚡ Reno5 A 全300体フル1周ベンチ (${workers.length}並列): ${msFull.toFixed(1)} ms`);
+      } finally {
+        stepBusy = false;
+      }
+    });
+
+    document.getElementById('btn-wakelock').addEventListener('click', async () => {
+      try {
+        if ('wakeLock' in navigator) { await navigator.wakeLock.request('screen'); log('🔋 画面常時点灯 WakeLock 有効化'); }
+      } catch (err) { log('ℹ️ WakeLock非対応: ' + err.message); }
+    });
+
+    function decodeCode(code) {
+      const bin = atob(code.trim()); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const o = JSON.parse(new TextDecoder().decode(u8));
+      return { type: o.t, sdp: o.s };
+    }
+    function encodeCode(desc) {
+      const u8 = new TextEncoder().encode(JSON.stringify({ t: desc.type, s: desc.sdp }));
+      let bin = ''; for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      return btoa(bin);
+    }
+
+    function startSyncLoop() {
+      if (tickTimer) clearInterval(tickTimer);
+      tickTimer = setInterval(async () => {
+        if (!dc || dc.readyState !== 'open' || stepBusy) return;
+        stepBusy = true;
+        try {
+          // 10Hz sync -> 5 citizens/worker/tick * 6 workers * 10Hz = 300 full MoE decisions/sec!
+          const pkt = await stepAll300(0.1, 5);
+          if (pkt && dc && dc.readyState === 'open') {
+            dc.send(pkt);
+            totalPkts++;
+            document.getElementById('m-pkts').textContent = totalPkts.toLocaleString();
+          }
+        } finally {
+          stepBusy = false;
+        }
+      }, 100);
+    }
+
+    document.getElementById('btn-accept-offer').addEventListener('click', async () => {
+      try {
+        const offer = decodeCode(document.getElementById('txt-offer').value);
+        if (pc) pc.close();
+        pc = new RTCPeerConnection({ iceServers: [] });
+        pc.ondatachannel = (ev) => {
+          dc = ev.channel;
+          dc.binaryType = 'arraybuffer';
+          dc.onopen = () => {
+            const b = document.getElementById('link-badge');
+            b.textContent = '🟢 POCO F7 接続中 (+300体)'; b.classList.add('ok');
+            log('🚀 POCO F7 と直結LAN接続完了！追加+300人のエリート群衆をワールドへ展開します！');
+            sendRenoInfo();
+            startSyncLoop();
+          };
+          dc.onclose = () => {
+            if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+            const b = document.getElementById('link-badge');
+            b.textContent = '切断'; b.classList.remove('ok');
+            log('⚠️ POCO F7 との接続が切れました');
+          };
+          dc.onmessage = (me) => {
+            if (!(me.data instanceof ArrayBuffer) || me.data.byteLength < 48) return;
+            const dv = new DataView(me.data);
+            if (dv.getInt32(0, true) === PKT_WORLD_SYNC) {
+              worldState.px = dv.getFloat32(4, true);
+              worldState.py = dv.getFloat32(8, true);
+              worldState.pz = dv.getFloat32(12, true);
+              worldState.storm = dv.getFloat32(16, true);
+              worldState.night = dv.getFloat32(20, true);
+              worldState.nfAct = dv.getInt32(24, true) !== 0;
+              worldState.nfx = dv.getFloat32(28, true);
+              worldState.nfy = dv.getFloat32(32, true);
+              worldState.nfz = dv.getFloat32(36, true);
+            }
+          };
+        };
+        await pc.setRemoteDescription(offer);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await new Promise((r) => {
+          if (pc.iceGatheringState === 'complete') r();
+          else { pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') r(); }; setTimeout(r, 900); }
+        });
+        document.getElementById('txt-answer').value = encodeCode(pc.localDescription);
+        log('✅ Answerコード生成完了！コピーして POCO F7 側へ貼り付けてください');
+      } catch (err) {
+        log('❌ 接続エラー: ' + err.message);
+      }
+    });
+
+    document.getElementById('btn-copy-answer').addEventListener('click', async () => {
+      const txt = document.getElementById('txt-answer').value;
+      if (!txt) return;
+      try { await navigator.clipboard.writeText(txt); log('📋 Answerコードをコピーしました！'); } catch { /* ignore */ }
+    });
+  </script>
+</body>
+</html>

@@ -1,19 +1,19 @@
 /* NARROW-50 3-Story + Attic Offline PWA Service Worker */
-const CACHE_NAME = 'narrow50-tower-ee92616f327ddd4c';
+const CACHE_NAME = 'narrow50-tower-171c7a8a8b2f0de1';
 
 // Replaced automatically by scripts/postbuild.mjs during npm run build
 const BUILT_ASSETS = [
-  './assets/buildAirshipK113d-DWfTW5yC.js',
-  './assets/buildDeepBasement3d-sfaQOZ2R.js',
-  './assets/buildNullErea3d-DsUcubbw.js',
-  './assets/buildVillage3d-HpdmDJpH.js',
+  './assets/buildAirshipK113d-ChFtZ7Fx.js',
+  './assets/buildDeepBasement3d-B-8iuefl.js',
+  './assets/buildNullErea3d-ClZQc1Ci.js',
+  './assets/buildVillage3d-gytGzS7q.js',
+  './assets/dev-CVem6w74.js',
   './assets/dev-QT4CmsE9.css',
-  './assets/dev-U-tScFQU.js',
-  './assets/partnerApexWorker-9k_olVCt.js',
+  './assets/partnerApexWorker-CQqQQyMg.js',
   './assets/terrenoCacheIdb-BP7KVHEO.js',
   './assets/terrenoForestWorker-CrKD8KlV.js',
   './assets/terrenoGeomorphWorker-9H5DeKm8.js',
-  './assets/terrenoMap2d-B3z5XqFs.js',
+  './assets/terrenoMap2d-EtSKM-yU.js',
   './assets/three-vendor-npIoSQ2_.js',
 ];
 
@@ -21,6 +21,7 @@ const CORE_PRECACHE = [
   './',
   './index.html',
   './ai-node.html',
+  './reno-legion.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -79,6 +80,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/') ||
     url.pathname.endsWith('/index.html') ||
     url.pathname.endsWith('/ai-node.html') ||
+    url.pathname.endsWith('/reno-legion.html') ||
     url.pathname.endsWith('.webmanifest');
 
   if (isHtmlOrManifest) {

@@ -3,382 +3,689 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#050811" />
-  <title>AETHER AI Compute Node — Motorola moto g52j 5G (20M/100M/200M MoE + 1M Crowd)</title>
+  <meta name="theme-color" content="#05070d" />
+  <title>AETHER-OMEGA 2.0B 専用AI計算ノード (Motorola moto g52j 5G)</title>
   <style>
-    :root { --bg: #050811; --card: #0d1424; --border: #1e293b; --accent: #38bdf8; --ok: #34d399; --warn: #fbbf24; --text: #e2e8f0; --muted: #94a3b8; }
-    * { box-sizing: border-box; }
-    body { margin: 0; padding: 14px; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
-    h1 { font-size: 1.12rem; margin: 0 0 4px; color: var(--accent); }
-    .sub { font-size: 0.78rem; color: var(--muted); margin: 0 0 12px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
-    .card h2 { font-size: 0.92rem; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
-    .badge { font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: #1e293b; color: var(--accent); font-weight: 700; }
-    .badge.ok { background: rgba(52,211,153,.18); color: var(--ok); }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-    button, label.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; border-radius: 9px; border: 1px solid #334155; background: #162238; color: var(--text); font-size: 0.82rem; font-weight: 700; cursor: pointer; }
-    button.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #38bdf8; color: #fff; }
-    button.ok { background: linear-gradient(135deg, #059669, #10b981); border-color: #34d399; color: #04130d; }
-    textarea { width: 100%; min-height: 68px; background: #070d19; color: #cbd5e1; border: 1px solid #334155; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 0.72rem; }
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #04060b; color: #e2e8f0;
+      font-family: system-ui, -apple-system, 'Noto Sans JP', sans-serif;
+      padding: 12px; line-height: 1.45; min-height: 100vh;
+    }
+    .card {
+      background: linear-gradient(180deg, #0b1120 0%, #090e1a 100%);
+      border: 1px solid #1e293b; border-radius: 14px;
+      padding: 14px; margin-bottom: 12px;
+    }
+    .card-omega {
+      border-color: rgba(168, 85, 247, 0.45);
+      box-shadow: 0 0 24px rgba(168, 85, 247, 0.12);
+    }
+    h1 { font-size: 16px; color: #c084fc; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h2 { font-size: 13px; color: #94a3b8; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge {
+      display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: #1e293b; color: #94a3b8; font-weight: 700;
+    }
+    .badge.ok { background: #064e3b; color: #34d399; }
+    .badge.omega { background: #3b0764; color: #e879f9; border: 1px solid #9333ea; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+    button, .file-btn {
+      background: #0284c7; color: #fff; border: none; border-radius: 10px;
+      padding: 10px 13px; font-size: 13px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    button.omega-btn { background: linear-gradient(135deg, #7e22ce, #db2777); }
+    button.sec, .file-btn.sec { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; }
+    button.ok { background: #059669; }
+    button:active { transform: scale(0.98); }
+    select {
+      background: #0f172a; color: #e2e8f0; border: 1px solid #334155;
+      border-radius: 8px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+    }
+    textarea {
+      width: 100%; min-height: 68px; background: #020409; color: #38bdf8;
+      border: 1px solid #334155; border-radius: 10px; padding: 8px;
+      font-family: ui-monospace, monospace; font-size: 11px; resize: vertical;
+    }
     .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    .metric { background: #070d19; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; }
-    .metric span { display: block; font-size: 0.70rem; color: var(--muted); }
-    .metric strong { font-size: 1.05rem; color: #fff; }
-    .log { font-family: monospace; font-size: 0.72rem; color: #94a3b8; max-height: 120px; overflow-y: auto; background: #04070e; padding: 8px; border-radius: 8px; border: 1px solid #1e293b; }
+    .stat { background: #060a14; border: 1px solid #1e293b; border-radius: 10px; padding: 9px 10px; }
+    .stat small { color: #64748b; display: block; font-size: 11px; }
+    .stat strong { color: #f8fafc; font-size: 15px; font-family: ui-monospace, monospace; }
+    .prog-wrap {
+      width: 100%; height: 10px; background: #0f172a; border-radius: 999px;
+      overflow: hidden; margin-top: 8px; border: 1px solid #1e293b;
+    }
+    .prog-bar {
+      width: 0%; height: 100%;
+      background: linear-gradient(90deg, #38bdf8, #a855f7, #f59e0b);
+      transition: width 0.12s linear;
+    }
+    .experts-row {
+      display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
+      font-family: ui-monospace, monospace; font-size: 11px;
+    }
+    .exp-pill {
+      padding: 3px 7px; border-radius: 6px; background: #1e1b4b;
+      color: #c4b5fd; border: 1px solid #4c1d95;
+    }
+    .log {
+      font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8;
+      max-height: 145px; overflow-y: auto; white-space: pre-wrap; margin-top: 6px;
+    }
     input[type="file"] { display: none; }
+    .hint { font-size: 11px; color: #94a3b8; margin-top: 6px; }
   </style>
 </head>
 <body>
-  <h1>🧠 AETHER AI Compute Node（Motorola moto g52j 5G 専用）</h1>
-  <p class="sub">3D描画ゼロ・全8コア＋RAMを巨大AI専用に解放し、POCO F7へ推論結果のみ超低遅延（&lt;3ms）送信します</p>
-
-  <div class="card">
-    <h2>
-      <span>1. モデル読込（g52j RAM常駐・Int8ゼロコピー）</span>
-      <span id="core-badge" class="badge">検出中...</span>
-    </h2>
+  <div class="card card-omega">
+    <h1>🌌 AETHER-OMEGA 唯一の相棒 専用AIノード <span id="link-badge" class="badge">待機中</span></h1>
+    <p class="hint">
+      <b>Motorola moto g52j 5G</b> の全メモリ＆CPUコアを <b>唯一のメイン相棒「アイラ・OMEGA」(1.5B / 2.0B / 2.3B Q4_ROW)</b> に100%全振り！<br/>
+      3D描画ゼロ＋ストリーミング分割読込（2倍コピー回避）＋Megatron並列ワーカーで6GB端末の物理限界を突破します。
+    </p>
     <div class="row">
-      <label class="btn primary">
-        📦 20M/100M/200M 相棒 (.aether)
-        <input id="file-partner" type="file" accept=".aether,.bin" />
+      <span class="badge omega" id="tier-badge">未読込</span>
+      <label class="hint" style="margin:0;">並列コア:
+        <select id="sel-workers">
+          <option value="4" selected>4並列 (6GB安定・推奨)</option>
+          <option value="6">6並列 (全力フル回転)</option>
+          <option value="2">2並列 (省電力)</option>
+        </select>
       </label>
-      <label class="btn">
-        🏙️ 1M 群衆NPC (v5/v4 .json)
-        <input id="file-crowd" type="file" accept=".json,application/json" />
-      </label>
-      <button id="btn-wakelock" type="button">🔋 画面常時点灯</button>
+      <button id="btn-wakelock" class="sec" type="button">🔋 画面常時点灯</button>
     </div>
-    <p id="model-status" class="sub" style="margin-top:8px;">相棒MoE: 未読込 ｜ 群衆1M: 未読込</p>
   </div>
 
   <div class="card">
-    <h2>
-      <span>2. POCO F7 と直接LAN接続（WebRTC・サーバー不要）</span>
-      <span id="link-badge" class="badge">待機中</span>
-    </h2>
-    <p class="sub">① POCO F7側の設定「外部AIノード(g52j) → 接続コード発行」のコードを下に貼付 → ②「応答コード生成」を押してPOCO F7へ貼り戻すだけ！</p>
-    <textarea id="txt-offer" placeholder="ここに POCO F7 の Offer 接続コードを貼り付け..."></textarea>
+    <h2>1. OMEGA 相棒モデル読込（ストリーミング分割・省RAM）</h2>
     <div class="row">
-      <button id="btn-accept-offer" class="ok" type="button">⚡ 応答コード生成＆接続</button>
-      <button id="btn-copy-answer" type="button">📋 応答コードをコピー</button>
+      <label class="file-btn omega-btn" for="file-partner">🌌 相棒 .aether 読込 (20M〜2.3B)</label>
+      <input id="file-partner" type="file" accept=".aether,.bin,application/octet-stream" />
+      <button id="btn-bench" class="sec" type="button">⚡ g52j実機ベンチ</button>
     </div>
-    <textarea id="txt-answer" readonly placeholder="生成された Answer 応答コードがここに出ます（POCO F7へ貼付）..." style="margin-top:8px;"></textarea>
+    <div class="prog-wrap"><div id="load-prog" class="prog-bar"></div></div>
+    <div id="model-status" class="hint">未読込 — TPU v6e-1 で作成した OMEGA 1.5B / 2.0B / 2.3B (.aether) を選択してください</div>
+    <div id="experts-bar" class="experts-row"></div>
   </div>
 
   <div class="card">
-    <h2><span>3. リアルタイム推論モニター</span><span id="oled-note" class="badge">省電力OLED</span></h2>
+    <h2>2. POCO F7 と直結LANペアリング（サーバー不要・遅延 &lt; 3ms）</h2>
+    <p class="hint">① POCO F7「設定 → 外部AIノード連携 → ①コード発行」のOfferコードを下に貼って「応答コード生成」を押してください。</p>
+    <textarea id="txt-offer" placeholder="ここに POCO F7 の Offer コードを貼り付け..."></textarea>
+    <div class="row">
+      <button id="btn-accept-offer" class="ok" type="button">🔗 接続受付 ＆ Answerコード生成</button>
+      <button id="btn-copy-answer" class="sec" type="button">📋 Answerをコピー</button>
+    </div>
+    <textarea id="txt-answer" readonly placeholder="ここに生成された Answer コードをコピーして POCO F7 へ貼り付け..." style="margin-top:8px;color:#34d399;"></textarea>
+  </div>
+
+  <div class="card">
+    <h2>3. リアルタイム OMEGA 推論モニター</h2>
     <div class="grid">
-      <div class="metric"><span>相棒MoE 推論時間</span><strong id="m-partner-ms">-- ms</strong></div>
-      <div class="metric"><span>1M群衆 バッチ推論</span><strong id="m-crowd-ms">-- ms</strong></div>
-      <div class="metric"><span>累計推論回数</span><strong id="m-total">0</strong></div>
-      <div class="metric"><span>稼働ワーカー数</span><strong id="m-workers">0</strong></div>
+      <div class="stat"><small>相棒推論速度 (ms / Hz)</small><strong id="m-partner-ms">-- ms</strong></div>
+      <div class="stat"><small>モデル規模 / 活性量</small><strong id="m-params">--</strong></div>
+      <div class="stat"><small>確保RAM (ゼロ重複)</small><strong id="m-ram">-- MB</strong></div>
+      <div class="stat"><small>累計オフロード推論</small><strong id="m-total">0</strong></div>
     </div>
-    <div id="log" class="log" style="margin-top:10px;">準備完了: モデルを読み込んで POCO F7 と接続してください。</div>
+    <div id="log" class="log">[OMEGA Node] 起動完了。他アプリを閉じると 2.0B〜2.3B モデルも超安定稼働します！</div>
   </div>
 
   <script>
     const AETHER_MAGIC = 0x48544541;
-    const PKT_PARTNER_OBS = 1, PKT_CROWD_OBS_BATCH = 2, PKT_PARTNER_RES = 11, PKT_CROWD_RES_BATCH = 12;
-    const cores = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 6) - 1));
-    document.getElementById('core-badge').textContent = `CPU ${navigator.hardwareConcurrency || '?'}コア / ${cores}ワーカー`;
-    document.getElementById('m-workers').textContent = String(cores);
+    const PKT_PARTNER_OBS = 1;
+    const PKT_PARTNER_RES = 11;
 
     const logEl = document.getElementById('log');
+    const progBar = document.getElementById('load-prog');
+    const expertsBar = document.getElementById('experts-bar');
     function log(msg) {
-      const t = new Date().toLocaleTimeString();
-      logEl.textContent = `[${t}] ${msg}\n` + logEl.textContent.slice(0, 2400);
+      const ts = new Date().toTimeString().slice(0, 8);
+      logEl.textContent = `[${ts}] ${msg}\n` + logEl.textContent.slice(0, 4000);
     }
 
-    // Inline Self-Contained Worker Code (runs BOTH 20M/100M/200M Sparse MoE AND 1M Crowd SwiGLU!)
-    const WORKER_SRC = `
-      const AETHER_MAGIC = 0x48544541;
-      function silu(x){ return x > -60 ? x / (1 + Math.exp(-x)) : 0; }
-      function sig(x){ return x > -60 ? (x < 60 ? 1 / (1 + Math.exp(-x)) : 1) : 0; }
-      function ln(x, g, b, out, n){
-        let m = 0; for(let i=0;i<n;i++) m += x[i]; m /= n;
-        let v = 0; for(let i=0;i<n;i++){ const d = x[i]-m; v += d*d; }
-        const inv = 1 / Math.sqrt(v/n + 1e-5);
-        for(let i=0;i<n;i++) out[i] = ((x[i]-m)*inv)*g[i] + b[i];
+    // ---- Shared Math for Coordinator (Stem, GRU, LayerNorm, Router, Heads) ----
+    const Q4_LUT = new Float32Array(16);
+    for (let i = 0; i < 16; i++) Q4_LUT[i] = i - 8;
+    const silu = (x) => (x > -60 ? x / (1.0 + Math.exp(-x)) : 0.0);
+    const sigmoid = (x) => (x > -60 ? (x < 60 ? 1.0 / (1.0 + Math.exp(-x)) : 1.0) : 0.0);
+
+    function layerNorm(x, g, b, out, n) {
+      let m = 0; for (let i = 0; i < n; i++) m += x[i]; m /= n;
+      let v = 0; for (let i = 0; i < n; i++) { const d = x[i] - m; v += d * d; }
+      const inv = 1.0 / Math.sqrt(v / n + 1e-5);
+      for (let i = 0; i < n; i++) out[i] = ((x[i] - m) * inv) * g[i] + b[i];
+    }
+
+    function matvecCoord(t, b, x, out, outD, inD) {
+      if (t.dtype === 'q4') {
+        const wU8 = t.data, sc = t.rowScales, rowB = inD >>> 1, rowB4 = rowB & ~3;
+        for (let i = 0; i < outD; i++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          const r = i * rowB;
+          let kb = 0, j = 0;
+          for (; kb < rowB4; kb += 4, j += 8) {
+            const o = r + kb;
+            const b0 = wU8[o], b1 = wU8[o + 1], b2 = wU8[o + 2], b3 = wU8[o + 3];
+            s0 += Q4_LUT[b0 & 15] * x[j] + Q4_LUT[b0 >>> 4] * x[j + 1];
+            s1 += Q4_LUT[b1 & 15] * x[j + 2] + Q4_LUT[b1 >>> 4] * x[j + 3];
+            s2 += Q4_LUT[b2 & 15] * x[j + 4] + Q4_LUT[b2 >>> 4] * x[j + 5];
+            s3 += Q4_LUT[b3 & 15] * x[j + 6] + Q4_LUT[b3 >>> 4] * x[j + 7];
+          }
+          let s = s0 + s1 + s2 + s3;
+          for (; kb < rowB; kb++, j += 2) {
+            const bv = wU8[r + kb];
+            s += Q4_LUT[bv & 15] * x[j] + Q4_LUT[bv >>> 4] * x[j + 1];
+          }
+          out[i] = s * sc[i] + b[i];
+        }
+      } else {
+        const wI8 = t.data, sc = t.scale, inD8 = inD & ~7;
+        for (let i = 0; i < outD; i++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          const r = i * inD;
+          let j = 0;
+          for (; j < inD8; j += 8) {
+            const o = r + j;
+            s0 += wI8[o] * x[j] + wI8[o + 1] * x[j + 1];
+            s1 += wI8[o + 2] * x[j + 2] + wI8[o + 3] * x[j + 3];
+            s2 += wI8[o + 4] * x[j + 4] + wI8[o + 5] * x[j + 5];
+            s3 += wI8[o + 6] * x[j + 6] + wI8[o + 7] * x[j + 7];
+          }
+          let s = s0 + s1 + s2 + s3;
+          for (; j < inD; j++) s += wI8[r + j] * x[j];
+          out[i] = s * sc + b[i];
+        }
       }
-      function mvI8(w, wOff, sc, b, bOff, x, out, outD, inD){
+    }
+
+    // ---- Inline Tensor-Parallel Sharded Q4/INT8 Worker Pool (ZERO RAM Duplication!) ----
+    const TP_WORKER_SRC = `
+      const Q4_LUT = new Float32Array(16);
+      for (let i = 0; i < 16; i++) Q4_LUT[i] = i - 8;
+      const silu = (x) => (x > -60 ? x / (1.0 + Math.exp(-x)) : 0.0);
+
+      let cfg = null;
+      let layers = [];
+      let shGBuf, shUBuf, e0GBuf, e0UBuf, e1GBuf, e1UBuf, dTmpBuf, dAccBuf;
+
+      function mvQ4(wU8, byteOff, sc, scOff, bias, bOff, x, out, outD, inD) {
+        const rowB = inD >>> 1, rowB4 = rowB & ~3;
+        for (let i = 0; i < outD; i++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          const r = byteOff + i * rowB;
+          let kb = 0, j = 0;
+          for (; kb < rowB4; kb += 4, j += 8) {
+            const o = r + kb;
+            const b0 = wU8[o], b1 = wU8[o + 1], b2 = wU8[o + 2], b3 = wU8[o + 3];
+            s0 += Q4_LUT[b0 & 15] * x[j]     + Q4_LUT[b0 >>> 4] * x[j + 1];
+            s1 += Q4_LUT[b1 & 15] * x[j + 2] + Q4_LUT[b1 >>> 4] * x[j + 3];
+            s2 += Q4_LUT[b2 & 15] * x[j + 4] + Q4_LUT[b2 >>> 4] * x[j + 5];
+            s3 += Q4_LUT[b3 & 15] * x[j + 6] + Q4_LUT[b3 >>> 4] * x[j + 7];
+          }
+          let s = s0 + s1 + s2 + s3;
+          for (; kb < rowB; kb++, j += 2) {
+            const bv = wU8[r + kb];
+            s += Q4_LUT[bv & 15] * x[j] + Q4_LUT[bv >>> 4] * x[j + 1];
+          }
+          out[i] = s * sc[scOff + i] + bias[bOff + i];
+        }
+      }
+
+      function mvI8(wI8, elemOff, sc, bias, bOff, x, out, outD, inD) {
         const inD8 = inD & ~7;
-        for(let i=0;i<outD;i++){
-          let s0=0,s1=0,s2=0,s3=0; const row = wOff + i*inD; let j=0;
-          for(;j<inD8;j+=8){
-            const o = row+j;
-            s0 += w[o]*x[j] + w[o+1]*x[j+1];
-            s1 += w[o+2]*x[j+2] + w[o+3]*x[j+3];
-            s2 += w[o+4]*x[j+4] + w[o+5]*x[j+5];
-            s3 += w[o+6]*x[j+6] + w[o+7]*x[j+7];
+        for (let i = 0; i < outD; i++) {
+          let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+          const r = elemOff + i * inD;
+          let j = 0;
+          for (; j < inD8; j += 8) {
+            const o = r + j;
+            s0 += wI8[o] * x[j] + wI8[o + 1] * x[j + 1];
+            s1 += wI8[o + 2] * x[j + 2] + wI8[o + 3] * x[j + 3];
+            s2 += wI8[o + 4] * x[j + 4] + wI8[o + 5] * x[j + 5];
+            s3 += wI8[o + 6] * x[j + 6] + wI8[o + 7] * x[j + 7];
           }
-          let s = s0+s1+s2+s3;
-          for(;j<inD;j++) s += w[row+j]*x[j];
-          out[i] = s*sc + b[bOff+i];
+          let s = s0 + s1 + s2 + s3;
+          for (; j < inD; j++) s += wI8[r + j] * x[j];
+          out[i] = s * sc + bias[bOff + i];
         }
       }
-      function mvF32(w, b, x, out, outD, inD){
-        const inD8 = inD & ~7;
-        for(let i=0;i<outD;i++){
-          let s0=b[i],s1=0,s2=0,s3=0; const row = i*inD; let j=0;
-          for(;j<inD8;j+=8){
-            const o = row+j;
-            s0 += w[o]*x[j] + w[o+1]*x[j+1];
-            s1 += w[o+2]*x[j+2] + w[o+3]*x[j+3];
-            s2 += w[o+4]*x[j+4] + w[o+5]*x[j+5];
-            s3 += w[o+6]*x[j+6] + w[o+7]*x[j+7];
+
+      function mvShard(obj, eIdx, x, out, outD, inD) {
+        if (obj.dtype === 'q4') {
+          const rowStrideBytes = outD * (inD >>> 1);
+          mvQ4(obj.w, eIdx * rowStrideBytes, obj.sc, eIdx * outD, obj.b, eIdx * outD, x, out, outD, inD);
+        } else {
+          const elemStride = outD * inD;
+          const sc = obj.scales ? obj.scales[eIdx] : obj.scale;
+          mvI8(obj.w, eIdx * elemStride, sc, obj.b, eIdx * outD, x, out, outD, inD);
+        }
+      }
+
+      self.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.cmd === 'INIT') {
+          cfg = m.cfg;
+          layers = Array.from({ length: cfg.L }, () => ({}));
+          shGBuf = new Float32Array(cfg.sLen); shUBuf = new Float32Array(cfg.sLen);
+          e0GBuf = new Float32Array(cfg.hLen); e0UBuf = new Float32Array(cfg.hLen);
+          e1GBuf = new Float32Array(cfg.hLen); e1UBuf = new Float32Array(cfg.hLen);
+          dTmpBuf = new Float32Array(cfg.dLen); dAccBuf = new Float32Array(cfg.dLen);
+          self.postMessage({ cmd: 'INIT_OK', rank: cfg.rank });
+        } else if (m.cmd === 'ALLOC_LAYER_EXP') {
+          const ly = layers[m.l];
+          const bytesPerElem = m.dtype === 'q4' ? 0.5 : 1;
+          ly[m.key] = {
+            dtype: m.dtype,
+            w: m.dtype === 'q4'
+              ? new Uint8Array(Math.round(cfg.E * m.outD * m.inD * bytesPerElem))
+              : new Int8Array(cfg.E * m.outD * m.inD),
+            sc: m.dtype === 'q4' ? new Float32Array(cfg.E * m.outD) : null,
+            scale: m.scale || 1,
+            scales: m.scales ? Float32Array.from(m.scales) : null,
+            b: new Float32Array(cfg.E * m.outD),
+            outD: m.outD, inD: m.inD,
+          };
+          self.postMessage({ cmd: 'ALLOC_OK' });
+        } else if (m.cmd === 'PUT_EXP_CHUNK') {
+          const obj = layers[m.l][m.key];
+          const wSrc = obj.dtype === 'q4' ? new Uint8Array(m.wBuf) : new Int8Array(m.wBuf);
+          const strideW = obj.dtype === 'q4' ? obj.outD * (obj.inD >>> 1) : obj.outD * obj.inD;
+          obj.w.set(wSrc, m.eStart * strideW);
+          if (obj.sc && m.scBuf) obj.sc.set(new Float32Array(m.scBuf), m.eStart * obj.outD);
+          obj.b.set(new Float32Array(m.bBuf), m.eStart * obj.outD);
+          self.postMessage({ cmd: 'CHUNK_OK' });
+        } else if (m.cmd === 'PUT_SHARED') {
+          const ly = layers[m.l];
+          ly[m.key] = {
+            dtype: m.dtype,
+            w: m.dtype === 'q4' ? new Uint8Array(m.wBuf) : new Int8Array(m.wBuf),
+            sc: m.dtype === 'q4' ? new Float32Array(m.scBuf) : null,
+            scale: m.scale || 1,
+            b: new Float32Array(m.bBuf),
+          };
+          self.postMessage({ cmd: 'SHARED_OK' });
+        } else if (m.cmd === 'HOP1') {
+          const ly = layers[m.l], ln = m.ln;
+          const D = cfg.D, sLen = cfg.sLen, hLen = cfg.hLen;
+          mvShard(ly.shWG, 0, ln, shGBuf, sLen, D);
+          mvShard(ly.shWU, 0, ln, shUBuf, sLen, D);
+          for (let i = 0; i < sLen; i++) shGBuf[i] = silu(shGBuf[i]) * shUBuf[i];
+
+          mvShard(ly.eWG, m.top0, ln, e0GBuf, hLen, D);
+          mvShard(ly.eWU, m.top0, ln, e0UBuf, hLen, D);
+          for (let i = 0; i < hLen; i++) e0GBuf[i] = silu(e0GBuf[i]) * e0UBuf[i];
+
+          mvShard(ly.eWG, m.top1, ln, e1GBuf, hLen, D);
+          mvShard(ly.eWU, m.top1, ln, e1UBuf, hLen, D);
+          for (let i = 0; i < hLen; i++) e1GBuf[i] = silu(e1GBuf[i]) * e1UBuf[i];
+
+          const out = new Float32Array(sLen + hLen * 2);
+          out.set(shGBuf, 0); out.set(e0GBuf, sLen); out.set(e1GBuf, sLen + hLen);
+          self.postMessage({ cmd: 'HOP1_RES', rank: cfg.rank, out }, [out.buffer]);
+        } else if (m.cmd === 'HOP2') {
+          const ly = layers[m.l];
+          const dLen = cfg.dLen, S = cfg.S, H = cfg.H;
+          mvShard(ly.shWD, 0, m.shFull, dAccBuf, dLen, S);
+          if (m.w0 > 1e-6) {
+            mvShard(ly.eWD, m.top0, m.e0Full, dTmpBuf, dLen, H);
+            for (let i = 0; i < dLen; i++) dAccBuf[i] += dTmpBuf[i] * m.w0;
           }
-          let s = s0+s1+s2+s3;
-          for(;j<inD;j++) s += w[row+j]*x[j];
-          out[i] = s;
-        }
-      }
-
-      let moe = null;
-      let crowd = null;
-      let cX=null, cLn=null, cG=null, cU=null, cD=null, cLg=null, cMd=null;
-
-      function loadMoe(buf){
-        const dv = new DataView(buf);
-        if(dv.getUint32(0, true) !== AETHER_MAGIC) throw new Error('Bad AETH header');
-        const hLen = dv.getUint32(4, true);
-        const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hLen)));
-        const pStart = (8 + hLen + 3) & ~3;
-        const T = {};
-        for(const t of meta.tensors){
-          const off = pStart + t.offset;
-          if(t.dtype === 'i8'){
-            T[t.name] = { data: new Int8Array(buf, off, t.len), scale: Number(t.scale), scales: t.scales ? Float32Array.from(t.scales) : null };
-          } else {
-            T[t.name] = { data: new Float32Array(buf, off, t.len) };
+          if (m.w1 > 1e-6) {
+            mvShard(ly.eWD, m.top1, m.e1Full, dTmpBuf, dLen, H);
+            for (let i = 0; i < dLen; i++) dAccBuf[i] += dTmpBuf[i] * m.w1;
           }
-        }
-        const D=meta.dim, G=meta.gruDim, E=meta.numExperts, H=meta.expertHid, S=meta.sharedHid;
-        moe = {
-          meta, T, D, G, L: meta.numLayers, E, K: meta.topK||2, H, S,
-          hGru: new Float32Array(G), gi: new Float32Array(3*G), gh: new Float32Array(3*G),
-          x: new Float32Array(D), gp: new Float32Array(D), lnB: new Float32Array(D),
-          rl: new Float32Array(E), shG: new Float32Array(S), shU: new Float32Array(S),
-          exG: new Float32Array(H), exU: new Float32Array(H), tmpD: new Float32Array(D), accD: new Float32Array(D),
-          actL: new Float32Array(meta.actDim||40), mot: new Float32Array(meta.motorDim||24),
-          nav: new Float32Array(meta.navDim||8), emo: new Float32Array(meta.emoDim||8), uttL: new Float32Array(meta.uttDim||64),
-        };
-        return meta;
-      }
-
-      function runMoe(obs){
-        const m = moe, T = m.T, D = m.D, G = m.G, L = m.L, E = m.E, K = m.K, H = m.H, S = m.S;
-        mvI8(T.stemW.data,0,T.stemW.scale,T.stemB.data,0,obs,m.x,D,m.meta.obsDim||128);
-        ln(m.x,T.stemLnG.data,T.stemLnB.data,m.x,D);
-        for(let i=0;i<D;i++) m.x[i] = silu(m.x[i]);
-        mvI8(T.gruWih.data,0,T.gruWih.scale,T.gruBih.data,0,m.x,m.gi,3*G,D);
-        mvI8(T.gruWhh.data,0,T.gruWhh.scale,T.gruBhh.data,0,m.hGru,m.gh,3*G,G);
-        for(let i=0;i<G;i++){
-          const r=sig(m.gi[i]+m.gh[i]), z=sig(m.gi[G+i]+m.gh[G+i]), n=Math.tanh(m.gi[2*G+i]+r*m.gh[2*G+i]);
-          m.hGru[i] = Math.max(-10, Math.min(10, (1-z)*n + z*m.hGru[i]));
-        }
-        mvI8(T.gruProjW.data,0,T.gruProjW.scale,T.gruProjB.data,0,m.hGru,m.gp,D,G);
-        for(let i=0;i<D;i++) m.x[i] += m.gp[i];
-        let e0Out=0, e1Out=1;
-        const stride = H*D;
-        for(let l=0;l<L;l++){
-          const p = 'l'+l+'_';
-          ln(m.x, T[p+'lnG'].data, T[p+'lnB'].data, m.lnB, D);
-          mvI8(T[p+'shWG'].data,0,T[p+'shWG'].scale,T[p+'shBG'].data,0,m.lnB,m.shG,S,D);
-          mvI8(T[p+'shWU'].data,0,T[p+'shWU'].scale,T[p+'shBU'].data,0,m.lnB,m.shU,S,D);
-          for(let i=0;i<S;i++) m.shG[i] = silu(m.shG[i]) * m.shU[i];
-          mvI8(T[p+'shWD'].data,0,T[p+'shWD'].scale,T[p+'shBD'].data,0,m.shG,m.accD,D,S);
-          mvI8(T[p+'rW'].data,0,T[p+'rW'].scale,T[p+'rB'].data,0,m.lnB,m.rl,E,D);
-          let t0=0, t1=1;
-          if(E>=2){
-            if(m.rl[1]>m.rl[0]){ t0=1; t1=0; }
-            for(let e=2;e<E;e++){ if(m.rl[e]>m.rl[t0]){ t1=t0; t0=e; } else if(m.rl[e]>m.rl[t1]){ t1=e; } }
-          } else t1=0;
-          if(l===L-1){ e0Out=t0; e1Out=t1; }
-          const mx = Math.max(m.rl[t0], m.rl[t1]);
-          const w0e = Math.exp(m.rl[t0]-mx), w1e = K>=2&&E>=2 ? Math.exp(m.rl[t1]-mx) : 0;
-          const inv = 1/Math.max(1e-8, w0e+w1e);
-          const wG=T[p+'eWG'], bG=T[p+'eBG'], wU=T[p+'eWU'], bU=T[p+'eBU'], wD=T[p+'eWD'], bD=T[p+'eBD'];
-          for(let ki=0;ki<K;ki++){
-            const ei = ki===0?t0:t1, gw = (ki===0?w0e:w1e)*inv;
-            if(gw<=1e-6) continue;
-            mvI8(wG.data, ei*stride, wG.scales?wG.scales[ei]:wG.scale, bG.data, ei*H, m.lnB, m.exG, H, D);
-            mvI8(wU.data, ei*stride, wU.scales?wU.scales[ei]:wU.scale, bU.data, ei*H, m.lnB, m.exU, H, D);
-            for(let i=0;i<H;i++) m.exG[i] = silu(m.exG[i])*m.exU[i];
-            mvI8(wD.data, ei*stride, wD.scales?wD.scales[ei]:wD.scale, bD.data, ei*D, m.exG, m.tmpD, D, H);
-            for(let i=0;i<D;i++) m.accD[i] += m.tmpD[i]*gw;
-          }
-          for(let i=0;i<D;i++) m.x[i] += m.accD[i];
-        }
-        ln(m.x, T.outLnG.data, T.outLnB.data, m.lnB, D);
-        mvI8(T.actW.data,0,T.actW.scale,T.actB.data,0,m.lnB,m.actL,m.actL.length,D);
-        mvI8(T.motW.data,0,T.motW.scale,T.motB.data,0,m.lnB,m.mot,m.mot.length,D);
-        mvI8(T.navW.data,0,T.navW.scale,T.navB.data,0,m.lnB,m.nav,m.nav.length,D);
-        mvI8(T.emoW.data,0,T.emoW.scale,T.emoB.data,0,m.lnB,m.emo,m.emo.length,D);
-        mvI8(T.uttW.data,0,T.uttW.scale,T.uttB.data,0,m.lnB,m.uttL,m.uttL.length,D);
-        for(let i=0;i<m.mot.length;i++) m.mot[i]=Math.tanh(m.mot[i]);
-        for(let i=0;i<m.nav.length;i++) m.nav[i]=Math.tanh(m.nav[i]);
-        for(let i=0;i<m.emo.length;i++) m.emo[i]=Math.tanh(m.emo[i]);
-        let bi=0, bv=-1e9; for(let i=0;i<m.actL.length;i++) if(m.actL[i]>bv){ bv=m.actL[i]; bi=i; }
-        let ui=0, uv=-1e9; for(let i=0;i<m.uttL.length;i++) if(m.uttL[i]>uv){ uv=m.uttL[i]; ui=i; }
-        return { intent:bi, uttIdx:ui, e0:e0Out, e1:e1Out, mot:m.mot, nav:m.nav, emo:m.emo };
-      }
-
-      function decT(raw){
-        if(raw && typeof raw.b64 === 'string'){
-          const bin = atob(raw.b64); const u8 = new Uint8Array(bin.length);
-          for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
-          const i8 = new Int8Array(u8.buffer); const out = new Float32Array(i8.length);
-          const sc = Number(raw.scale); for(let i=0;i<i8.length;i++) out[i]=i8[i]*sc;
-          return out;
-        }
-        return Float32Array.from(raw);
-      }
-
-      function loadCrowd(raw){
-        const w = raw.weights || raw;
-        const D = Number(raw.dim), OD = Number(raw.obsDim), AD = Number(raw.actDim), MD = Number(raw.modDim);
-        crowd = { D, OD, AD, MD, labelJp: raw.labelJp || 'CITIZEN-MIND 1M' };
-        let pc = 0;
-        for(const k of Object.keys(w)){ crowd[k] = decT(w[k]); pc += crowd[k].length; }
-        crowd.paramCount = pc;
-        cX=new Float32Array(D); cLn=new Float32Array(D); cG=new Float32Array(D); cU=new Float32Array(D); cD=new Float32Array(D);
-        cLg=new Float32Array(AD); cMd=new Float32Array(MD);
-        return { labelJp: crowd.labelJp, paramCount: pc, dim: D };
-      }
-
-      function runCrowdOne(obs){
-        const w = crowd, D = w.D, OD = w.OD, AD = w.AD, MD = w.MD;
-        mvF32(w.stemW, w.stemB, obs, cX, D, OD);
-        ln(cX, w.stemLnG, w.stemLnB, cX, D);
-        for(let i=0;i<D;i++) cX[i]=silu(cX[i]);
-        for(let bi=0;bi<2;bi++){
-          const p = bi===0?'b0_':'b1_';
-          ln(cX, w[p+'lnG'], w[p+'lnB'], cLn, D);
-          mvF32(w[p+'wG'], w[p+'bG'], cLn, cG, D, D);
-          mvF32(w[p+'wU'], w[p+'bU'], cLn, cU, D, D);
-          for(let i=0;i<D;i++) cG[i] = silu(cG[i])*cU[i];
-          mvF32(w[p+'wD'], w[p+'bD'], cG, cD, D, D);
-          for(let i=0;i<D;i++) cX[i]+=cD[i];
-        }
-        ln(cX, w.outLnG, w.outLnB, cLn, D);
-        mvF32(w.actW, w.actB, cLn, cLg, AD, D);
-        mvF32(w.modW, w.modB, cLn, cMd, MD, D);
-        let best=0, bv=-1e9; for(let i=0;i<AD;i++) if(cLg[i]>bv){ bv=cLg[i]; best=i; }
-        const modOut = new Float32Array(6);
-        for(let i=0;i<MD && i<6;i++) modOut[i]=Math.tanh(cMd[i]);
-        return { intent: best, mod: modOut };
-      }
-
-      self.onmessage = (e) => {
-        const m = e.data;
-        if(m.type === 'LOAD_MOE'){
-          try { const meta = loadMoe(m.buf); self.postMessage({ type:'MOE_OK', meta }); }
-          catch(err){ self.postMessage({ type:'ERR', msg:String(err) }); }
-        } else if(m.type === 'LOAD_CROWD'){
-          try { const info = loadCrowd(m.json); self.postMessage({ type:'CROWD_OK', info }); }
-          catch(err){ self.postMessage({ type:'ERR', msg:String(err) }); }
-        } else if(m.type === 'RUN_MOE' && moe){
-          const t0 = performance.now();
-          const res = runMoe(m.obs);
-          const ms = performance.now() - t0;
-          const out = new ArrayBuffer(28 + 40*4);
-          const dv = new DataView(out);
-          dv.setInt32(0, 11, true); dv.setInt32(4, m.seq, true);
-          dv.setInt32(8, res.intent, true); dv.setInt32(12, res.uttIdx, true);
-          dv.setFloat32(16, ms, true); dv.setInt32(20, res.e0, true); dv.setInt32(24, res.e1, true);
-          const f = new Float32Array(out, 28, 40);
-          f.set(res.mot, 0); f.set(res.nav, 24); f.set(res.emo, 32);
-          self.postMessage({ type:'MOE_RES', buf: out, ms }, [out]);
-        } else if(m.type === 'RUN_CROWD' && crowd){
-          const t0 = performance.now();
-          const cnt = m.items.length;
-          const out = new ArrayBuffer(8 + cnt * 32);
-          const dv = new DataView(out);
-          dv.setInt32(0, 12, true); dv.setInt32(4, cnt, true);
-          let off = 8;
-          for(let k=0;k<cnt;k++){
-            const r = runCrowdOne(m.items[k].obs);
-            dv.setInt32(off, m.items[k].idx, true);
-            dv.setInt32(off+4, r.intent, true);
-            for(let j=0;j<6;j++) dv.setFloat32(off+8+j*4, r.mod[j], true);
-            off += 32;
-          }
-          self.postMessage({ type:'CROWD_RES', buf: out, ms: performance.now()-t0, cnt }, [out]);
+          const out = new Float32Array(dAccBuf);
+          self.postMessage({ cmd: 'HOP2_RES', rank: cfg.rank, out }, [out.buffer]);
         }
       };
     `;
 
-    const workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'application/javascript' }));
-    const partnerWorker = new Worker(workerUrl);
-    const crowdWorkers = [];
-    for (let i = 0; i < Math.max(1, cores - 1); i++) crowdWorkers.push(new Worker(workerUrl));
-    let cwCursor = 0;
+    const tpWorkerUrl = URL.createObjectURL(new Blob([TP_WORKER_SRC], { type: 'application/javascript' }));
+
+    let workers = [];
+    let workerSpecs = [];
+    let coord = null; // Small tensors + scratch buffers on coordinator
+    let modelMeta = null;
+    let totalBytesAllocated = 0;
+    let inferBusy = false;
+    let dc = null, pc = null, totalInfs = 0;
 
     let nodeInfo = {
       type: 'NODE_INFO',
-      deviceName: 'Motorola moto g52j 5G',
+      deviceName: 'Motorola moto g52j 5G (OMEGA Dedicated)',
       partnerLoaded: false, partnerLabel: '', partnerParams: 0,
       crowdLoaded: false, crowdLabel: '', crowdParams: 0,
-      workers: cores,
+      workers: 4,
     };
-    let dc = null, pc = null, totalInfs = 0;
 
     function sendNodeInfo() {
       if (dc && dc.readyState === 'open') dc.send(JSON.stringify(nodeInfo));
     }
-    function refreshStatus() {
-      const pTxt = nodeInfo.partnerLoaded ? `${nodeInfo.partnerLabel} (${(nodeInfo.partnerParams/1e6).toFixed(1)}M)` : '未読込';
-      const cTxt = nodeInfo.crowdLoaded ? `${nodeInfo.crowdLabel} (${(nodeInfo.crowdParams/1e6).toFixed(2)}M × ${crowdWorkers.length}並列)` : '未読込';
-      document.getElementById('model-status').textContent = `相棒MoE: ${pTxt} ｜ 群衆: ${cTxt}`;
-      sendNodeInfo();
+
+    function sendWorkerRpc(w, msg, transfer = []) {
+      return new Promise((resolve) => {
+        const prev = w.onmessage;
+        w.onmessage = (ev) => { w.onmessage = prev; resolve(ev.data); };
+        w.postMessage(msg, transfer);
+      });
     }
 
-    partnerWorker.onmessage = (e) => {
-      const m = e.data;
-      if (m.type === 'MOE_OK') {
-        nodeInfo.partnerLoaded = true;
-        nodeInfo.partnerLabel = m.meta.labelJp || m.meta.tier;
-        nodeInfo.partnerParams = m.meta.totalParams || 0;
-        log(`✅ 相棒MoE読込完了: ${nodeInfo.partnerLabel} (${(nodeInfo.partnerParams/1e6).toFixed(1)}M params / active ${(m.meta.activeParams/1e6).toFixed(1)}M)`);
-        refreshStatus();
-      } else if (m.type === 'MOE_RES') {
-        totalInfs++;
-        document.getElementById('m-partner-ms').textContent = m.ms.toFixed(1) + ' ms';
-        document.getElementById('m-total').textContent = totalInfs.toLocaleString();
-        if (dc && dc.readyState === 'open') dc.send(m.buf);
-      } else if (m.type === 'ERR') log('❌ ' + m.msg);
-    };
+    async function readSlice(file, start, len) {
+      return file.slice(start, start + len).arrayBuffer();
+    }
 
-    for (const cw of crowdWorkers) {
-      cw.onmessage = (e) => {
-        const m = e.data;
-        if (m.type === 'CROWD_OK') {
-          nodeInfo.crowdLoaded = true;
-          nodeInfo.crowdLabel = m.info.labelJp;
-          nodeInfo.crowdParams = m.info.paramCount;
-          refreshStatus();
-        } else if (m.type === 'CROWD_RES') {
-          totalInfs += m.cnt;
-          document.getElementById('m-crowd-ms').textContent = m.ms.toFixed(1) + ' ms (' + m.cnt + '体)';
-          document.getElementById('m-total').textContent = totalInfs.toLocaleString();
-          if (dc && dc.readyState === 'open') dc.send(m.buf);
-        } else if (m.type === 'ERR') log('❌ ' + m.msg);
-      };
+    async function readCoordTensor(file, payloadStart, tMeta) {
+      const absOff = payloadStart + tMeta.offset;
+      if (tMeta.dtype === 'f32') {
+        const ab = await readSlice(file, absOff, tMeta.len * 4);
+        totalBytesAllocated += ab.byteLength;
+        return new Float32Array(ab);
+      }
+      if (tMeta.dtype === 'q4') {
+        const byteLen = tMeta.byteLen || (tMeta.len >>> 1);
+        const wAb = await readSlice(file, absOff, byteLen);
+        const scAb = await readSlice(file, payloadStart + tMeta.scaleOffset, tMeta.rows * 4);
+        totalBytesAllocated += wAb.byteLength + scAb.byteLength;
+        return { dtype: 'q4', data: new Uint8Array(wAb), rowScales: new Float32Array(scAb) };
+      }
+      const wAb = await readSlice(file, absOff, tMeta.len);
+      totalBytesAllocated += wAb.byteLength;
+      return { dtype: 'i8', data: new Int8Array(wAb), scale: Number(tMeta.scale) };
+    }
+
+    async function loadOmegaStreaming(file) {
+      // 1. Terminate any prior workers cleanly to free RAM FIRST!
+      for (const w of workers) w.terminate();
+      workers = []; workerSpecs = []; coord = null; modelMeta = null; totalBytesAllocated = 0;
+      progBar.style.width = '2%';
+
+      // 2. Parse header from first 512KB only!
+      const prefix = await readSlice(file, 0, Math.min(file.size, 512 * 1024));
+      const dv = new DataView(prefix);
+      if (dv.getUint32(0, true) !== AETHER_MAGIC) throw new Error('AETHヘッダ不一致（.aetherファイルを選択してください）');
+      const hdrLen = dv.getUint32(4, true);
+      const hdrFull = (8 + hdrLen <= prefix.byteLength)
+        ? new Uint8Array(prefix, 8, hdrLen)
+        : new Uint8Array(await readSlice(file, 8, hdrLen));
+      const meta = JSON.parse(new TextDecoder('utf-8').decode(hdrFull));
+      const payloadStart = (8 + hdrLen + 3) & ~3;
+
+      const tMap = {};
+      for (const t of meta.tensors) tMap[t.name] = t;
+
+      const W = Math.max(1, Math.min(6, Number(document.getElementById('sel-workers').value) || 4));
+      const D = Number(meta.dim), G = Number(meta.gruDim), L = Number(meta.numLayers);
+      const E = Number(meta.numExperts), K = Number(meta.topK || 2);
+      const H = Number(meta.expertHid), S = Number(meta.sharedHid);
+      const obsD = Number(meta.obsDim || 128);
+      const actD = Number(meta.actDim || 40), motD = Number(meta.motorDim || 24);
+      const navD = Number(meta.navDim || 8), emoD = Number(meta.emoDim || 8), uttD = Number(meta.uttDim || 64);
+
+      log(`📦 ヘッダ解析完了: ${meta.tier} | 総${(meta.totalParams / 1e9 >= 0.5 ? (meta.totalParams / 1e9).toFixed(2) + 'B' : (meta.totalParams / 1e6).toFixed(1) + 'M')} | 活性${(meta.activeParams / 1e6).toFixed(1)}M | L=${L} E=${E} | ${W}並列ワーカーへストリーミング展開開始...`);
+
+      // 3. Spawn W Tensor-Parallel Workers
+      const dChunk = Math.ceil(D / W), hChunk = Math.ceil(H / W), sChunk = Math.ceil(S / W);
+      for (let r = 0; r < W; r++) {
+        const w = new Worker(tpWorkerUrl);
+        const d0 = Math.min(D, r * dChunk), d1 = Math.min(D, d0 + dChunk);
+        const h0 = Math.min(H, r * hChunk), h1 = Math.min(H, h0 + hChunk);
+        const s0 = Math.min(S, r * sChunk), s1 = Math.min(S, s0 + sChunk);
+        const spec = { rank: r, W, D, G, L, E, K, H, S, d0, d1, dLen: d1 - d0, h0, h1, hLen: h1 - h0, s0, s1, sLen: s1 - s0 };
+        workers.push(w); workerSpecs.push(spec);
+        await sendWorkerRpc(w, { cmd: 'INIT', cfg: spec });
+      }
+
+      // 4. Load lightweight coordinator tensors (Stem + GRU + Heads + per-layer LN & Router = < 10 MB!)
+      const C = { D, G, L, E, K, H, S, obsD, actD, motD, navD, emoD, uttD, layers: [] };
+      const smallNames = [
+        'stemW','stemB','stemLnG','stemLnB',
+        'gruWih','gruBih','gruWhh','gruBhh','gruProjW','gruProjB',
+        'outLnG','outLnB','actW','actB','motW','motB','navW','navB','emoW','emoB','uttW','uttB',
+      ];
+      for (const n of smallNames) C[n] = await readCoordTensor(file, payloadStart, tMap[n]);
+      C.hGru = new Float32Array(G); C.gi = new Float32Array(3 * G); C.gh = new Float32Array(3 * G);
+      C.x = new Float32Array(D); C.gruP = new Float32Array(D); C.ln = new Float32Array(D);
+      C.rLog = new Float32Array(E);
+      C.shFull = new Float32Array(S); C.e0Full = new Float32Array(H); C.e1Full = new Float32Array(H);
+      C.actL = new Float32Array(actD); C.mot = new Float32Array(motD);
+      C.nav = new Float32Array(navD); C.emo = new Float32Array(emoD); C.uttL = new Float32Array(uttD);
+      C.chosen = new Int16Array(L * K);
+
+      // 5. Stream each MoE layer directly into the W shards (ZERO 2x RAM spike!)
+      async function streamShared(l, key, wName, bName, totalRows, cols, startKey, lenKey) {
+        const tw = tMap[wName], tb = tMap[bName];
+        const bpe = tw.dtype === 'q4' ? 0.5 : 1;
+        const rowBytes = Math.round(cols * bpe);
+        const wOffBase = payloadStart + tw.offset;
+        const scOffBase = tw.dtype === 'q4' ? payloadStart + tw.scaleOffset : 0;
+        const bOffBase = payloadStart + tb.offset;
+        for (let r = 0; r < W; r++) {
+          const sp = workerSpecs[r], r0 = sp[startKey], rLen = sp[lenKey];
+          const wBuf = await readSlice(file, wOffBase + r0 * rowBytes, rLen * rowBytes);
+          const scBuf = tw.dtype === 'q4' ? await readSlice(file, scOffBase + r0 * 4, rLen * 4) : null;
+          const bBuf = await readSlice(file, bOffBase + r0 * 4, rLen * 4);
+          totalBytesAllocated += wBuf.byteLength + (scBuf ? scBuf.byteLength : 0) + bBuf.byteLength;
+          const xfer = scBuf ? [wBuf, scBuf, bBuf] : [wBuf, bBuf];
+          await sendWorkerRpc(workers[r], { cmd: 'PUT_SHARED', l, key, dtype: tw.dtype, scale: tw.scale, wBuf, scBuf, bBuf }, xfer);
+        }
+      }
+
+      async function streamExperts(l, key, wName, bName, fullOutD, inD, startKey, lenKey) {
+        const tw = tMap[wName], tb = tMap[bName];
+        const isQ4 = tw.dtype === 'q4';
+        const rowBytes = isQ4 ? (inD >>> 1) : inD;
+        const expWBytes = fullOutD * rowBytes;
+        const wBase = payloadStart + tw.offset;
+        const scBase = isQ4 ? payloadStart + tw.scaleOffset : 0;
+        const bBase = payloadStart + tb.offset;
+
+        // Allocate final shard slabs inside each worker
+        for (let r = 0; r < W; r++) {
+          const sp = workerSpecs[r];
+          await sendWorkerRpc(workers[r], {
+            cmd: 'ALLOC_LAYER_EXP', l, key, dtype: tw.dtype,
+            outD: sp[lenKey], inD, scale: tw.scale, scales: tw.scales,
+          });
+          totalBytesAllocated += Math.round(E * sp[lenKey] * rowBytes) + (isQ4 ? E * sp[lenKey] * 4 : 0) + E * sp[lenKey] * 4;
+        }
+
+        // Stream in tiny 4-expert batches (~6 MB peak temporary buffer!) -> ZERO Android OOM!
+        const BATCH_E = 4;
+        for (let e0 = 0; e0 < E; e0 += BATCH_E) {
+          const cnt = Math.min(BATCH_E, E - e0);
+          const rawW = new Uint8Array(await readSlice(file, wBase + e0 * expWBytes, cnt * expWBytes));
+          const rawSc = isQ4 ? new Float32Array(await readSlice(file, scBase + e0 * fullOutD * 4, cnt * fullOutD * 4)) : null;
+          const rawB = new Float32Array(await readSlice(file, bBase + e0 * fullOutD * 4, cnt * fullOutD * 4));
+
+          const jobs = [];
+          for (let r = 0; r < W; r++) {
+            const sp = workerSpecs[r], row0 = sp[startKey], rLen = sp[lenKey];
+            const subW = new Uint8Array(cnt * rLen * rowBytes);
+            const subSc = isQ4 ? new Float32Array(cnt * rLen) : null;
+            const subB = new Float32Array(cnt * rLen);
+            for (let ei = 0; ei < cnt; ei++) {
+              const srcWOff = ei * expWBytes + row0 * rowBytes;
+              subW.set(rawW.subarray(srcWOff, srcWOff + rLen * rowBytes), ei * rLen * rowBytes);
+              const srcROff = ei * fullOutD + row0;
+              if (isQ4) subSc.set(rawSc.subarray(srcROff, srcROff + rLen), ei * rLen);
+              subB.set(rawB.subarray(srcROff, srcROff + rLen), ei * rLen);
+            }
+            const xfer = isQ4 ? [subW.buffer, subSc.buffer, subB.buffer] : [subW.buffer, subB.buffer];
+            jobs.push(sendWorkerRpc(workers[r], {
+              cmd: 'PUT_EXP_CHUNK', l, key, eStart: e0,
+              wBuf: subW.buffer, scBuf: isQ4 ? subSc.buffer : null, bBuf: subB.buffer,
+            }, xfer));
+          }
+          await Promise.all(jobs);
+        }
+      }
+
+      for (let l = 0; l < L; l++) {
+        const p = `l${l}_`;
+        C.layers.push({
+          lnG: await readCoordTensor(file, payloadStart, tMap[p + 'lnG']),
+          lnB: await readCoordTensor(file, payloadStart, tMap[p + 'lnB']),
+          rW: await readCoordTensor(file, payloadStart, tMap[p + 'rW']),
+          rB: await readCoordTensor(file, payloadStart, tMap[p + 'rB']),
+        });
+        await streamShared(l, 'shWG', p + 'shWG', p + 'shBG', S, D, 's0', 'sLen');
+        await streamShared(l, 'shWU', p + 'shWU', p + 'shBU', S, D, 's0', 'sLen');
+        await streamShared(l, 'shWD', p + 'shWD', p + 'shBD', D, S, 'd0', 'dLen');
+        await streamExperts(l, 'eWG', p + 'eWG', p + 'eBG', H, D, 'h0', 'hLen');
+        await streamExperts(l, 'eWU', p + 'eWU', p + 'eBU', H, D, 'h0', 'hLen');
+        await streamExperts(l, 'eWD', p + 'eWD', p + 'eBD', D, H, 'd0', 'dLen');
+
+        const pct = Math.round(((l + 1) / L) * 100);
+        progBar.style.width = `${pct}%`;
+        const mbNow = (totalBytesAllocated / 1048576).toFixed(0);
+        document.getElementById('m-ram').textContent = `${mbNow} MB`;
+        document.getElementById('model-status').textContent = `展開中 Layer ${l + 1}/${L} (${pct}%) — ${mbNow} MB 確保済み...`;
+      }
+
+      coord = C;
+      modelMeta = meta;
+      const totStr = meta.totalParams >= 5e8 ? `${(meta.totalParams / 1e9).toFixed(2)}B` : `${(meta.totalParams / 1e6).toFixed(1)}M`;
+      const actStr = `${(meta.activeParams / 1e6).toFixed(1)}M`;
+      const mbFinal = (totalBytesAllocated / 1048576).toFixed(1);
+
+      document.getElementById('tier-badge').textContent = `${meta.tier} (${totStr})`;
+      document.getElementById('m-params').textContent = `${totStr} / 活性${actStr}`;
+      document.getElementById('m-ram').textContent = `${mbFinal} MB`;
+      document.getElementById('model-status').textContent = `✅ ${meta.tier} (${totStr}総 / 活性${actStr} / ${W}並列Tensor-Parallel) 稼働準備完了！`;
+
+      nodeInfo.partnerLoaded = true;
+      nodeInfo.partnerLabel = `${meta.tier} (${totStr})`;
+      nodeInfo.partnerParams = meta.totalParams || 0;
+      nodeInfo.workers = W;
+      sendNodeInfo();
+      log(`🔥 読込完全成功！${meta.tier} (${totStr}) を ${mbFinal} MB (重複ゼロ / ${W}並列) で展開完了！`);
+    }
+
+    // ---- Exact 2-Micro-Hop Megatron Tensor-Parallel Inference Step ----
+    async function runOmegaStep(obs128) {
+      const C = coord, W = workers.length;
+      const D = C.D, G = C.G, L = C.L, E = C.E, K = C.K;
+
+      // 1. Stem + GRU-768
+      matvecCoord(C.stemW, C.stemB, obs128, C.x, D, C.obsD);
+      layerNorm(C.x, C.stemLnG, C.stemLnB, C.x, D);
+      for (let i = 0; i < D; i++) C.x[i] = silu(C.x[i]);
+
+      matvecCoord(C.gruWih, C.gruBih, C.x, C.gi, 3 * G, D);
+      matvecCoord(C.gruWhh, C.gruBhh, C.hGru, C.gh, 3 * G, G);
+      for (let i = 0; i < G; i++) {
+        const r = sigmoid(C.gi[i] + C.gh[i]);
+        const z = sigmoid(C.gi[G + i] + C.gh[G + i]);
+        const n = Math.tanh(C.gi[2 * G + i] + r * C.gh[2 * G + i]);
+        let hn = (1.0 - z) * n + z * C.hGru[i];
+        if (hn > 10) hn = 10; else if (hn < -10) hn = -10;
+        C.hGru[i] = hn;
+      }
+      matvecCoord(C.gruProjW, C.gruProjB, C.hGru, C.gruP, D, G);
+      for (let i = 0; i < D; i++) C.x[i] += C.gruP[i];
+
+      // 2. L x Parallel Sparse Top-2 MoE-SwiGLU + Shared Expert
+      for (let l = 0; l < L; l++) {
+        const ly = C.layers[l];
+        layerNorm(C.x, ly.lnG, ly.lnB, C.ln, D);
+        matvecCoord(ly.rW, ly.rB, C.ln, C.rLog, E, D);
+
+        let top0 = 0, top1 = 1;
+        if (E >= 2) {
+          if (C.rLog[1] > C.rLog[0]) { top0 = 1; top1 = 0; }
+          for (let e = 2; e < E; e++) {
+            const v = C.rLog[e];
+            if (v > C.rLog[top0]) { top1 = top0; top0 = e; }
+            else if (v > C.rLog[top1]) { top1 = e; }
+          }
+        } else top1 = 0;
+        const mv = Math.max(C.rLog[top0], C.rLog[top1]);
+        const e0v = Math.exp(C.rLog[top0] - mv);
+        const e1v = K >= 2 && E >= 2 ? Math.exp(C.rLog[top1] - mv) : 0;
+        const inv = 1.0 / Math.max(1e-8, e0v + e1v);
+        const w0 = e0v * inv, w1 = e1v * inv;
+        C.chosen[l * K] = top0;
+        if (K >= 2) C.chosen[l * K + 1] = top1;
+
+        // Hop 1: All W cores compute column-parallel [sLen + 2*hLen] simultaneously!
+        const hop1Res = await Promise.all(
+          workers.map((w) => sendWorkerRpc(w, { cmd: 'HOP1', l, ln: C.ln, top0, top1 }))
+        );
+        for (let r = 0; r < W; r++) {
+          const sp = workerSpecs[r], out = hop1Res[r].out;
+          C.shFull.set(out.subarray(0, sp.sLen), sp.s0);
+          C.e0Full.set(out.subarray(sp.sLen, sp.sLen + sp.hLen), sp.h0);
+          C.e1Full.set(out.subarray(sp.sLen + sp.hLen, sp.sLen + sp.hLen * 2), sp.h0);
+        }
+
+        // Hop 2: All W cores compute row-parallel [dLen] simultaneously!
+        const hop2Res = await Promise.all(
+          workers.map((w) => sendWorkerRpc(w, { cmd: 'HOP2', l, shFull: C.shFull, e0Full: C.e0Full, e1Full: C.e1Full, top0, w0, top1, w1 }))
+        );
+        for (let r = 0; r < W; r++) {
+          const sp = workerSpecs[r], out = hop2Res[r].out;
+          for (let i = 0; i < sp.dLen; i++) C.x[sp.d0 + i] += out[i];
+        }
+      }
+
+      // 3. Final LN + 5 Output Heads
+      layerNorm(C.x, C.outLnG, C.outLnB, C.ln, D);
+      matvecCoord(C.actW, C.actB, C.ln, C.actL, C.actD, D);
+      matvecCoord(C.motW, C.motB, C.ln, C.mot, C.motD, D);
+      matvecCoord(C.navW, C.navB, C.ln, C.nav, C.navD, D);
+      matvecCoord(C.emoW, C.emoB, C.ln, C.emo, C.emoD, D);
+      matvecCoord(C.uttW, C.uttB, C.ln, C.uttL, C.uttD, D);
+
+      for (let i = 0; i < C.motD; i++) C.mot[i] = Math.tanh(C.mot[i]);
+      for (let i = 0; i < C.navD; i++) C.nav[i] = Math.tanh(C.nav[i]);
+      for (let i = 0; i < C.emoD; i++) C.emo[i] = Math.tanh(C.emo[i]);
+
+      let bi = 0, bv = -1e9; for (let i = 0; i < C.actD; i++) if (C.actL[i] > bv) { bv = C.actL[i]; bi = i; }
+      let ui = 0, uv = -1e9; for (let i = 0; i < C.uttD; i++) if (C.uttL[i] > uv) { uv = C.uttL[i]; ui = i; }
+      return { intent: bi, uttIdx: ui, e0: C.chosen[0], e1: C.chosen[1], chosen: C.chosen, mot: C.mot, nav: C.nav, emo: C.emo };
+    }
+
+    function renderExperts(chosen, L) {
+      expertsBar.textContent = '';
+      for (let l = 0; l < L; l++) {
+        const sp = document.createElement('span');
+        sp.className = 'exp-pill';
+        sp.textContent = `L${l}: E#${chosen[l * 2]}+E#${chosen[l * 2 + 1]}`;
+        expertsBar.appendChild(sp);
+      }
     }
 
     document.getElementById('file-partner').addEventListener('change', async (e) => {
       const f = e.target.files?.[0]; if (!f) return;
-      log(`📦 ${f.name} (${(f.size/1e6).toFixed(1)} MB) をゼロコピー転送中...`);
-      const buf = await f.arrayBuffer();
-      partnerWorker.postMessage({ type: 'LOAD_MOE', buf }, [buf]);
+      try {
+        await loadOmegaStreaming(f);
+      } catch (err) {
+        log('❌ 読込エラー: ' + (err?.message || err));
+        document.getElementById('model-status').textContent = '❌ 読込失敗: ' + (err?.message || err);
+      }
     });
 
-    document.getElementById('file-crowd').addEventListener('change', async (e) => {
-      const f = e.target.files?.[0]; if (!f) return;
-      log(`🏙️ ${f.name} を全${crowdWorkers.length}ワーカーへ配備中...`);
-      const json = JSON.parse(await f.text());
-      for (const cw of crowdWorkers) cw.postMessage({ type: 'LOAD_CROWD', json });
-      log(`✅ 群衆AI配備完了 (${crowdWorkers.length}並列コア)`);
+    document.getElementById('btn-bench').addEventListener('click', async () => {
+      if (!coord) { log('先に .aether モデルを読み込んでください'); return; }
+      if (inferBusy) return;
+      inferBusy = true;
+      try {
+        const dummy = new Float32Array(coord.obsD);
+        for (let i = 0; i < dummy.length; i++) dummy[i] = Math.sin(i * 0.41) * 0.65;
+        await runOmegaStep(dummy); // warmup
+        const N = 8;
+        const t0 = performance.now();
+        let last = null;
+        for (let k = 0; k < N; k++) last = await runOmegaStep(dummy);
+        const avg = (performance.now() - t0) / N;
+        document.getElementById('m-partner-ms').textContent = `${avg.toFixed(1)} ms (${(1000 / avg).toFixed(1)} Hz)`;
+        renderExperts(last.chosen, coord.L);
+        log(`⚡ 実機ベンチ結果 (${workers.length}並列): ${avg.toFixed(1)} ms/step (${(1000 / avg).toFixed(1)} Hz) | act=${last.intent} utt=${last.uttIdx}`);
+      } finally {
+        inferBusy = false;
+      }
     });
 
     document.getElementById('btn-wakelock').addEventListener('click', async () => {
@@ -410,7 +717,7 @@
           dc.onopen = () => {
             const b = document.getElementById('link-badge');
             b.textContent = '🟢 POCO F7 接続中'; b.classList.add('ok');
-            log('🚀 POCO F7 と直接LAN接続完了！オフロード推論を開始します');
+            log('🚀 POCO F7 と直結LAN接続完了！OMEGA相棒のリアルタイム推論を開始します！');
             sendNodeInfo();
           };
           dc.onclose = () => {
@@ -418,26 +725,38 @@
             b.textContent = '切断'; b.classList.remove('ok');
             log('⚠️ POCO F7 との接続が切れました');
           };
-          dc.onmessage = (me) => {
+          dc.onmessage = async (me) => {
             if (!(me.data instanceof ArrayBuffer) || me.data.byteLength < 8) return;
             const dv = new DataView(me.data);
             const pt = dv.getInt32(0, true);
-            if (pt === PKT_PARTNER_OBS && nodeInfo.partnerLoaded) {
-              const seq = dv.getInt32(4, true);
-              const obs = new Float32Array(me.data.slice(8, 8 + 128 * 4));
-              partnerWorker.postMessage({ type: 'RUN_MOE', seq, obs }, [obs.buffer]);
-            } else if (pt === PKT_CROWD_OBS_BATCH && nodeInfo.crowdLoaded) {
-              const cnt = dv.getInt32(4, true);
-              const items = [];
-              let off = 8;
-              for (let k = 0; k < cnt && off + 4 + 96 * 4 <= me.data.byteLength; k++) {
-                const idx = dv.getInt32(off, true);
-                const obs = new Float32Array(me.data.slice(off + 4, off + 4 + 96 * 4));
-                items.push({ idx, obs });
-                off += 4 + 96 * 4;
+            if (pt === PKT_PARTNER_OBS && coord && !inferBusy) {
+              inferBusy = true;
+              try {
+                const seq = dv.getInt32(4, true);
+                const obs = new Float32Array(me.data.slice(8, 8 + 128 * 4));
+                const t0 = performance.now();
+                const res = await runOmegaStep(obs);
+                const ms = performance.now() - t0;
+                totalInfs++;
+                document.getElementById('m-partner-ms').textContent = `${ms.toFixed(1)} ms (${(1000 / Math.max(1, ms)).toFixed(1)} Hz)`;
+                document.getElementById('m-total').textContent = totalInfs.toLocaleString();
+                if ((totalInfs & 3) === 0) renderExperts(res.chosen, coord.L);
+
+                const out = new ArrayBuffer(28 + 40 * 4);
+                const odv = new DataView(out);
+                odv.setInt32(0, PKT_PARTNER_RES, true);
+                odv.setInt32(4, seq, true);
+                odv.setInt32(8, res.intent, true);
+                odv.setInt32(12, res.uttIdx, true);
+                odv.setFloat32(16, ms, true);
+                odv.setInt32(20, res.e0, true);
+                odv.setInt32(24, res.e1, true);
+                const f = new Float32Array(out, 28, 40);
+                f.set(res.mot, 0); f.set(res.nav, 24); f.set(res.emo, 32);
+                if (dc && dc.readyState === 'open') dc.send(out);
+              } finally {
+                inferBusy = false;
               }
-              const cw = crowdWorkers[cwCursor++ % crowdWorkers.length];
-              cw.postMessage({ type: 'RUN_CROWD', items });
             }
           };
         };
@@ -449,7 +768,7 @@
           else { pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') r(); }; setTimeout(r, 900); }
         });
         document.getElementById('txt-answer').value = encodeCode(pc.localDescription);
-        log('✅ 応答コード生成完了！コピーして POCO F7 側へ貼り付けてください');
+        log('✅ Answerコード生成完了！コピーして POCO F7 側へ貼り付けてください');
       } catch (err) {
         log('❌ 接続エラー: ' + err.message);
       }
@@ -458,7 +777,7 @@
     document.getElementById('btn-copy-answer').addEventListener('click', async () => {
       const txt = document.getElementById('txt-answer').value;
       if (!txt) return;
-      try { await navigator.clipboard.writeText(txt); log('📋 応答コードをコピーしました！'); } catch { /* ignore */ }
+      try { await navigator.clipboard.writeText(txt); log('📋 Answerコードをコピーしました！'); } catch { /* ignore */ }
     });
   </script>
 </body>

@@ -7,7 +7,7 @@ import { isDevLiteActive, installDevLiteKeyTrigger, wasBootedInDevLite } from '.
 const STORAGE_SENS_KEY = 'narrow50_cam_sens';
 const STORAGE_SM11S_KEY = 'narrow50_sm11s';
 const MAX_AI_WEIGHTS_BYTES = 32 * 1024 * 1024;
-const MAX_PARTNER_AETHER_BYTES = 260 * 1024 * 1024; // Up to 200M INT8 .aether binary (~206MB)
+const MAX_PARTNER_AETHER_BYTES = 1300 * 1024 * 1024; // Up to 2.3B Q4_ROW (~1.15GB)
 
 const canvas3dEl = document.getElementById('canvas-3d');
 const webglErrorEl = document.getElementById('webgl-error');
@@ -74,6 +74,17 @@ const btnG52jOffer = document.getElementById('btn-g52j-offer');
 const btnG52jConnect = document.getElementById('btn-g52j-connect');
 const btnG52jDisconnect = document.getElementById('btn-g52j-disconnect');
 const inputG52jCode = document.getElementById('input-g52j-code');
+const partnerHudPill = document.getElementById('partner-hud-pill');
+const partnerHudName = document.getElementById('partner-hud-name');
+const partnerHudTier = document.getElementById('partner-hud-tier');
+const partnerHudState = document.getElementById('partner-hud-state');
+const partnerHudSpeech = document.getElementById('partner-hud-speech');
+const renoMetaEl = document.getElementById('reno-meta');
+const renoBadgeEl = document.getElementById('reno-badge');
+const btnRenoOffer = document.getElementById('btn-reno-offer');
+const btnRenoConnect = document.getElementById('btn-reno-connect');
+const btnRenoDisconnect = document.getElementById('btn-reno-disconnect');
+const inputRenoCode = document.getElementById('input-reno-code');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -645,6 +656,9 @@ function syncGameplayOverlayVisibility() {
   if (hudTopEl) hudTopEl.classList.toggle('hidden', hideGameplay);
   if (touchLayerEl) touchLayerEl.classList.toggle('hidden', hideGameplay);
   if (reticleEl) reticleEl.classList.toggle('hidden', hideGameplay);
+  if (partnerHudPill) {
+    partnerHudPill.classList.toggle('hidden', hideGameplay || Boolean(explorer?.devLiteMode));
+  }
   if (hideGameplay) {
     if (interactPromptEl) interactPromptEl.classList.add('hidden');
     if (mobileActionsEl) mobileActionsEl.classList.add('hidden');
@@ -970,6 +984,9 @@ function renderTelemetry(t) {
   );
   if (t.remoteAi && t.remoteAi.connected) {
     frag.append(makeTelemetrySpan('g52j ', `${t.remoteAi.rttMs ?? 0}ms`));
+  }
+  if (t.renoLegion && t.renoLegion.connected) {
+    frag.append(makeTelemetrySpan('Reno ', `+${t.renoLegion.activeCitizens || 300}体`));
   }
   if (explorer && typeof explorer.getApexDriveTelemetry === 'function') {
     const at = explorer.getApexDriveTelemetry();
@@ -1297,30 +1314,66 @@ function syncResolutionUi() {
   }
 }
 
+function syncPartnerMiniHud(sumOverride = null, remoteOverride = null) {
+  if (!partnerHudPill) return;
+  const hide = mapVisible || isPlayerDead || Boolean(explorer?.devLiteMode);
+  partnerHudPill.classList.toggle('hidden', hide);
+  if (hide) return;
+  const sum = sumOverride || (explorer?.getPartnerApexSummary ? explorer.getPartnerApexSummary() : null);
+  if (!sum) return;
+  const rem = remoteOverride || (explorer?.getRemoteAiBridgeStatus ? explorer.getRemoteAiBridgeStatus() : null);
+  const g52jOn = Boolean(rem && rem.partnerOffloadActive);
+  if (partnerHudName) partnerHudName.textContent = `✨ ${sum.nameJp || 'アイラ・OMEGA'}`;
+  if (partnerHudTier) {
+    if (g52jOn) {
+      const lbl = rem?.remoteNodeInfo?.partnerLabel || 'OMEGA';
+      partnerHudTier.textContent = `g52j ${lbl} ${rem.rttMs ?? 0}ms`;
+    } else if (sum.meta?.loaded) {
+      const p = sum.meta.totalParams || 0;
+      const pTxt = p >= 5e8 ? `${(p / 1e9).toFixed(2)}B` : `${(p / 1e6).toFixed(0)}M`;
+      partnerHudTier.textContent = `${sum.meta.tier || 'MoE'} ${pTxt}`;
+    } else {
+      partnerHudTier.textContent = `唯一の相棒 ♥${sum.trust ?? 80}%`;
+    }
+  }
+  if (partnerHudState) {
+    const expTxt = (g52jOn || sum.meta?.loaded) && Array.isArray(sum.activeExperts) && sum.activeExperts.length >= 2
+      ? ` [E#${sum.activeExperts[0]}+${sum.activeExperts[1]}]`
+      : '';
+    partnerHudState.textContent = `${sum.stateJp || '🤝 同行サポート中'}${expTxt}`;
+  }
+  if (partnerHudSpeech && sum.speechJp) {
+    partnerHudSpeech.textContent = `「${sum.speechJp}」`;
+  }
+}
+
 function syncPartnerAiUi() {
   if (!explorer || typeof explorer.getPartnerApexSummary !== 'function') return;
   const sum = explorer.getPartnerApexSummary();
   const meta = sum?.meta;
   if (!meta) return;
-  const g52jOn = Boolean(explorer.getRemoteAiBridgeStatus?.()?.partnerOffloadActive);
+  const rem = explorer.getRemoteAiBridgeStatus ? explorer.getRemoteAiBridgeStatus() : null;
+  const g52jOn = Boolean(rem && rem.partnerOffloadActive);
   if (partnerAiMetaEl) {
     if (g52jOn) {
-      partnerAiMetaEl.textContent = `📱 g52jオフロード稼働中 ・ ${sum.stateJp || '同行'}`;
+      partnerAiMetaEl.textContent = `📱 g52j専用稼働: ${rem?.remoteNodeInfo?.partnerLabel || 'OMEGA'} ・ ${sum.stateJp || '同行'}`;
     } else if (meta.loaded) {
-      const totM = ((meta.totalParams || 0) / 1e6).toFixed(1);
+      const p = meta.totalParams || 0;
+      const totStr = p >= 5e8 ? `${(p / 1e9).toFixed(2)}B` : `${(p / 1e6).toFixed(1)}M`;
       const actM = ((meta.activeParams || 0) / 1e6).toFixed(1);
-      partnerAiMetaEl.textContent = `${meta.tier || 'MoE'} (${totM}M総/${actM}M活性 ・ ${meta.inferMs || 0}ms/step Core#2)`;
+      partnerAiMetaEl.textContent = `${meta.tier || 'MoE'} (${totStr}総/${actM}M活性 ・ ${meta.inferMs || 0}ms Core#2)`;
     } else {
-      partnerAiMetaEl.textContent = `内蔵軽量モデル（${sum.stateJp || '同行'}）— .aether読込で20M〜200M解放`;
+      partnerAiMetaEl.textContent = `内蔵軽量モデル（${sum.stateJp || '同行'}）— g52jで1.5B〜2.3B全振り`;
     }
   }
   if (partnerAiBadgeEl) {
-    partnerAiBadgeEl.textContent = g52jOn ? 'g52j MoE' : (meta.loaded ? (meta.tier || 'MoE') : 'MoE READY');
+    partnerAiBadgeEl.textContent = g52jOn ? 'g52j OMEGA' : (meta.loaded ? (meta.tier || 'MoE') : 'OMEGA READY');
     partnerAiBadgeEl.classList.toggle('custom', Boolean(meta.loaded || g52jOn));
   }
   if (btnPartnerAiReset) {
     btnPartnerAiReset.classList.toggle('hidden', !meta.loaded);
   }
+  syncPartnerMiniHud(sum, rem);
 }
 
 function syncG52jUi(statusOverride = null) {
@@ -1346,6 +1399,26 @@ function syncG52jUi(statusOverride = null) {
   }
 }
 
+function syncRenoUi(statusOverride = null) {
+  const st = statusOverride || (explorer?.getRenoLegionStatus ? explorer.getRenoLegionStatus() : null);
+  const on = Boolean(st && st.connected);
+  if (renoMetaEl) {
+    if (on) {
+      const info = st.nodeInfo || {};
+      renoMetaEl.textContent = `🟢 接続中 (+${st.activeCitizens || 300}体・${info.modelLabel || 'エリート300'}・RTT ${st.rttMs ?? 0}ms)`;
+    } else {
+      renoMetaEl.textContent = '未接続 — Reno5 Aでさらに+300人(50M〜200M MoE)を同時追加';
+    }
+  }
+  if (renoBadgeEl) {
+    renoBadgeEl.textContent = on ? `+${st.activeCitizens || 300}体 ONLINE` : 'OFFLINE';
+    renoBadgeEl.classList.toggle('custom', on);
+  }
+  if (btnRenoDisconnect) {
+    btnRenoDisconnect.classList.toggle('hidden', !on);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncResolutionUi();
@@ -1355,6 +1428,7 @@ function syncAllSettingsUi() {
   syncWildAiUi();
   syncPartnerAiUi();
   syncG52jUi();
+  syncRenoUi();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
@@ -1935,6 +2009,50 @@ if (btnG52jDisconnect) {
   });
 }
 
+if (btnRenoOffer) {
+  btnRenoOffer.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.createRenoOfferCode !== 'function') return;
+    try {
+      showStatusToast('OPPO Reno5 A 用 Offerコードを生成中...', 'info');
+      const code = await explorer.createRenoOfferCode();
+      if (inputRenoCode) {
+        inputRenoCode.value = code;
+        inputRenoCode.focus();
+        inputRenoCode.select();
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { await navigator.clipboard.writeText(code); } catch { /* ignore */ }
+      }
+      showStatusToast('①Reno5 A用Offerを発行＆コピーしました！Reno画面(./reno-legion.html)へ貼ってください', 'ok');
+    } catch (err) {
+      showStatusToast(`Reno Offer生成エラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+if (btnRenoConnect) {
+  btnRenoConnect.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.applyRenoAnswerCode !== 'function') return;
+    const raw = (inputRenoCode?.value || '').trim();
+    if (!raw) {
+      showStatusToast('OPPO Reno5 A で生成されたAnswerコードを貼り付けてください', 'warn');
+      return;
+    }
+    try {
+      await explorer.applyRenoAnswerCode(raw);
+      syncRenoUi();
+    } catch (err) {
+      showStatusToast(`Reno5 A接続エラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+if (btnRenoDisconnect) {
+  btnRenoDisconnect.addEventListener('click', () => {
+    if (!explorer || typeof explorer.disconnectRenoLegion !== 'function') return;
+    explorer.disconnectRenoLegion();
+    syncRenoUi();
+  });
+}
+
 if (btnDriveJetPerm) {
   btnDriveJetPerm.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2372,12 +2490,16 @@ async function bootExplorer() {
         syncG52jUi(st);
         syncPartnerAiUi();
       },
+      onRenoLegionStatusChange: (st) => {
+        syncRenoUi(st);
+      },
       onPartnerSpeech: (lineJp) => {
         if (lineJp) showStatusToast(`✨ アイラ: 「${lineJp}」`, 'info');
       },
       onTelemetry: (t) => {
         if (perfVisible) renderTelemetry(t);
         syncNpcSocialHud();
+        syncPartnerMiniHud(t?.partner, t?.remoteAi);
       },
     });
   } catch (err) {
@@ -2787,7 +2909,11 @@ function renderCommHub() {
       chips.push(`✨ 相棒アイラ(${tierTxt}): ${pt.commandJp}・信頼${pt.trust}%`);
     }
     if (ra && ra.connected) {
-      chips.push(`📱 g52j AI計算ノード稼働中 (RTT ${ra.rttMs}ms)`);
+      chips.push(`📱 g52j OMEGA相棒ノード稼働中 (RTT ${ra.rttMs}ms)`);
+    }
+    const rl = data.renoLegion || null;
+    if (rl && rl.connected) {
+      chips.push(`⚡ OPPO Reno5 A 追加+${rl.activeCitizens || 300}体 (${rl.nodeInfo?.modelLabel || 'エリート300'}・RTT ${rl.rttMs}ms)`);
     }
     if (st.omni74) {
       const o74 = st.omni74;
