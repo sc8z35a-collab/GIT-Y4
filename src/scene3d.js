@@ -6067,7 +6067,7 @@ export class FirstPersonHouseExplorer {
     this._syncPocoZeroAiState();
     this._notifyStatus(
       this.pocoZeroAiMode
-        ? '⚡ POCO完全ゼロAIモード ON（NPC・動物・乗物AIをすべて4台Colabへ完全オフロード）'
+        ? '⚡ POCO完全ゼロAIモード ON（NPC・動物・乗物・大型LLMをすべて5台Colabへ完全オフロード）'
         : '📱 ローカルAIモード ON（端末単体でNPC・動物・乗物AIを実行）',
       'ok',
     );

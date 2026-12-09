@@ -1015,7 +1015,7 @@ function renderTelemetry(t) {
     makeTelemetrySpan('T', triK),
   );
   if (t.cluster4) {
-    frag.append(makeTelemetrySpan('4CPU ', `${t.cluster4.onlineCount ?? 0}/4`));
+    frag.append(makeTelemetrySpan('5CPU ', `${t.cluster4.onlineCount ?? 0}/5`));
   }
   if (t.remoteAi && t.remoteAi.connected) {
     const tag = t.remoteAi.transportKind === 'ws' ? 'CPU1 ' : 'g52j ';
@@ -1375,12 +1375,13 @@ function syncPartnerMiniHud(sumOverride = null, remoteOverride = null) {
     if (isCpu1) {
       const lbl = rem?.remoteNodeInfo?.partnerLabel || '24B';
       const llm = rem?.remoteNodeInfo?.llmActive ? '+LLM' : '';
-      partnerHudTier.textContent = `CPU#1 ${lbl}${llm} ${rem.rttMs ?? 0}ms`;
+      const tr = rem?.remoteNodeInfo?.trainedLoaded ? '🎓' : '';
+      partnerHudTier.textContent = `${tr}CPU#1 ${lbl}${llm} ${rem.rttMs ?? 0}ms`;
     } else if (remOn) {
       const lbl = rem?.remoteNodeInfo?.partnerLabel || 'OMEGA';
       partnerHudTier.textContent = `g52j ${lbl} ${rem.rttMs ?? 0}ms`;
     } else if (sum.cloudZeroAiMode) {
-      partnerHudTier.textContent = '4CPU Zero-AI';
+      partnerHudTier.textContent = '5CPU Zero-AI';
     } else if (sum.meta?.loaded) {
       const p = sum.meta.totalParams || 0;
       const pTxt = p >= 5e8 ? `${(p / 1e9).toFixed(2)}B` : `${(p / 1e6).toFixed(0)}M`;
@@ -1446,7 +1447,7 @@ function syncG52jUi(statusOverride = null) {
       if (info.crowdLoaded) parts.push(`群衆1M(${info.workers || info.crowdWorkers || 1}コア)`);
       g52jMetaEl.textContent = `🟢 接続中 (RTT ${st.rttMs ?? 0}ms) ${parts.length ? '・ ' + parts.join(' + ') : '・ モデル待機中'}`;
     } else {
-      g52jMetaEl.textContent = '未接続 — 任意LANノード（4台Colab体制なら不要）';
+      g52jMetaEl.textContent = '未接続 — 任意LANノード（5台Colab体制なら不要）';
     }
   }
   if (g52jBadgeEl) {
@@ -1466,7 +1467,7 @@ function syncRenoUi(statusOverride = null) {
       const info = st.nodeInfo || {};
       renoMetaEl.textContent = `🟢 接続中 (+${st.activeCitizens || 300}体・${info.modelLabel || 'エリート300'}・RTT ${st.rttMs ?? 0}ms)`;
     } else {
-      renoMetaEl.textContent = '未接続 — 任意LANノード（4台Colab体制なら不要）';
+      renoMetaEl.textContent = '未接続 — 任意LANノード（5台Colab体制なら不要）';
     }
   }
   if (renoBadgeEl) {
@@ -1482,18 +1483,19 @@ function syncColabCpu1Ui(statusOverride = null) {
   const st = statusOverride || (explorer?.getRemoteAiBridgeStatus ? explorer.getRemoteAiBridgeStatus() : null);
   const on = Boolean(st && st.connected && st.transportKind === 'ws');
   if (inputColabCpu1Url && !inputColabCpu1Url.value && st?.wsUrl) inputColabCpu1Url.value = st.wsUrl;
+  const info = st?.remoteNodeInfo || {};
+  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
   if (colabCpu1MetaEl) {
     if (on) {
-      const info = st.remoteNodeInfo || {};
       const llmTxt = info.llmActive ? ` + ${info.llmName || 'Qwen2.5'}` : '';
       const avx = info.avx512 ? ' AVX-512' : '';
-      colabCpu1MetaEl.textContent = `🟢 稼働中 (${info.partnerLabel || 'GOD-24B'}${llmTxt}・${info.ramGb || 51}GB${avx} / RTT ${st.rttMs ?? 0}ms)`;
+      colabCpu1MetaEl.textContent = `🟢 稼働中 (${info.partnerLabel || 'GOD-24B'}${llmTxt}${trTag}・${info.ramGb || 51}GB${avx} / RTT ${st.rttMs ?? 0}ms)`;
     } else {
       colabCpu1MetaEl.textContent = '未接続 — 51GB全振り唯一の相棒(24B MoE)＋Qwen2.5日本語会話';
     }
   }
   if (colabCpu1BadgeEl) {
-    colabCpu1BadgeEl.textContent = on ? `GOD ${st.rttMs ?? 0}ms` : 'OFFLINE';
+    colabCpu1BadgeEl.textContent = on ? `${info.trainedLoaded ? '🎓' : ''}GOD ${st.rttMs ?? 0}ms` : 'OFFLINE';
     colabCpu1BadgeEl.classList.toggle('custom', on);
   }
   if (btnColabCpu1Disconnect) btnColabCpu1Disconnect.classList.toggle('hidden', !on);
@@ -1505,11 +1507,12 @@ function syncColabCpuUi(statusOverride = null) {
   if (inputColabCpuUrl && !inputColabCpuUrl.value && st?.url) {
     inputColabCpuUrl.value = st.url;
   }
+  const info = st?.nodeInfo || {};
+  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
   if (colabCpuMetaEl) {
     if (on) {
-      const info = st.nodeInfo || {};
       const llmTxt = info.llmActive ? ` + ${info.llmName || 'LLM'}` : '';
-      colabCpuMetaEl.textContent = `🟢 稼働中 (${st.activeCitizens || 1200}人・${info.modelTier || 'OVERMIND-24B'}${llmTxt}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
+      colabCpuMetaEl.textContent = `🟢 稼働中 (${st.activeCitizens || 1200}人・${info.modelTier || 'OVERMIND-24B'}${llmTxt}${trTag}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
     } else if (st && st.connecting) {
       colabCpuMetaEl.textContent = '接続中... CPU #2 へハンドシェイク中';
     } else {
@@ -1517,7 +1520,7 @@ function syncColabCpuUi(statusOverride = null) {
     }
   }
   if (colabCpuBadgeEl) {
-    colabCpuBadgeEl.textContent = on ? `${st.activeCitizens || 1200}人 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpuBadgeEl.textContent = on ? `${info.trainedLoaded ? '🎓' : ''}${st.activeCitizens || 1200}人 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
     colabCpuBadgeEl.classList.toggle('custom', on);
   }
   if (btnColabCpuDisconnect) {
@@ -1529,10 +1532,11 @@ function syncColabCpu3Ui(statusOverride = null) {
   const st = statusOverride || (explorer?.getColabWildlifeStatus ? explorer.getColabWildlifeStatus() : null);
   const on = Boolean(st && st.connected);
   if (inputColabCpu3Url && !inputColabCpu3Url.value && st?.url) inputColabCpu3Url.value = st.url;
+  const info = st?.nodeInfo || {};
+  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
   if (colabCpu3MetaEl) {
     if (on) {
-      const info = st.nodeInfo || {};
-      colabCpu3MetaEl.textContent = `🟢 稼働中 (${st.activeAnimals || 5000}体・${info.herdCount || 200}群・${info.modelTier || 'ECO-24B'}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
+      colabCpu3MetaEl.textContent = `🟢 稼働中 (${st.activeAnimals || 5000}体・${info.herdCount || 200}群・${info.modelTier || 'ECO-24B'}${trTag}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
     } else if (st && st.connecting) {
       colabCpu3MetaEl.textContent = '接続中... CPU #3 へハンドシェイク中';
     } else {
@@ -1540,7 +1544,7 @@ function syncColabCpu3Ui(statusOverride = null) {
     }
   }
   if (colabCpu3BadgeEl) {
-    colabCpu3BadgeEl.textContent = on ? `${st.activeAnimals || 5000}体 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpu3BadgeEl.textContent = on ? `${info.trainedLoaded ? '🎓' : ''}${st.activeAnimals || 5000}体 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
     colabCpu3BadgeEl.classList.toggle('custom', on);
   }
   if (btnColabCpu3Disconnect) btnColabCpu3Disconnect.classList.toggle('hidden', !on);
@@ -1550,10 +1554,11 @@ function syncColabCpu4Ui(statusOverride = null) {
   const st = statusOverride || (explorer?.getColabVehiclesStatus ? explorer.getColabVehiclesStatus() : null);
   const on = Boolean(st && st.connected);
   if (inputColabCpu4Url && !inputColabCpu4Url.value && st?.url) inputColabCpu4Url.value = st.url;
+  const info = st?.nodeInfo || {};
+  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
   if (colabCpu4MetaEl) {
     if (on) {
-      const info = st.nodeInfo || {};
-      colabCpu4MetaEl.textContent = `🟢 稼働中 (${st.activeVehicles || 0}車+${st.activeAirships || 0}武装船・${info.modelTier || 'AERO-24B'}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
+      colabCpu4MetaEl.textContent = `🟢 稼働中 (${st.activeVehicles || 0}車+${st.activeAirships || 0}武装船・${info.modelTier || 'AERO-24B'}${trTag}・${info.ramGb || 51}GB / RTT ${st.rttMs ?? 0}ms)`;
     } else if (st && st.connecting) {
       colabCpu4MetaEl.textContent = '接続中... CPU #4 へハンドシェイク中';
     } else {
@@ -1561,7 +1566,7 @@ function syncColabCpu4Ui(statusOverride = null) {
     }
   }
   if (colabCpu4BadgeEl) {
-    colabCpu4BadgeEl.textContent = on ? `${(st.activeVehicles || 0) + (st.activeAirships || 0)}機 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpu4BadgeEl.textContent = on ? `${info.trainedLoaded ? '🎓' : ''}${(st.activeVehicles || 0) + (st.activeAirships || 0)}機 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
     colabCpu4BadgeEl.classList.toggle('custom', on);
   }
   if (btnColabCpu4Disconnect) btnColabCpu4Disconnect.classList.toggle('hidden', !on);
@@ -1571,10 +1576,11 @@ function syncColabCpu5Ui(statusOverride = null) {
   const st = statusOverride || (explorer?.getColabLlmBrainStatus ? explorer.getColabLlmBrainStatus() : null);
   const on = Boolean(st && st.connected);
   if (inputColabCpu5Url && !inputColabCpu5Url.value && st?.url) inputColabCpu5Url.value = st.url;
+  const info = st?.nodeInfo || {};
+  const trTag = info.trainedLoaded ? ' 🎓TPU学習済' : '';
   if (colabCpu5MetaEl) {
     if (on) {
-      const info = st.nodeInfo || {};
-      colabCpu5MetaEl.textContent = `🟢 稼働中 (${info.llmName || 'Qwen2.5-14B/32B'}・${info.ramGb || 51}GB独占 / 応答${st.totalReplies || 0}回 / RTT ${st.rttMs ?? 0}ms)`;
+      colabCpu5MetaEl.textContent = `🟢 稼働中 (${info.llmName || 'Qwen2.5-14B/32B'}${trTag}・${info.ramGb || 51}GB独占 / 応答${st.totalReplies || 0}回 / RTT ${st.rttMs ?? 0}ms)`;
     } else if (st && st.connecting) {
       colabCpu5MetaEl.textContent = '接続中... CPU #5 (14B/32B 大型LLM) へハンドシェイク中';
     } else {
@@ -1582,7 +1588,7 @@ function syncColabCpu5Ui(statusOverride = null) {
     }
   }
   if (colabCpu5BadgeEl) {
-    colabCpu5BadgeEl.textContent = on ? '14B/32B LLM' : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpu5BadgeEl.textContent = on ? `${info.trainedLoaded ? '🎓' : ''}14B/32B LLM` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
     colabCpu5BadgeEl.classList.toggle('custom', on);
   }
   if (btnColabCpu5Disconnect) btnColabCpu5Disconnect.classList.toggle('hidden', !on);

@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-Du1uS0c1.js"></script>
+  <script type="module" crossorigin src="./assets/dev-vb3RUttg.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
   <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
@@ -71,10 +71,10 @@
     <aside id="partner-hud-pill" aria-label="唯一のメイン相棒" style="position:fixed;left:10px;top:10px;z-index:22;max-width:265px;background:rgba(8,12,24,0.74);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(192,132,252,0.42);border-radius:12px;padding:6px 9px;color:#f1f5f9;font-size:11px;line-height:1.35;pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
         <strong id="partner-hud-name" style="color:#e879f9;font-size:11.5px;white-space:nowrap;">✨ アイラ・GOD</strong>
-        <span id="partner-hud-tier" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(126,34,206,0.55);color:#f5d0fe;font-weight:700;white-space:nowrap;">4CPU Zero-AI</span>
+        <span id="partner-hud-tier" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(126,34,206,0.55);color:#f5d0fe;font-weight:700;white-space:nowrap;">5CPU Zero-AI</span>
       </div>
       <div id="partner-hud-state" style="color:#cbd5e1;font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">☁️ CPU#1 接続待機中</div>
-      <div id="partner-hud-speech" style="color:#fde68a;font-size:10px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">「設定から4台のColab CPUを繋いでね！本物の日本語LLMで話すよ！」</div>
+      <div id="partner-hud-speech" style="color:#fde68a;font-size:10px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">「設定から5台のColab CPUを繋いでね！本物の日本語LLMで話すよ！」</div>
       <div style="display:flex;gap:4px;margin-top:5px;">
         <button class="partner-cmd-btn" data-pcmd="FOLLOW" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🤝同行</button>
         <button class="partner-cmd-btn" data-pcmd="SCOUT" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">🧭偵察</button>
@@ -346,18 +346,21 @@
         <div class="setting-ai-box" style="border:1px solid rgba(245,158,11,0.45);background:rgba(28,18,6,0.42);">
           <div class="setting-label-row">
             <div class="setting-title-col">
-              <span>⚡ 4台 Colab Pro High-RAM CPU (51GB×4 = 204GB)</span>
-              <small id="cluster4-meta">POCO AI処理 0.00ms（NPC・動物・乗物を4台へ100%完全分担）</small>
+              <span>⚡ 5台 Colab Pro High-RAM CPU (51GB×5 = 255GB)</span>
+              <small id="cluster4-meta">POCO AI処理 0.00ms（NPC・動物・乗物・大型LLMを5台へ100%完全分担）</small>
             </div>
-            <span id="cluster4-badge" class="ai-badge">0/4 CLOUD</span>
+            <span id="cluster4-badge" class="ai-badge">0/5 CLOUD</span>
           </div>
           <label class="setting-toggle" style="margin:6px 0 8px;">
             <span>POCO完全ゼロAIモード (NPC・動物・乗物AI全オフ)</span>
             <input id="toggle-poco-zero-ai" type="checkbox" checked />
           </label>
           <div class="setting-ai-btns">
-            <button id="btn-colab-all-connect" class="setting-action-btn setting-action-accent" type="button">⚡ 4台一括接続</button>
+            <button id="btn-colab-all-connect" class="setting-action-btn setting-action-accent" type="button">⚡ 5台一括接続</button>
             <button id="btn-colab-all-disconnect" class="setting-action-btn setting-action-danger" type="button">全切断</button>
+          </div>
+          <div class="setting-ai-btns" style="margin-top:6px;">
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_TPU_v6e_GOD_CLUSTER_MASTER_TRAINER.ipynb" target="_blank" rel="noopener noreferrer">🚀 TPU v6e-1 全5台学習</a>
           </div>
         </div>
 
