@@ -1206,15 +1206,16 @@ function syncNpcAiUi() {
     const stepsTxt = steps >= 1e9
       ? ` • ${(steps / 1e9).toFixed(2)}B`
       : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M` : '');
+    const o74Txt = cStats?.omni74 ? `/OMNI ${cStats.omni74.activeItemsCount}/74` : '';
     const crowdTxt = cStats
-      ? ` ｜ 300体(交易${cStats.totalTrades}/結社${cStats.activeCommunities})`
+      ? ` ｜ 300体(交易${cStats.totalTrades}/結社${cStats.activeCommunities}${o74Txt})`
       : '';
-    const mindTag = cStats?.mindMeta?.isCustom ? '+MIND-AI' : '';
+    const mindTag = cStats?.mindMeta?.isCustom ? '+MIND-v4' : '';
     npcAiMetaEl.textContent = `${meta.labelJp || 'BIO-WALKER'}${stepsTxt}${mindTag}${crowdTxt}`;
   }
   const hasAnyCustom = Boolean(meta.isCustom || cStats?.mindMeta?.isCustom);
   if (npcAiBadgeEl) {
-    npcAiBadgeEl.textContent = hasAnyCustom ? 'TPU/G4-RL' : '300 NPC';
+    npcAiBadgeEl.textContent = hasAnyCustom ? 'TPU/G4-RL' : '300 OMNI-74';
     npcAiBadgeEl.classList.toggle('custom', hasAnyCustom);
   }
   if (btnNpcAiReset) {
@@ -2573,6 +2574,16 @@ function renderCommHub() {
       `🗣️ 噂拡散 ${st.totalRumorsShared || 0}件`,
       `👁️ 行動記憶 ${st.totalMemoriesRecorded || 0}件`,
     ];
+    if (st.omni74) {
+      const o74 = st.omni74;
+      chips.push(
+        `🧠 OMNI-74 稼働 ${o74.activeItemsCount}/74種`,
+        `🔥 焚き火 ${o74.campfiresActive}`,
+        `⛺ テント/露店 ${o74.stallsAndTents}`,
+        `🚧 バリケード ${o74.barricadesActive}`,
+        `🚗 運転学習: ${o74.playerDriveStyleJp || '標準ドライブ'}`,
+      );
+    }
     if (wl) {
       chips.push(
         `🐾 野生動物 ${wl.aliveAnimals}/${wl.totalAnimals}体`,
@@ -2704,7 +2715,8 @@ function syncNpcSocialHud() {
   if (npcCardCrepEl) npcCardCrepEl.textContent = `界隈 ${info.circleRep >= 0 ? '+' : ''}${info.circleRep}`;
   if (npcCardStateEl) {
     const cabinTag = info.cabinCount > 0 ? ` ｜ 同乗${info.cabinCount}人` : '';
-    npcCardStateEl.textContent = `${info.stateJp} ・ 運転癖: ${info.quirkJp}${cabinTag}`;
+    const skillTag = info.skillsJp ? ` ｜ ${info.skillsJp}` : '';
+    npcCardStateEl.textContent = `${info.stateJp} ・ 運転癖: ${info.quirkJp}${cabinTag}${skillTag}`;
   }
   paintNeedBar(npcBarThirst, info.thirst);
   paintNeedBar(npcBarHunger, info.hunger);
@@ -2712,8 +2724,9 @@ function syncNpcSocialHud() {
   paintNeedBar(npcBarFatigue, info.fatigue);
   paintNeedBar(npcBarStress, info.stress);
   if (npcCardQuoteEl) {
-    if (info.lastReactionJp) {
-      npcCardQuoteEl.textContent = info.lastReactionJp;
+    const quote = info.lastReactionJp || info.speechJp || '';
+    if (quote) {
+      npcCardQuoteEl.textContent = quote;
       npcCardQuoteEl.classList.remove('hidden');
     } else {
       npcCardQuoteEl.classList.add('hidden');

@@ -10419,6 +10419,7 @@ export class FirstPersonHouseExplorer {
           }
         }
 
+        nctx.wildlife = this.wildlife2500 || null;
         this.npcSystem.update(dt, elapsed, nctx);
         if (this.crowd300) {
           this.crowd300.update(dt, elapsed, nctx);
@@ -11454,6 +11455,7 @@ export class FirstPersonHouseExplorer {
           crowdDots: this.crowd300 ? this.crowd300.getMapDots() : null,
           venues: this.crowd300 ? this.crowd300.getMapVenues() : null,
           communities: this.crowd300 ? this.crowd300.communities : null,
+          omni74Map: this.crowd300 ? this.crowd300.getOmni74MapOverlay() : null,
           wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
           nullFire: this.getNullFireState(),
         };

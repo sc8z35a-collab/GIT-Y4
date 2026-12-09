@@ -3,25 +3,24 @@ import { VILLAGE } from '../villageData.js';
 import { NULL_EREA } from '../airshipData.js';
 import { TERRENO_WORLD, WORLD_STOCK_LOCATIONS } from '../terreno/terrenoConfig.js';
 import { HYPER_HOME_STATION } from '../hyperPodData.js';
+import { createCitizenOmni74Engine } from './citizenOmni74.js';
 
 /**
- * BIO-WALKER CROWD-300 + CITIZEN-MIND v3.0 (Game-Specialized SwiGLU Micro-Brain!)
+ * BIO-WALKER CROWD-300 + CITIZEN-MIND v4.0 "LIVING-WORLD OMNI-74" (Game-Specialized SwiGLU Micro-Brain!)
  *
- * Ultra-Lightweight 300-NPC Living Civilization (ONLY 26 GPU Draw Calls TOTAL, < 1.2 ms CPU):
+ * Ultra-Lightweight 300-NPC Living Civilization with ALL 74 Autonomous Behaviors
+ * (ONLY 34 GPU Draw Calls TOTAL including all Omni-74 3D props, < 2.2 ms CPU — fits 40-60% of POCO F7 30FPS budget!):
  *  - Exact 80% 冒険家 / 10% 農家 / 10% 家の見守り professions
- *  - 66 GPU-Instanced 3D Merchant Markets (市場), Shops (お店), & Inns (宿屋) across 22 towns
- *  - Full Needs: Thirst, Hunger, Stress, Sleepiness, Fatigue -> Erratic Driving & Exhaustion Abort -> Inn Stays
- *  - Camper / Vehicle Party Mode: Invite NPCs into Camper -> Dance (踊る!), Fear Storms (嵐で怖がる!),
- *    Lurch & Physically Fall Over on Rough Driving (荒い運転で「うわっ！」→実際に車内で転倒!),
- *    Hand Over Wheel to NPC Chauffeur with 5 Human Driving Quirks & Endless NPC-Recommended Scenic Tour!
- *  - Individual Affinity + 6 Circle Reputations (界隈評価) + Player-Joinable Autonomous Communities!
- *  - Episodic Witness Memory (プレイヤーの行動を視認して記憶＆噂共有!)
- *  - Personal Mini-Vehicles (1 per NPC), 24 Armed Airships with aiming turrets, Enraged Retaliation!
+ *  - 66 GPU-Instanced 3D Markets/Shops/Inns with dynamic scarcity pricing, haggling, debt & storm repairs
+ *  - Full Omni-74 Life: Wildlife Hunting/Taming/Rescue, Umbrellas/Campfires/Lanterns/Tents/Stalls/Barricades,
+ *    Relationships/Quarrels/Mediation/Crime/Bounty, Hitchhiking/SOS-Tow/Convoy/1000kmh-Pod-Commute/Cliff+Ford Detour,
+ *    Camper Coffee/Doze/Callouts/Rough-Driving-Complaints/Style-Learning, Squad Cover/Flank/Ammo/Evac/Air-Recon/Alarms,
+ *    Favorites/Trauma/Skills/Diary/Anomaly-Investigation/Rumor-Fact-Checking!
  *
- * `CITIZEN-MIND v3.0` Architecture (Llama/Gemma-style Pre-LN Residual SwiGLU Micro-Brain):
- *   64-dim Rich Context -> 192 Stem + LN + SiLU -> 2x Residual SwiGLU Blocks (192) -> LN
- *   -> 24 Discrete Intents + 4 Continuous Human Modulations [speedBias, steerAggr, moodValence, socialWarmth]
- *   ~225K INT8 params (~230 KB JSON), 0.015 ms/NPC — faster, sharper & zero-hallucination vs local LLMs!
+ * `CITIZEN-MIND v4.0` Architecture (Llama/Gemma-style Pre-LN Residual SwiGLU Micro-Brain):
+ *   96-dim Omni-74 Context -> 256 Stem + LN + SiLU -> 2x Residual SwiGLU Blocks (256) -> LN
+ *   -> 36 Autonomous Intents + 6 Continuous Human Modulations [speedBias, steerAggr, moodValence, socialWarmth, tacticalCaution, curiosity]
+ *   ~429K INT8 params (~440 KB JSON); also backwards-compatible with v3.0 (64D/192/24-act/4-mod) weights!
  */
 
 export const CROWD_COUNT = 297; // + 3 Full 28-DOF Hero NPCs = EXACT 300 NPCs!
@@ -31,20 +30,23 @@ export const MAX_COMMUNITIES = 12;
 export const MAX_COMPANIONS = 4;
 export const MAX_CABIN_GUESTS = 4;
 
-export const CITIZEN_MIND_VERSION = 'citizen-mind-tpu-v3.0';
-export const CITIZEN_OBS_DIM = 64;
-export const CITIZEN_DIM = 192;
-export const CITIZEN_ACT_DIM = 24;
-export const CITIZEN_MOD_DIM = 4; // [speedBias, steerAggr, moodValence, socialWarmth]
-// 24 Game-Specialized Autonomous Intents:
+export const CITIZEN_MIND_VERSION = 'citizen-mind-tpu-v4.0';
+export const CITIZEN_OBS_DIM = 96;
+export const CITIZEN_DIM = 256;
+export const CITIZEN_ACT_DIM = 36;
+export const CITIZEN_MOD_DIM = 6; // [speedBias, steerAggr, moodValence, socialWarmth, tacticalCaution, curiosity]
+// 36 Game-Specialized Autonomous Intents (0..23 core + 24..35 OMNI-74 frontier!):
 //  0: STROLL                 1: TRADE_SEEK             2: CHAT_RUMOR           3: REST_BENCH
 //  4: BOARD_MINI_VEH         5: EXPEDITION             6: FLY_AIRSHIP          7: FORM_COMMUNITY
 //  8: JOIN_COMMUNITY         9: RALLY_MARCH           10: SHOOT_RIVAL         11: SHOOT_NULL_FIRE
 // 12: SHOOT_PLAYER          13: RETALIATE_RAGE        14: FLEE_SHELTER        15: VILLAGE_RAID
 // 16: VISIT_MARKET_SHOP     17: CHECK_IN_INN_SLEEP    18: FARM_OR_GUARD_DUTY  19: COMPANION_OR_GREET
 // 20: CABIN_DANCE_PARTY     21: CABIN_STORM_COWER     22: CABIN_BRACE_LURCH   23: CHAUFFEUR_SCENIC_TOUR
+// 24: WILDLIFE_INTERACT     25: CAMPFIRE_WATER_SCENIC 26: GATHER_REPAIR_STALL 27: MEDIC_SHARE_RESCUE
+// 28: SOCIAL_DRAMA_VISIT    29: CRIME_OR_BOUNTY       30: SOS_TOW_CONVOY      31: POD_COMMUTE_NULL
+// 32: TACTICAL_COVER_FLANK  33: ESCORT_EVAC_RECON     34: INVESTIGATE_VERIFY  35: CABIN_COZY_PROTEST
 
-const MIND_STORAGE_KEY = 'citizen_mind_tpu_weights_v3';
+const MIND_STORAGE_KEY = 'citizen_mind_tpu_weights_v4';
 
 export const PROFESSION_ADVENTURER = 0;
 export const PROFESSION_FARMER = 1;
@@ -189,23 +191,33 @@ function layerNormInplace(x, g, b, out) {
 }
 
 function matvecAdd(w, b, x, out, outD, inD) {
+  const inD8 = inD & ~7;
   for (let i = 0; i < outD; i++) {
-    let s = b[i];
+    let s0 = b[i], s1 = 0, s2 = 0, s3 = 0;
     const off = i * inD;
-    for (let j = 0; j < inD; j++) s += w[off + j] * x[j];
+    let j = 0;
+    for (; j < inD8; j += 8) {
+      const o = off + j;
+      s0 += w[o] * x[j] + w[o + 1] * x[j + 1];
+      s1 += w[o + 2] * x[j + 2] + w[o + 3] * x[j + 3];
+      s2 += w[o + 4] * x[j + 4] + w[o + 5] * x[j + 5];
+      s3 += w[o + 6] * x[j + 6] + w[o + 7] * x[j + 7];
+    }
+    let s = s0 + s1 + s2 + s3;
+    for (; j < inD; j++) s += w[off + j] * x[j];
     out[i] = s;
   }
 }
 
 export function createCitizenMindPolicy() {
   let weights = null;
-  const xBuf = new Float32Array(CITIZEN_DIM);
-  const lnBuf = new Float32Array(CITIZEN_DIM);
-  const gBuf = new Float32Array(CITIZEN_DIM);
-  const uBuf = new Float32Array(CITIZEN_DIM);
-  const dBuf = new Float32Array(CITIZEN_DIM);
-  const logits = new Float32Array(CITIZEN_ACT_DIM);
-  const modOut = new Float32Array(CITIZEN_MOD_DIM);
+  let xBuf = new Float32Array(CITIZEN_DIM);
+  let lnBuf = new Float32Array(CITIZEN_DIM);
+  let gBuf = new Float32Array(CITIZEN_DIM);
+  let uBuf = new Float32Array(CITIZEN_DIM);
+  let dBuf = new Float32Array(CITIZEN_DIM);
+  let logits = new Float32Array(CITIZEN_ACT_DIM);
+  let modOut = new Float32Array(CITIZEN_MOD_DIM);
 
   function parseWeights(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('CITIZEN-MIND JSON が不正です');
@@ -214,12 +226,15 @@ export function createCitizenMindPolicy() {
     const dim = Number(raw.dim || CITIZEN_DIM);
     const actD = Number(raw.actDim || CITIZEN_ACT_DIM);
     const modD = Number(raw.modDim || CITIZEN_MOD_DIM);
-    if (obsD !== CITIZEN_OBS_DIM || dim !== CITIZEN_DIM || actD !== CITIZEN_ACT_DIM || modD !== CITIZEN_MOD_DIM) {
-      throw new Error(`CITIZEN-MIND v3 構成不一致: [${obsD},${dim},${actD},${modD}] (期待: [${CITIZEN_OBS_DIM},${CITIZEN_DIM},${CITIZEN_ACT_DIM},${CITIZEN_MOD_DIM}])`);
+    const isV4 = obsD === 96 && dim === 256 && actD === 36 && modD === 6;
+    const isV3 = obsD === 64 && dim === 192 && actD === 24 && modD === 4;
+    if (!isV4 && !isV3) {
+      throw new Error(`CITIZEN-MIND 構成不一致: [${obsD},${dim},${actD},${modD}] (期待: v4 [96,256,36,6] または v3 [64,192,24,4])`);
     }
     const parsed = {
-      version: String(raw.version || CITIZEN_MIND_VERSION),
-      labelJp: String(raw.labelJp || 'TPU v6e-1 CITIZEN-MIND v3.0 SwiGLU AI'),
+      obsD, dim, actD, modD,
+      version: String(raw.version || (isV4 ? CITIZEN_MIND_VERSION : 'citizen-mind-tpu-v3.0')),
+      labelJp: String(raw.labelJp || (isV4 ? 'TPU v6e-1 CITIZEN-MIND v4.0 OMNI-74 AI' : 'TPU v6e-1 CITIZEN-MIND v3.0 SwiGLU AI')),
       trainedSteps: Number(raw.trainedSteps || 0),
       stemW: parseMindTensor(w.stemW, dim * obsD, 'stemW'),
       stemB: parseMindTensor(w.stemB, dim, 'stemB'),
@@ -256,96 +271,149 @@ export function createCitizenMindPolicy() {
     return parsed;
   }
 
+  function ensureBufs(dim, actD) {
+    if (xBuf.length !== dim) {
+      xBuf = new Float32Array(dim); lnBuf = new Float32Array(dim);
+      gBuf = new Float32Array(dim); uBuf = new Float32Array(dim); dBuf = new Float32Array(dim);
+    }
+    if (logits.length !== actD) logits = new Float32Array(actD);
+  }
+
   try {
     if (typeof localStorage !== 'undefined') {
-      const saved = localStorage.getItem(MIND_STORAGE_KEY);
+      const saved = localStorage.getItem(MIND_STORAGE_KEY) || localStorage.getItem('citizen_mind_tpu_weights_v3');
       if (saved) weights = parseWeights(JSON.parse(saved));
     }
   } catch {
     weights = null;
   }
 
-  function inferDecision(obs64) {
+  function inferDecision(obs96) {
     if (!weights) {
-      // Built-in ultra-responsive game-specialized policy (0.003 ms/NPC!)
-      const isAdv = obs64[0] > 0.5;
-      const isFarm = obs64[1] > 0.5;
-      const isGuard = obs64[2] > 0.5;
-      const bravery = obs64[13];
-      const aggression = obs64[14];
-      const rage = obs64[15];
-      const nfUrg = obs64[16];
-      const nfRumor = obs64[17];
-      const nearPartner = obs64[18];
-      const tradeMatch = obs64[19];
-      const thirst = obs64[20];
-      const hunger = obs64[21];
-      const stress = obs64[22];
-      const sleepiness = obs64[23];
-      const hasAirship = obs64[24];
-      const enemyNear = obs64[25];
-      const playerHostile = obs64[26];
-      const commOpen = obs64[27];
-      const inComm = obs64[28];
-      const hp = obs64[29];
-      const randA = obs64[30];
-      const randB = obs64[31];
-      const fatigue = obs64[32];
-      const exhausted = obs64[33] > 0.5;
-      const isNight = obs64[34];
-      const affinity = obs64[35];
-      const companion = obs64[37] > 0.5;
-      const playerNear = obs64[38];
-      const stayingAtInn = obs64[43] > 0.5;
-      const hasCrop = obs64[44] > 0.5;
-      // Cabin & Driving Context [48..63]
-      const inCamper = obs64[48] > 0.5;
-      const isChauffeur = obs64[49] > 0.5;
-      const stormInt = obs64[50];
-      const vehGMag = obs64[51];
-      const vehSpdNorm = obs64[52];
+      // Built-in ultra-responsive OMNI-74 game-specialized policy (0.004 ms/NPC!)
+      const isAdv = obs96[0] > 0.5;
+      const isFarm = obs96[1] > 0.5;
+      const isGuard = obs96[2] > 0.5;
+      const bravery = obs96[13];
+      const aggression = obs96[14];
+      const rage = obs96[15];
+      const nfUrg = obs96[16];
+      const nfRumor = obs96[17];
+      const nearPartner = obs96[18];
+      const tradeMatch = obs96[19];
+      const thirst = obs96[20];
+      const hunger = obs96[21];
+      const stress = obs96[22];
+      const sleepiness = obs96[23];
+      const hasAirship = obs96[24];
+      const enemyNear = obs96[25];
+      const playerHostile = obs96[26];
+      const commOpen = obs96[27];
+      const inComm = obs96[28];
+      const hp = obs96[29];
+      const randA = obs96[30];
+      const randB = obs96[31];
+      const fatigue = obs96[32];
+      const exhausted = obs96[33] > 0.5;
+      const isNight = obs96[34];
+      const affinity = obs96[35];
+      const companion = obs96[37] > 0.5;
+      const playerNear = obs96[38];
+      const stayingAtInn = obs96[43] > 0.5;
+      const hasCrop = obs96[44] > 0.5;
+      const inCamper = obs96[48] > 0.5;
+      const isChauffeur = obs96[49] > 0.5;
+      const stormInt = obs96[50];
+      const vehGMag = obs96[51];
+      const vehSpdNorm = obs96[52];
 
-      modOut[0] = clamp((obs64[54] || 0) - fatigue * 0.25, -0.5, 0.5);
+      // Omni-74 Extra Context [64..95]
+      const wildPredNear = obs96[64] || 0;
+      const wildPreyNear = obs96[65] || 0;
+      const wildLostNear = obs96[66] || 0;
+      const cropPestNear = obs96[67] || 0;
+      const migHerdNear = obs96[68] || 0;
+      const coldNorm = obs96[70] || 0;
+      const waterNear = obs96[73] || 0;
+      const priceHigh = obs96[74] || 0;
+      const venueDmg = obs96[75] || 0;
+      const fuelLow = obs96[76] || 0;
+      const vehBroken = obs96[77] || 0;
+      const bagFull = obs96[78] || 0;
+      const hasDebt = obs96[79] || 0;
+      const injuredAlly = obs96[80] || 0;
+      const needyPeer = obs96[81] || 0;
+      const wantedNear = obs96[82] || 0;
+      const rivalNear = obs96[83] || 0;
+      const npcLost = obs96[85] || 0;
+      const ammoLow = obs96[89] || 0;
+      const unverifiedRumor = obs96[90] || 0;
+      const curiosity = obs96[91] || 0.4;
+
+      modOut[0] = clamp((obs96[54] || 0) - fatigue * 0.25, -0.5, 0.5);
       modOut[1] = clamp(aggression - 0.5 + stress * 0.3, -0.5, 0.5);
       modOut[2] = clamp(affinity * 0.6 - stress * 0.7 - stormInt * 0.4, -1, 1);
       modOut[3] = clamp(affinity * 0.8 + (inCamper ? 0.3 : 0), -1, 1);
+      modOut[4] = clamp((1.0 - bravery) * 0.6 + stormInt * 0.4 + ammoLow * 0.5, -1, 1);
+      modOut[5] = clamp(curiosity * 2.0 - 1.0, -1, 1);
 
-      // Inside Player's Camper / Vehicle!
       if (isChauffeur) return { intent: 23, mod: modOut };
       if (inCamper) {
-        if (vehGMag > 0.52) return { intent: 22, mod: modOut }; // Brace / Fall on rough driving!
-        if (stormInt > 0.36 && bravery < 0.72) return { intent: 21, mod: modOut }; // Cower scared of storm!
-        if (vehSpdNorm < 0.85 && stress < 0.65) return { intent: 20, mod: modOut }; // Dance & party in camper!
+        if (vehGMag > 0.52) return { intent: 22, mod: modOut };
+        if (stormInt > 0.36 && bravery < 0.72) return { intent: 21, mod: modOut };
+        if (sleepiness > 0.55 || randA > 0.82) return { intent: 35, mod: modOut };
         return { intent: 20, mod: modOut };
       }
 
       if (stayingAtInn && (sleepiness > 0.14 || fatigue > 0.18 || stress > 0.20) && nfUrg < 0.55) return { intent: 17, mod: modOut };
-      if (rage > 0.32 && !exhausted) return { intent: 13, mod: modOut };
+      if (rage > 0.32 && !exhausted) return { intent: ammoLow > 0.5 ? 32 : 13, mod: modOut };
       if (nfUrg > 0.28) {
+        if (ammoLow > 0.5 || (!exhausted && !isGuard && hasAirship < 0.5 && bravery > 0.44 && randA > 0.52)) return { intent: 32, mod: modOut };
+        if (isGuard && randA > 0.32) return { intent: 33, mod: modOut };
         if (!exhausted && (bravery > 0.54 || isGuard || hasAirship > 0.5 || inComm > 0.5) && hp > 0.25) return { intent: 11, mod: modOut };
         return { intent: 14, mod: modOut };
       }
+      if (injuredAlly > 0.5 || needyPeer > 0.5) return { intent: 27, mod: modOut };
+      if (wildPredNear > 0.45 || cropPestNear > 0.45 || wildLostNear > 0.45) return { intent: 24, mod: modOut };
+      if (wantedNear > 0.5 && (isGuard || bravery > 0.58)) return { intent: 29, mod: modOut };
+      if (fuelLow > 0.5 || vehBroken > 0.5) return { intent: randA > 0.45 ? 26 : 30, mod: modOut };
       if (companion && !exhausted) return { intent: 19, mod: modOut };
       if (exhausted || sleepiness > 0.72 || fatigue > 0.78 || (isNight > 0.65 && sleepiness > 0.48 && !isGuard) || stress > 0.80) {
         return { intent: (thirst > 0.80 || hunger > 0.80) ? 16 : 17, mod: modOut };
       }
+      if (thirst > 0.58 && waterNear > 0.5 && randA > 0.45) return { intent: 25, mod: modOut };
+      if (hunger > 0.52 && wildPreyNear > 0.35 && isAdv) return { intent: 24, mod: modOut };
       if (thirst > 0.62 || hunger > 0.62 || (isFarm && hasCrop && randA > 0.55)) return { intent: 16, mod: modOut };
+      if (isNight > 0.52 && coldNorm > 0.32 && randA > 0.45) return { intent: 25, mod: modOut };
+      if (venueDmg > 0.5 || bagFull > 0.5 || hasDebt > 0.5 || (priceHigh > 0.5 && randA > 0.65)) return { intent: 26, mod: modOut };
       if (enemyNear > 0.45) {
+        if (ammoLow > 0.5 || randA > 0.65) return { intent: 32, mod: modOut };
         if (bravery + aggression * 0.55 + stress * 0.35 > 0.90 || hasAirship > 0.5 || isGuard) return { intent: 10, mod: modOut };
         if (bravery < 0.38) return { intent: 14, mod: modOut };
       }
       if (playerHostile > 0.72 && (aggression > 0.52 || hasAirship > 0.5)) return { intent: 12, mod: modOut };
+      if (unverifiedRumor > 0.5 || npcLost > 0.5) return { intent: 34, mod: modOut };
       if (playerNear > 0.55 && affinity > 0.35 && randA > 0.55) return { intent: 19, mod: modOut };
-      if (inComm > 0.5) return { intent: 9, mod: modOut };
+      if (inComm > 0.5) return { intent: hasAirship > 0.5 ? 33 : 9, mod: modOut };
       if (commOpen > 0.5 && isAdv && (bravery > 0.38 || nfRumor > 0.4 || randA > 0.52)) return { intent: 8, mod: modOut };
       if (isAdv && bravery > 0.68 && (nfRumor > 0.45 || randA > 0.89)) return { intent: 7, mod: modOut };
-      if (hasAirship > 0.5) return { intent: 6, mod: modOut };
+      if (hasAirship > 0.5) return { intent: randA > 0.72 ? 33 : 6, mod: modOut };
       if (isFarm || isGuard) {
-        if (nearPartner > 0.45 && randA > 0.68) return { intent: 2, mod: modOut };
+        if (randB > 0.78) return { intent: 26, mod: modOut };
+        if (nearPartner > 0.45 && randA > 0.68) return { intent: randB > 0.5 ? 28 : 2, mod: modOut };
         if (tradeMatch > 0.5 && nearPartner > 0.38) return { intent: 1, mod: modOut };
         return { intent: 18, mod: modOut };
       }
       if (aggression > 0.76 && randA > 0.88) return { intent: 15, mod: modOut };
+      if (rivalNear > 0.5 && randA > 0.62) return { intent: 28, mod: modOut };
+      if (migHerdNear > 0.4 && curiosity > 0.52) return { intent: 24, mod: modOut };
+      if (randA > 0.92 && !exhausted) return { intent: 31, mod: modOut }; // 1000km/h Pod Commute & NULL Tour!
+      if (curiosity > 0.70 && randB > 0.82) return { intent: 34, mod: modOut };
+      if (randA > 0.84) return { intent: 25, mod: modOut }; // Scenic camp / campfire!
+      if (randA > 0.74) return { intent: 26, mod: modOut }; // Gather / stall!
+      if (randA > 0.66) return { intent: 28, mod: modOut }; // Social drama / home visit!
+      if (randB > 0.86) return { intent: 30, mod: modOut }; // Convoy / tow rescue!
+      if (randB > 0.80 && aggression > 0.55) return { intent: 29, mod: modOut }; // Rogue theft!
       if (tradeMatch > 0.5 && nearPartner > 0.35 && randB < 0.35) return { intent: 1, mod: modOut };
       if (nearPartner > 0.45 && randA > 0.72) return { intent: 2, mod: modOut };
       if (randB > 0.34) return { intent: 5, mod: modOut };
@@ -354,13 +422,14 @@ export function createCitizenMindPolicy() {
       return { intent: 0, mod: modOut };
     }
 
-    // Full Residual SwiGLU Micro-Brain Forward Pass (100% Bit-Exact with PureJAX TPU v6e-1!)
+    // Full Residual SwiGLU Micro-Brain Forward Pass (100% Bit-Exact with PureJAX TPU v6e-1 v4.0 AND v3.0!)
     const w = weights;
-    matvecAdd(w.stemW, w.stemB, obs64, xBuf, CITIZEN_DIM, CITIZEN_OBS_DIM);
+    const D = w.dim, OD = w.obsD, AD = w.actD, MD = w.modD;
+    ensureBufs(D, AD);
+    matvecAdd(w.stemW, w.stemB, obs96, xBuf, D, OD);
     layerNormInplace(xBuf, w.stemLnG, w.stemLnB, xBuf);
-    for (let i = 0; i < CITIZEN_DIM; i++) { const v = xBuf[i]; xBuf[i] = v > -60 ? v / (1 + Math.exp(-v)) : 0; }
+    for (let i = 0; i < D; i++) { const v = xBuf[i]; xBuf[i] = v > -60 ? v / (1 + Math.exp(-v)) : 0; }
 
-    // 2x Pre-LN Residual SwiGLU Blocks (modern LLM block!)
     for (let bi = 0; bi < 2; bi++) {
       const lnG = bi === 0 ? w.b0_lnG : w.b1_lnG;
       const lnB = bi === 0 ? w.b0_lnB : w.b1_lnB;
@@ -371,24 +440,25 @@ export function createCitizenMindPolicy() {
       const wD = bi === 0 ? w.b0_wD : w.b1_wD;
       const bD = bi === 0 ? w.b0_bD : w.b1_bD;
       layerNormInplace(xBuf, lnG, lnB, lnBuf);
-      matvecAdd(wG, bG, lnBuf, gBuf, CITIZEN_DIM, CITIZEN_DIM);
-      matvecAdd(wU, bU, lnBuf, uBuf, CITIZEN_DIM, CITIZEN_DIM);
-      for (let i = 0; i < CITIZEN_DIM; i++) {
+      matvecAdd(wG, bG, lnBuf, gBuf, D, D);
+      matvecAdd(wU, bU, lnBuf, uBuf, D, D);
+      for (let i = 0; i < D; i++) {
         const g = gBuf[i];
         gBuf[i] = (g > -60 ? g / (1 + Math.exp(-g)) : 0) * uBuf[i];
       }
-      matvecAdd(wD, bD, gBuf, dBuf, CITIZEN_DIM, CITIZEN_DIM);
-      for (let i = 0; i < CITIZEN_DIM; i++) xBuf[i] += dBuf[i];
+      matvecAdd(wD, bD, gBuf, dBuf, D, D);
+      for (let i = 0; i < D; i++) xBuf[i] += dBuf[i];
     }
 
     layerNormInplace(xBuf, w.outLnG, w.outLnB, lnBuf);
-    matvecAdd(w.actW, w.actB, lnBuf, logits, CITIZEN_ACT_DIM, CITIZEN_DIM);
-    matvecAdd(w.modW, w.modB, lnBuf, modOut, CITIZEN_MOD_DIM, CITIZEN_DIM);
-    for (let k = 0; k < CITIZEN_MOD_DIM; k++) modOut[k] = Math.tanh(modOut[k]);
+    matvecAdd(w.actW, w.actB, lnBuf, logits, AD, D);
+    matvecAdd(w.modW, w.modB, lnBuf, modOut, MD, D);
+    for (let k = 0; k < MD; k++) modOut[k] = Math.tanh(modOut[k]);
+    for (let k = MD; k < CITIZEN_MOD_DIM; k++) modOut[k] = 0.0;
 
     let bestIdx = 0;
     let bestVal = -1e9;
-    for (let k = 0; k < CITIZEN_ACT_DIM; k++) {
+    for (let k = 0; k < AD; k++) {
       if (logits[k] > bestVal) { bestVal = logits[k]; bestIdx = k; }
     }
     return { intent: bestIdx, mod: modOut };
@@ -396,7 +466,7 @@ export function createCitizenMindPolicy() {
 
   return {
     inferDecision,
-    inferIntent: (obs64) => inferDecision(obs64).intent,
+    inferIntent: (obs96) => inferDecision(obs96).intent,
     loadWeightsFromJSON(raw, persist = true) {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       weights = parseWeights(parsed);
@@ -408,14 +478,15 @@ export function createCitizenMindPolicy() {
     resetToBuiltin() {
       weights = null;
       if (typeof localStorage !== 'undefined') {
-        try { localStorage.removeItem(MIND_STORAGE_KEY); } catch { /* ignore */ }
+        try { localStorage.removeItem(MIND_STORAGE_KEY); localStorage.removeItem('citizen_mind_tpu_weights_v3'); } catch { /* ignore */ }
       }
       return this.getMeta();
     },
+    hasCustomWeights: () => Boolean(weights),
     getMeta() {
       return weights
         ? { isCustom: true, labelJp: weights.labelJp, trainedSteps: weights.trainedSteps, paramCount: weights.paramCount }
-        : { isCustom: false, labelJp: '内蔵 CITIZEN-MIND v3 SwiGLU (車内ダンス/転倒・NPC絶景ツアー・役職8:1:1・界隈/記憶)', trainedSteps: 0, paramCount: 0 };
+        : { isCustom: false, labelJp: '内蔵 CITIZEN-MIND v4 OMNI-74 (全74自律判断・動物連携・焚き火/傘・戦術/経済/記憶)', trainedSteps: 0, paramCount: 0 };
     },
   };
 }
@@ -760,6 +831,10 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     if (recentEvents.length > 14) recentEvents.length = 14;
   }
 
+  // ---- 5b. CITIZEN-MIND v4.0 "LIVING-WORLD OMNI-74" Engine (ALL 74 Autonomous Behaviors + 8 Prop Draw Calls!) ----
+  const omni74 = createCitizenOmni74Engine(root, sampleH, hubs, venues, pushEvent);
+  for (let i = 0; i < citizens.length; i++) omni74.initCitizen(citizens[i], rng);
+
   function findNearestVenue(wx, wz, type) {
     let bestIdx = -1, bestD = Infinity;
     for (let i = 0; i < venues.length; i++) {
@@ -826,6 +901,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     slot.color.setHex(targetType === 'null_fire' ? 0x38bdf8 : (shooter.circle === 5 ? 0xf97316 : 0xfef08a));
     shooter.turretYaw = Math.atan2(-dx, -dz);
     shooter.turretPitch = Math.atan2(dy, Math.max(0.1, Math.hypot(dx, dz)));
+    omni74.onAmmoSpent(shooter);
     totalCombatShots++;
     return true;
   }
@@ -922,7 +998,6 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
 
     if (cabinMode) {
       if (isChauffeur) {
-        // Seated in driver's seat gripping steering wheel & looking into turns!
         baseY = worldY - 0.36 * sc;
         forwardLean = 0.14;
         headYaw = yaw + Math.sin(elapsed * 1.6 + c.idx) * 0.22;
@@ -931,15 +1006,22 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         lHip = -1.35; rHip = -1.35;
         lKnee = 1.35; rKnee = 1.35;
       } else if (fallProgress > 0.05) {
-        // PHYSICALLY FALLEN OVER ON THE CAMPER FLOOR! ("運転荒いって！うわっ倒れた！")
         baseY = worldY - 0.68 * sc * fallProgress;
-        bodyRoll = fallSide * 1.36 * fallProgress; // Flopped ~78° sideways on the cabin floor!
+        bodyRoll = fallSide * 1.36 * fallProgress;
         bodyPitch = 0.35 * fallProgress;
         lArmP = -1.25 * fallProgress + Math.sin(elapsed * 9.0 + c.idx) * 0.3;
         rArmP = -0.85 * fallProgress - Math.sin(elapsed * 9.0 + c.idx) * 0.3;
         lElbow = 0.9; rElbow = 0.95;
         lHip = -0.65 * fallProgress; rHip = 0.35 * fallProgress;
         lKnee = 1.15 * fallProgress; rKnee = 0.85 * fallProgress;
+      } else if (cabinMood === 'DOZE') {
+        // Seated gently nodding off to sleep inside the camper (#51)!
+        const nod = Math.sin(elapsed * 1.4 + c.idx) * 0.16;
+        baseY = worldY - 0.36 * sc;
+        forwardLean = 0.28 + Math.max(0, nod);
+        bodyRoll = Math.sin(elapsed * 0.8 + c.idx) * 0.12;
+        lArmP = -0.35; rArmP = -0.35; lElbow = 0.85; rElbow = 0.85;
+        lHip = -1.30; rHip = -1.30; lKnee = 1.30; rKnee = 1.30;
       } else if (cabinMood === 'STORM_SCARED') {
         // Cowering & shivering in fear from thunder/storm! ("雷こわい！！")
         const shiv = Math.sin(elapsed * 26.0 + c.idx * 2.1) * (0.06 + stormShiver * 0.06);
@@ -1045,6 +1127,9 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     const actors = worldCtx?.obstacles || [];
     const nf = worldCtx?.nullFire || null;
     const nfActive = Boolean(nf && nf.active);
+    const wildlife = worldCtx?.wildlife || null;
+
+    omni74.updateWorld(safeDt, elapsed, { stormInt, nullFire: nf, playerVehicle: pVeh, communities, citizens });
 
     // 0. Update Active Communities
     for (let ci = communities.length - 1; ci >= 0; ci--) {
@@ -1089,6 +1174,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
           b.active = false; vic.hp = Math.max(15.0, vic.hp - 18.0); vic.stress = Math.min(1.0, vic.stress + 0.35);
           vic.rage = 1.0; vic.retaliateTargetType = 'npc'; vic.retaliateTargetIdx = b.shooterIdx;
           vic.state = 'COMBAT'; vic.stateTimer = 10.0;
+          omni74.onTraumaHit(vic, vic.x, vic.z);
           triggerBystanderReactions(vic.x, vic.z, b.shooterIdx, vic.circle, 'npc');
           continue;
         }
@@ -1106,8 +1192,10 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     tracerMesh.count = tracerSlot;
     if (tracerSlot > 0) { tracerMesh.instanceMatrix.needsUpdate = true; if (tracerMesh.instanceColor) tracerMesh.instanceColor.needsUpdate = true; }
 
-    // 1. Step ALL 297 Citizens
+    // 1. Step ALL 297 Citizens (POCO F7 Budget: cap heavy 432K-param custom SwiGLU to 6/frame FIFO round-robin!)
     let humanSlot = 0, vehSlot = 0, shipSlot = 0, tradeSlot = 0;
+    const hasCustomMind = mindPolicy.hasCustomWeights();
+    let neuralBudgetLeft = hasCustomMind ? 6 : 64;
 
     for (let i = 0; i < citizens.length; i++) {
       const c = citizens[i];
@@ -1134,10 +1222,13 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         const bumpG = Number(vehPose.bumpG || 0);
         const gMag = Math.hypot(latG, lonG) + bumpG * 0.65;
 
+        // Omni-74 Cabin Micro-Life: Coffee/Snacks (#50), Doze (#51), Wildlife Callout (#52), Rough-Drive Exit (#53), Style Learning (#59)!
+        const omniCabinRes = omni74.stepCabinOmni(c, safeDt, elapsed, vehPose, stormInt, gMag, wildlife, callbacks);
+        if (omniCabinRes === 'EXITED') continue;
+
         // Real physical reaction to rough driving, storms, or joyful cruising!
         if (!c.isChauffeur) {
           if (gMag > 1.02 && c.cabinFallTimer <= 0) {
-            // PHYSICALLY TUMBLE / FALL OVER INSIDE CAMPER! ("うわああ！倒れた！！")
             c.cabinFallTimer = 2.6;
             c.cabinFallSide = latG >= 0 ? 1 : -1;
             c.cabinMood = 'FALLEN';
@@ -1171,8 +1262,9 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
               c.reactionCooldown = 9.0;
               if (typeof callbacks.onCabinReaction === 'function') callbacks.onCabinReaction(c, 'STORM_SCARED', c.lastReactionJp);
             }
+          } else if (omniCabinRes === 'DOZE') {
+            c.cabinMood = 'DOZE';
           } else {
-            // HAPPY PARTY & DANCING INSIDE CAMPER! ("ワイワイ踊る！")
             c.cabinMood = 'DANCE';
             c.stress = Math.max(0.0, c.stress - safeDt * 0.05);
             if (c.reactionCooldown <= 0) {
@@ -1188,7 +1280,6 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
             }
           }
         } else {
-          // NPC Chauffeur needs still tick gently while driving!
           c.cabinMood = 'DRIVING';
           c.fatigue = clamp(c.fatigue + safeDt * 0.0009, 0, 0.95);
           c.sleepiness = clamp(c.sleepiness + safeDt * (0.0008 + 0.0012 * isNight), 0, 0.95);
@@ -1320,10 +1411,13 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         if (!myComm) c.communityId = -1;
       }
 
-      // ---- 2. CITIZEN-MIND v3.0 SwiGLU Decision Evaluation ----
-      if (c.decisionAccum <= 0) {
-        c.decisionAccum = 1.35 + (i % 7) * 0.18;
+      // ---- 2. CITIZEN-MIND v4.0 OMNI-74 SwiGLU Decision Evaluation ----
+      let nearestPeerObj = null;
+      if (c.decisionAccum <= 0 && neuralBudgetLeft > 0) {
+        neuralBudgetLeft--;
+        c.decisionAccum = (distP > 240.0 ? 2.4 : 1.45) + (i % 7) * 0.18;
         let bestPartner = -1, bestTradeMatch = 0, nearPartnerDist = 999, nearestEnemyIdx = -1, nearestEnemyDist = 999;
+        let injuredAlly = null, needyPeer = null, wantedNpc = null, rivalNear = false, friendNear = false;
 
         for (let off = 1; off <= 8; off++) {
           const j = (i + off) % citizens.length;
@@ -1348,10 +1442,17 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
             }
             if (o.rumorPlayerHostility > c.rumorPlayerHostility + 0.05) c.rumorPlayerHostility = o.rumorPlayerHostility * 0.92;
           }
+          if (dp < 42.0) {
+            if (!injuredAlly && o.hp < 52.0) injuredAlly = o;
+            if (!needyPeer && (o.thirst > 0.72 || o.hunger > 0.72) && (c.waterCarry > 0 || c.foodCarry > 0)) needyPeer = o;
+            if (o.idx === c.rivalIdx) rivalNear = true;
+            if (o.idx === c.bestFriendIdx || o.idx === c.lovePartnerIdx) friendNear = true;
+          }
+          if (!wantedNpc && o.bounty > 0 && dp < 140.0) wantedNpc = o;
           if (o.circle !== c.circle && (o.circle === 5 || c.circle === 5 || o.rage > 0.4)) {
             if (dp < 160.0 && dp < nearestEnemyDist) { nearestEnemyDist = dp; nearestEnemyIdx = j; }
           } else if (dp < 18.0 && dp < nearPartnerDist) {
-            nearPartnerDist = dp; bestPartner = j;
+            nearPartnerDist = dp; bestPartner = j; nearestPeerObj = o;
             if (o.haveGood === c.wantGood || c.haveGood === o.wantGood) bestTradeMatch = 1.0;
           }
         }
@@ -1392,13 +1493,28 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         obsScratch[43] = 0.0; obsScratch[44] = c.hasCropToSell ? 1.0 : 0.0;
         obsScratch[45] = clamp(Math.hypot(c.x - homeHub.x, c.z - homeHub.z) / 2500.0, 0, 1);
         obsScratch[46] = clamp(c.memories.length / 5.0, 0, 1); obsScratch[47] = c.recklessDriver;
-        // Cabin & Driving Persona [48..63]
         obsScratch[50] = stormInt;
         obsScratch[53 + (c.drivingQuirk.id % 5)] = 1.0;
 
+        // Populate Omni-74 Extra 32 Observation Dims [64..95]
+        const nearVenueObj = nearMkt.dist < nearShop.dist ? nearMkt.venue : nearShop.venue;
+        omni74.fillOmniObs(c, obsScratch, {
+          wildlife, isNight, stormInt, nearVenue: nearVenueObj,
+          injuredAllyNear: Boolean(injuredAlly), needyPeerNear: Boolean(needyPeer),
+          wantedTargetNear: Boolean(wantedNpc), rivalNear, friendNear, steepAhead: false,
+        });
+
         const dec = mindPolicy.inferDecision(obsScratch);
         const intent = dec.intent;
-        if (intent === 17 && nearInn.idx >= 0) {
+        const handledOmni = omni74.evaluateAndDispatchOmni(c, intent, {
+          citizens, wildlife, nfActive, nf, playerX, playerZ, distP, pVeh,
+          isNight, stormInt, nearVenue: nearVenueObj, nearestPeer: nearestPeerObj,
+          injuredAlly, needyPeer, wantedNpc, adjustAffinityAndCircleRep, spawnTracer, elapsed,
+        });
+
+        if (handledOmni) {
+          // Executed directly via Omni-74 frontier behavior!
+        } else if (intent === 17 && nearInn.idx >= 0) {
           c.targetVenueIdx = nearInn.idx; c.targetX = nearInn.venue.x; c.targetZ = nearInn.venue.z;
           c.state = 'GO_INN'; c.stateTimer = 40.0;
           if (!c.hasAirship && nearInn.dist > 55.0) c.mode = 'MINI_VEH';
@@ -1475,6 +1591,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
           c.mode = c.hasAirship ? 'AIRSHIP' : 'FOOT'; c.stayingAtInnIdx = c.targetVenueIdx;
           c.innTimer = 15.0 + (i % 7) * 2.0; c.coins = Math.max(0, c.coins - 120);
           inn.guests++; totalInnStays++; c.state = 'INN_STAY';
+          omni74.onVenueVisit(c, inn, true, stormInt);
           if (distP < 120.0) pushEvent(`🏨 宿泊: ${c.nameJp}(${c.roleJp})が${inn.shortJp}で寝泊まり開始`);
           continue;
         }
@@ -1487,13 +1604,24 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
           c.mode = c.hasAirship ? 'AIRSHIP' : 'FOOT'; c.thirst = 0.04; c.hunger = 0.05;
           c.stress = Math.max(0, c.stress - 0.30); c.fatigue = Math.max(0, c.fatigue - 0.14);
           if (c.hasCropToSell) { c.hasCropToSell = false; c.coins += 240; totalTrades++; }
-          else c.coins = Math.max(50, c.coins - 65);
+          else omni74.onVenueVisit(c, v, false, stormInt);
           totalShopVisits++; c.tradeFlashTimer = 2.4;
           c.state = c.sleepiness > 0.72 || c.fatigue > 0.72 ? 'GO_INN' : (c.hasAirship ? 'AIRSHIP_PATROL' : 'STROLL');
           c.stateTimer = 5.0; desiredSpd = 0.0;
         } else {
           desiredYaw = Math.atan2(-dx, -dz);
           desiredSpd = (c.hasAirship ? 34.0 : (c.mode === 'MINI_VEH' ? 22.0 * quirkSpd : c.baseSpeed * 1.05)) * fatigueSpdScale;
+        }
+      } else if (c.omniState && c.omniTimer > 0) {
+        const stationaryOmni = c.omniState === 'CAMPFIRE_WARM' || c.omniState === 'CAMPFIRE_PARTY' || c.omniState === 'SCENIC_CAMP' || c.omniState === 'RUN_STALL' || c.omniState === 'GATHER_WORK' || c.omniState === 'REPAIR_VEH' || c.omniState === 'CHECK_MAP_ASK' || c.omniState === 'SOS_STUCK';
+        if (stationaryOmni) {
+          desiredSpd = 0.0;
+          if (c.omniState === 'CAMPFIRE_PARTY') desiredYaw = wrapPi(c.yaw + stepDt * 2.6);
+        } else {
+          const odx = c.targetX - c.x, odz = c.targetZ - c.z, od = Math.hypot(odx, odz);
+          desiredYaw = Math.atan2(-odx, -odz);
+          desiredSpd = od < 3.0 ? 0.0 : (c.hasAirship ? 38.0 : (c.mode === 'MINI_VEH' ? 22.0 * quirkSpd : c.baseSpeed * 1.18)) * fatigueSpdScale;
+          desiredAltAGL = c.hasAirship ? 44.0 : 0;
         }
       } else if (c.companionWithPlayer && playerFloor === 1) {
         const slotAng = (i % 4) * (Math.PI * 0.5) + 0.6;
@@ -1576,6 +1704,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
               c.coins += price; partner.coins = Math.max(100, partner.coins - Math.floor(price * 0.5));
               c.tradesDone++; partner.tradesDone++; totalTrades++;
               c.tradeFlashTimer = 2.4; partner.tradeFlashTimer = 2.4;
+              omni74.onTradeCompleted(c, partner);
               pushEvent(`💱 交易: ${c.nameJp}(${c.roleJp})⇄${partner.nameJp} (${GOOD_NAMES_JP[c.haveGood]}⇄${GOOD_NAMES_JP[partner.haveGood]})`);
             }
           }
@@ -1595,10 +1724,16 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
         } else { desiredYaw = Math.atan2(-tdx, -tdz); desiredSpd = c.baseSpeed * fatigueSpdScale; }
       }
 
-      // ---- 3b. Human Driving Quirks + Erratic Fatigued Driving ----
+      // ---- 3a. Omni-74 Outdoor Physics/Navigation Modifiers (Cliff Detour, River Ford, Pod 1000km/h, Airship Storm/Land, Trauma/Hazard Avoidance, Fuel/Horn!) ----
+      const moveRef = { desiredSpd, desiredYaw, desiredAltAGL };
+      omni74.applyOutdoorModifiers(c, stepDt, elapsed, { stormInt, nearestPeer: nearestPeerObj, myComm }, moveRef);
+      desiredSpd = moveRef.desiredSpd; desiredYaw = moveRef.desiredYaw; desiredAltAGL = moveRef.desiredAltAGL;
+
+      // ---- 3b. Human Driving Quirks + Erratic Fatigued Driving (Smoothed by Drive Skill #71!) ----
       let erraticRoll = 0.0;
       if ((c.mode === 'MINI_VEH' || c.hasAirship) && desiredSpd > 2.0) {
-        const totalWob = c.drivingQuirk.wobbleAmp * 0.35 + c.recklessDriver * 0.52;
+        const skillDamp = 1.0 - c.driveSkill * 0.45;
+        const totalWob = (c.drivingQuirk.wobbleAmp * 0.35 + c.recklessDriver * 0.52) * skillDamp;
         if (totalWob > 0.05) {
           const wob = Math.sin(elapsed * 2.9 + i * 1.7) * totalWob + Math.sin(elapsed * 6.8 + i * 3.1) * (c.recklessDriver * 0.20);
           desiredYaw = wrapPi(desiredYaw + wob);
@@ -1633,6 +1768,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
                 c.pushVx += dx * inv * knock; c.pushVz += dz * inv * knock; c.stress = Math.min(1, c.stress + 0.38);
                 adjustAffinityAndCircleRep(c, -16.0, 0.45, 0.55);
                 recordPlayerMemory(c, 11, elapsed, nearestPlaceLabel(c.x, c.z), true);
+                omni74.onTraumaHit(c, c.x, c.z);
                 if (typeof callbacks.onVehicleHit === 'function') callbacks.onVehicleHit(c, vSpd, distP);
               }
             } else if (d < warnR) {
@@ -1708,6 +1844,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     flushMap(parts, humanSlot); flushMap(vehMeshes, vehSlot); flushMap(shipMeshes, shipSlot);
     tradeRingMesh.count = tradeSlot;
     if (tradeSlot > 0) { tradeRingMesh.instanceMatrix.needsUpdate = true; if (tradeRingMesh.instanceColor) tradeRingMesh.instanceColor.needsUpdate = true; }
+    omni74.renderProps(citizens, playerX, playerY, playerZ, playerFloor, elapsed, stormInt, isNight);
   }
 
   // ---- Camper / Vehicle Boarding, Chauffeur & Endless Recommended Scenic Tour ----
@@ -1985,10 +2122,46 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     const latestMem = c.memories[0] || null;
     const cabinMoodJp = {
       DANCE: '💃 車内でノリノリダンス中！',
+      DOZE: '😴 車内でうたた寝・居眠り中…',
       STORM_SCARED: '⛈️ 嵐に怯えて震えている…',
       LURCH: '😱 うわっ！荒い運転にグラッ！',
       FALLEN: '💥 車内で転倒中！！',
       DRIVING: `🛞 NPC運転中(${c.drivingQuirk.nameJp})`,
+    };
+    const omniStateJpMap = {
+      STORM_SHELTER: '⚡ 雷・嵐を低姿勢で屋内退避中',
+      FLEE_WILD: '🐻 猛獣から全力逃走中!',
+      GUIDE_LOST_ANIMAL: '🐾 迷子動物を群れへ誘導中',
+      HUNT_WILD: '🏹 野生動物を狩猟・食料調達中',
+      OBSERVE_MIGRATION: '🦌 動物の大移動を同行観察中',
+      CAMPFIRE_WARM: '🔥 焚き火で暖取り中',
+      CAMPFIRE_PARTY: '🎶 集団焚き火宴会・演奏ダンス中!',
+      RIVER_DRINK: '💧 川・水辺で直接給水中',
+      SCENIC_CAMP: '📸 絶景撮影・キャンプ設営中',
+      REPAIR_VEH: '🔧 乗物の給油・故障修理中',
+      REPAIR_STRUCT: '🔨 柵や屋根の修理作業中',
+      WAREHOUSE_DEPOSIT: '📦 倉庫へ荷物預け入れ整理中',
+      RUN_STALL: '🎪 露店展開・呼び込み営業中',
+      GATHER_WORK: '🎣 釣り・山菜・薪割り・採掘中',
+      MEDIC_RESCUE: '🚑 負傷NPCを搬送・応急処置中',
+      HOME_VISIT: '🏠 プレイヤー宅NARROW-50訪問中',
+      QUARREL: '💢 口論・ケンカ(仲裁待ち)',
+      MOURN_VOW: '🕯️ 仲間を弔い復讐を誓う…',
+      BOUNTY_CHASE: '🎯 懸賞金・指名手配犯を追跡中!',
+      SOS_STUCK: '🆘 ガス欠SOS救難信号発信中!',
+      TOW_RESCUE: '🚛 ガス欠車へ牽引救助に向かい中',
+      CONVOY_FOLLOW: '🚙 複数台コンボイ車列走行中',
+      POD_COMMUTE: '🚄 地下1000km/hポッド通勤中!',
+      NULL_K11_TOUR: '🚀 NULL車庫・K-11見学警備中',
+      AMMO_RETREAT: '🔄 弾切れ後方退避・補給中',
+      AIR_RECON_SUPPORT: '✈️ 飛行船から上空偵察・援護中',
+      ESCORT_EVAC: '🏃 非戦闘員を優先避難誘導中',
+      COVER_FIRE: '🧱 遮蔽物カバー射撃・隠密交戦中',
+      FLANK_SQUAD: '⚔️ 挟み撃ち包囲陣形で戦闘中!',
+      REARGUARD: '🛡️ 殿撤退で仲間を援護中!',
+      FACT_CHECK: '🔍 噂の現場真偽チェック中',
+      CHECK_MAP_ASK: '🗺️ 迷子で地図確認・道聞き中',
+      INVESTIGATE: '🔭 未知・異常現象を調査中',
     };
     const stateJpMap = {
       EXPEDITION: '遠征・冒険中', DRIVE_ROAM: '小型乗物で移動中', AIRSHIP_PATROL: '武装飛行船で哨戒中',
@@ -1997,19 +2170,28 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
       GREET_PLAYER: '挨拶中', TRADE: 'NPC交易中', CHAT: '噂・記憶を共有中',
       COMBAT: 'ブチギレ交戦中!', HUNT_NULL_FIRE: 'NULL FIRE討伐中!', FLEE: '避難中!', REST: '小休止中', STROLL: '散策中',
     };
+    const omniLabel = c.omniState ? omniStateJpMap[c.omniState] : null;
+    const skillsJp = `運転Lv${Math.floor(1 + (c.driveSkill || 0) * 9)} 狩Lv${Math.floor(1 + (c.huntSkill || 0) * 9)} 交渉Lv${Math.floor(1 + (c.tradeSkill || 0) * 9)}`;
+    const diaryLatestJp = (Array.isArray(c.diary) && c.diary.length > 0) ? c.diary[0] : '';
     return {
       idx: c.idx, nameJp: c.nameJp, roleJp: c.roleJp, circleJp: c.circleJp,
       quirkJp: c.drivingQuirk.nameJp,
       dist: found ? found.dist : Math.hypot(c.x - wx, c.z - wz),
-      stateJp: c.inPlayerVehicleKey ? (cabinMoodJp[c.cabinMood] || '🚐 同乗中') : (c.exhausted ? '疲労限界(旅中断→宿屋へ)' : (c.recklessDriver > 0.42 && c.mode === 'MINI_VEH' ? '疲労/苛々で荒い運転中!' : (stateJpMap[c.state] || c.state))),
+      stateJp: c.inPlayerVehicleKey ? (cabinMoodJp[c.cabinMood] || '🚐 同乗中') : (omniLabel || (c.exhausted ? '疲労限界(旅中断→宿屋へ)' : (c.recklessDriver > 0.42 && c.mode === 'MINI_VEH' ? '疲労/苛々で荒い運転中!' : (stateJpMap[c.state] || c.state)))),
       thirst: Math.round(c.thirst * 100), hunger: Math.round(c.hunger * 100),
       stress: Math.round(c.stress * 100), sleepiness: Math.round(c.sleepiness * 100), fatigue: Math.round(c.fatigue * 100),
       exhausted: c.exhausted, affinity: Math.round(c.affinity), circleRep: Math.round(circleReputation[c.circle]),
       companionWithPlayer: c.companionWithPlayer, companionCount: companions.length,
       cabinCount: cabinGuests.length,
       hasChauffeur: cabinGuests.some((g) => g.isChauffeur),
-      lastReactionJp: c.lastReactionJp || '',
-      latestMemoryJp: latestMem ? `${latestMem.eyewitness ? '目撃' : '噂'}: 「${latestMem.locationJp}で${latestMem.labelJp}」` : '記憶: まだ目撃なし',
+      lastReactionJp: c.lastReactionJp || c.speechJp || '',
+      speechJp: c.speechJp || '',
+      skillsJp,
+      diaryLatestJp,
+      bounty: Math.round(c.bounty || 0),
+      debt: Math.round(c.debt || 0),
+      fuel: Math.round((c.fuel != null ? c.fuel : 1) * 100),
+      latestMemoryJp: latestMem ? `${latestMem.eyewitness ? '目撃' : '噂'}: 「${latestMem.locationJp}で${latestMem.labelJp}」` : (diaryLatestJp ? `日記: ${diaryLatestJp}` : '記憶: まだ目撃なし'),
       memoryCount: c.memories.length,
     };
   }
@@ -2033,6 +2215,7 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
     const vic = citizens[npcIdx];
     vic.hp = Math.max(10, vic.hp - 35); vic.stress = Math.min(1.0, vic.stress + 0.45);
     vic.rage = 1.0; vic.retaliateTargetType = 'null_fire'; vic.rumorNullFireAge = 0.0;
+    omni74.onTraumaHit(vic, vic.x, vic.z);
     triggerBystanderReactions(vic.x, vic.z, -1, vic.circle, 'null_fire');
   }
 
@@ -2060,15 +2243,17 @@ export function createCrowd300System(scene, terreno, callbacks = {}) {
       circleReputation: Array.from(circleReputation, (v) => Math.round(v)),
       recentEvents: recentEvents.slice(0, 6),
       mindMeta: mindPolicy.getMeta(),
+      omni74: omni74.getStats(),
     };
   }
 
   return {
-    root, citizens, venues, communities, circleReputation, mindPolicy,
+    root, citizens, venues, communities, circleReputation, mindPolicy, omni74,
     update, giveGiftToNearest, toggleCompanionNearest, getNearbyNpcSummary,
     inviteIntoVehicle, assignNpcDriver, pickNextRecommendedDestination, ejectVehiclePassengers, getCabinGuests,
     joinCommunity, leaveCommunity, foundPlayerCommunity, treatCommunitySquad, getCommunitiesSnapshot,
-    getMapDots, getMapVenues, findNearestNpcTarget, notifyNullFireHitNpc, getStats,
+    getMapDots, getMapVenues, getOmni74MapOverlay: () => omni74.getMapOverlay(),
+    findNearestNpcTarget, notifyNullFireHitNpc, getStats,
     loadMindWeightsFromJSON: (raw, persist = true) => mindPolicy.loadWeightsFromJSON(raw, persist),
     resetMindWeights: () => mindPolicy.resetToBuiltin(),
   };

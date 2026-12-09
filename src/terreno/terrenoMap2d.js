@@ -2608,6 +2608,78 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // 2i-0b. CITIZEN-MIND v4 OMNI-74 Dynamic World Layer (Campfires, Stalls/Tents, Barricades, Town Alarms, Hazard Zones)
+    if (subLayer === 0 && state?.omni74Map) {
+      const om = state.omni74Map;
+      ctx.save();
+      // Hazard no-go zones (#67)
+      if (Array.isArray(om.hazardZones)) {
+        for (let hi = 0; hi < om.hazardZones.length; hi++) {
+          const hz = om.hazardZones[hi];
+          const p = worldToPx(hz.x, hz.z);
+          if (p.px < -40 * dpr || p.px > CW + 40 * dpr || p.py < -40 * dpr || p.py > CH + 40 * dpr) continue;
+          const rad = Math.max(5 * dpr, Math.min(34 * dpr, (hz.radius || 75) * (zoom / 320) * dpr));
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
+          ctx.lineWidth = 1.1 * dpr;
+          ctx.beginPath(); ctx.arc(p.px, p.py, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+      }
+      // Town alarms (#60)
+      if (Array.isArray(om.townAlarms)) {
+        const pulse = 5.5 + 3.5 * Math.abs(Math.sin(performance.now() * 0.008));
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+        ctx.lineWidth = 1.6 * dpr;
+        for (let ai = 0; ai < om.townAlarms.length; ai++) {
+          const al = om.townAlarms[ai];
+          const p = worldToPx(al.x, al.z);
+          if (p.px < -24 * dpr || p.px > CW + 24 * dpr || p.py < -24 * dpr || p.py > CH + 24 * dpr) continue;
+          ctx.beginPath(); ctx.arc(p.px, p.py, pulse * dpr, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      // Campfires (#11/#36)
+      if (zoom >= 6 && Array.isArray(om.campfires)) {
+        const cr = (zoom >= 24 ? 3.2 : 2.1) * dpr;
+        for (let ci = 0; ci < om.campfires.length; ci++) {
+          const cf = om.campfires[ci];
+          const p = worldToPx(cf.x, cf.z);
+          if (p.px < -10 * dpr || p.px > CW + 10 * dpr || p.py < -10 * dpr || p.py > CH + 10 * dpr) continue;
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.92)';
+          ctx.beginPath(); ctx.arc(p.px, p.py, cr, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.95)';
+          ctx.beginPath(); ctx.arc(p.px, p.py, cr * 0.45, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Merchant stalls & scenic tents (#26/#47)
+      if (zoom >= 8 && Array.isArray(om.campsAndStalls)) {
+        const sr = (zoom >= 24 ? 3.4 : 2.3) * dpr;
+        for (let si = 0; si < om.campsAndStalls.length; si++) {
+          const cs = om.campsAndStalls[si];
+          const p = worldToPx(cs.x, cs.z);
+          if (p.px < -10 * dpr || p.px > CW + 10 * dpr || p.py < -10 * dpr || p.py > CH + 10 * dpr) continue;
+          ctx.fillStyle = cs.kind === 'STALL' ? 'rgba(245, 158, 11, 0.92)' : 'rgba(14, 165, 233, 0.90)';
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py - sr);
+          ctx.lineTo(p.px + sr, p.py + sr * 0.85);
+          ctx.lineTo(p.px - sr, p.py + sr * 0.85);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      // Defense barricades (#66)
+      if (zoom >= 10 && Array.isArray(om.barricades)) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.92)';
+        const br = 2.6 * dpr;
+        for (let bi = 0; bi < om.barricades.length; bi++) {
+          const bc = om.barricades[bi];
+          const p = worldToPx(bc.x, bc.z);
+          if (p.px < -10 * dpr || p.px > CW + 10 * dpr || p.py < -10 * dpr || p.py > CH + 10 * dpr) continue;
+          ctx.fillRect(p.px - br, p.py - br * 0.55, br * 2, br * 1.1);
+        }
+      }
+      ctx.restore();
+    }
+
     // 2i-a. BIO-WALKER CROWD-300: 66 Markets/Shops/Inns, 297 Living Citizens, Mini-Vehicles, Armed Airships & Communities!
     if (subLayer === 0 && Array.isArray(state?.venues) && state.venues.length > 0 && zoom >= 4) {
       ctx.save();
