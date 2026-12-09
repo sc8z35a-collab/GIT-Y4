@@ -142,11 +142,20 @@ case "$MODE" in
   v6e-1|v6e-4|v6e-8)
     ZONE="${ZONE:-asia-northeast1-b}"  # Official TPU v6e Flex-start zones: asia-northeast1-b, us-east5-a, us-south1-ai1b
     QR_ID="gity4-qr-${MODE}-$(date +%m%d%H%M)"
-    NODE_ID="gity4-tpu-${MODE}"
-    RUNTIME_VER="${RUNTIME_VER:-$(gcloud compute tpus versions list --zone="$ZONE" --project="$PROJECT_ID" --format='value(name)' 2>/dev/null | grep -E 'tpuv6e|v2-alpha-tpuv6e' | tail -n 1 || true)}"
-    RUNTIME_VER="${RUNTIME_VER:-v2-alpha-tpuv6e}"
+    NODE_ID="${QR_ID}-node"
+    if [ -z "${RUNTIME_VER:-}" ]; then
+      AVAIL_VERS="$(gcloud compute tpus tpu-vm versions list --zone="$ZONE" --project="$PROJECT_ID" --format='value(version)' 2>/dev/null | awk -F/ '{print $NF}' || true)"
+      if printf '%s\n' "$AVAIL_VERS" | grep -qx 'v2-alpha-tpuv6e'; then
+        RUNTIME_VER="v2-alpha-tpuv6e"
+      else
+        RUNTIME_VER="$(printf '%s\n' "$AVAIL_VERS" | grep -E 'tpuv6e' | head -n 1 || true)"
+        RUNTIME_VER="${RUNTIME_VER:-v2-alpha-tpuv6e}"
+      fi
+    else
+      RUNTIME_VER="${RUNTIME_VER##*/}"
+    fi
 
-    echo "🔥 Cloud TPU ${MODE} (Zone=${ZONE}, MaxRun=${MAX_RUN_DURATION}, 予算上限=${BUDGET_JPY}円) を起動中..."
+    echo "🔥 Cloud TPU ${MODE} (Zone=${ZONE}, Runtime=${RUNTIME_VER}, MaxRun=${MAX_RUN_DURATION}, 予算上限=${BUDGET_JPY}円) を起動中..."
     if [ "$PROVISIONING" = "FLEX_START" ]; then
       gcloud alpha compute tpus queued-resources create "$QR_ID" \
         --project="$PROJECT_ID" \
