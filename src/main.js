@@ -85,6 +85,11 @@ const btnRenoOffer = document.getElementById('btn-reno-offer');
 const btnRenoConnect = document.getElementById('btn-reno-connect');
 const btnRenoDisconnect = document.getElementById('btn-reno-disconnect');
 const inputRenoCode = document.getElementById('input-reno-code');
+const colabCpuMetaEl = document.getElementById('colab-cpu-meta');
+const colabCpuBadgeEl = document.getElementById('colab-cpu-badge');
+const btnColabCpuConnect = document.getElementById('btn-colab-cpu-connect');
+const btnColabCpuDisconnect = document.getElementById('btn-colab-cpu-disconnect');
+const inputColabCpuUrl = document.getElementById('input-colab-cpu-url');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -988,6 +993,9 @@ function renderTelemetry(t) {
   if (t.renoLegion && t.renoLegion.connected) {
     frag.append(makeTelemetrySpan('Reno ', `+${t.renoLegion.activeCitizens || 300}体`));
   }
+  if (t.colabOvermind && t.colabOvermind.connected) {
+    frag.append(makeTelemetrySpan('Colab ', `+${t.colabOvermind.activeCitizens || 500}体`));
+  }
   if (explorer && typeof explorer.getApexDriveTelemetry === 'function') {
     const at = explorer.getApexDriveTelemetry();
     if (at && at.active) {
@@ -1419,6 +1427,32 @@ function syncRenoUi(statusOverride = null) {
   }
 }
 
+function syncColabCpuUi(statusOverride = null) {
+  const st = statusOverride || (explorer?.getColabOvermindStatus ? explorer.getColabOvermindStatus() : null);
+  const on = Boolean(st && st.connected);
+  if (inputColabCpuUrl && !inputColabCpuUrl.value && st?.url) {
+    inputColabCpuUrl.value = st.url;
+  }
+  if (colabCpuMetaEl) {
+    if (on) {
+      const info = st.nodeInfo || {};
+      const llmTxt = info.llmActive ? ` + LLM(${info.llmName || 'ON'})` : '';
+      colabCpuMetaEl.textContent = `🟢 接続中 (+${st.activeCitizens || 500}体・${info.modelTier || 'OVERMIND'}${llmTxt}・${info.ramGb || 0}GB RAM / RTT ${st.rttMs ?? 0}ms)`;
+    } else if (st && st.connecting) {
+      colabCpuMetaEl.textContent = '接続中... Colab CPU ノードへハンドシェイク中';
+    } else {
+      colabCpuMetaEl.textContent = '未接続 — 激安CPUランタイムでさらに+500人＋1B〜4B世界監督AI稼働';
+    }
+  }
+  if (colabCpuBadgeEl) {
+    colabCpuBadgeEl.textContent = on ? `+${st.activeCitizens || 500}体 CLOUD` : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpuBadgeEl.classList.toggle('custom', on);
+  }
+  if (btnColabCpuDisconnect) {
+    btnColabCpuDisconnect.classList.toggle('hidden', !on);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncResolutionUi();
@@ -1429,6 +1463,7 @@ function syncAllSettingsUi() {
   syncPartnerAiUi();
   syncG52jUi();
   syncRenoUi();
+  syncColabCpuUi();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
@@ -2053,6 +2088,32 @@ if (btnRenoDisconnect) {
   });
 }
 
+if (btnColabCpuConnect) {
+  btnColabCpuConnect.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.connectColabOvermind !== 'function') return;
+    const raw = (inputColabCpuUrl?.value || '').trim();
+    if (!raw) {
+      showStatusToast('Colab CPU ノートブックに表示された wss:// URL を貼ってください', 'warn');
+      return;
+    }
+    try {
+      showStatusToast('☁️ Google Colab Pro CPU ノードへ接続中...', 'info');
+      await explorer.connectColabOvermind(raw);
+      syncColabCpuUi();
+    } catch (err) {
+      showStatusToast(`Colab CPU 接続エラー：${err?.message || err}`, 'error');
+      syncColabCpuUi();
+    }
+  });
+}
+if (btnColabCpuDisconnect) {
+  btnColabCpuDisconnect.addEventListener('click', () => {
+    if (!explorer || typeof explorer.disconnectColabOvermind !== 'function') return;
+    explorer.disconnectColabOvermind();
+    syncColabCpuUi();
+  });
+}
+
 if (btnDriveJetPerm) {
   btnDriveJetPerm.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2493,6 +2554,9 @@ async function bootExplorer() {
       onRenoLegionStatusChange: (st) => {
         syncRenoUi(st);
       },
+      onColabOvermindStatusChange: (st) => {
+        syncColabCpuUi(st);
+      },
       onPartnerSpeech: (lineJp) => {
         if (lineJp) showStatusToast(`✨ アイラ: 「${lineJp}」`, 'info');
       },
@@ -2914,6 +2978,10 @@ function renderCommHub() {
     const rl = data.renoLegion || null;
     if (rl && rl.connected) {
       chips.push(`⚡ OPPO Reno5 A 追加+${rl.activeCitizens || 300}体 (${rl.nodeInfo?.modelLabel || 'エリート300'}・RTT ${rl.rttMs}ms)`);
+    }
+    const cm = data.colabOvermind || null;
+    if (cm && cm.connected) {
+      chips.push(`☁️ Colab Pro CPU 追加+${cm.activeCitizens || 500}体 (${cm.nodeInfo?.modelTier || 'OVERMIND'}・${cm.nodeInfo?.ramGb || 0}GB RAM)`);
     }
     if (st.omni74) {
       const o74 = st.omni74;

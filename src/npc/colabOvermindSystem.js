@@ -1,0 +1,404 @@
+import * as THREE from 'three';
+import { TERRENO_WORLD } from '../terreno/terrenoConfig.js';
+
+/**
+ * Google Colab Pro CPU (High-RAM 12.7-83GB / 8-16 Xeon vCPU) — 4th Cloud AI Compute Node!
+ *
+ * Connects directly from POCO F7 to a running Google Colab Pro CPU notebook
+ * (`colab/COLAB_CPU_OVERMIND_500_AI_Node.ipynb`) over WebSocket (`wss://*.trycloudflare.com` or `ws://`):
+ *   - Runs +500 EXTRA Cloud Civilization Citizens (`CLOUD-500`) + a massive Cloud World-Director
+ *     Sparse MoE Brain (500M / 1.5B / 4.0B params!) + optional real Japanese LLM (`Qwen2.5-3B` / `Gemma-2-2B`)!
+ *   - POCO F7 -> Colab CPU (`PKT_WORLD_SYNC = 31`, 64 bytes @ 8-10 Hz): player pose, storm, night, Null-Fire.
+ *   - Colab CPU -> POCO F7:
+ *       * Binary `PKT_COLAB_CITIZENS = 32` (8 + 500*16 = 8,008 bytes @ 10 Hz): live state of all +500 Cloud Citizens!
+ *       * JSON `OVERMIND_EVENT`: live Japanese World-Director dispatches, caravans, tactics & LLM commentary!
+ *   - POCO F7 renders up to 120 nearest Cloud Citizens in ONLY +4 InstancedMesh draw calls (< 0.55 ms/frame, ZERO AI CPU!).
+ *   - Combined 4-Node Total: 300 (POCO) + 300 (Reno5 A) + 500 (Colab CPU) + 3 (Heroes) + 1 (g52j OMEGA 2.0B) + 4,500 (Wildlife) = 5,604 AI Entities!
+ */
+
+export const COLAB_CLOUD_COUNT = 500;
+const MAX_VIS_COLAB = 120;
+const PKT_WORLD_SYNC = 31;
+const PKT_COLAB_CITIZENS = 32;
+const STORAGE_COLAB_URL_KEY = 'terreno_colab_cpu_ws_url_v1';
+
+function wrapPi(a) {
+  let r = (a + Math.PI) % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r - Math.PI;
+}
+
+export function normalizeColabWsUrl(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('https://')) s = 'wss://' + s.slice(8);
+  else if (s.startsWith('http://')) s = 'ws://' + s.slice(7);
+  else if (!s.startsWith('wss://') && !s.startsWith('ws://')) s = 'wss://' + s;
+  return s;
+}
+
+export function createColabOvermindSystem(scene, terreno, callbacks = {}) {
+  function sampleH(x, z) {
+    if (!terreno || typeof terreno.getHeightAt !== 'function') return 0.0;
+    const h = terreno.getHeightAt(x, z);
+    return Number.isFinite(h) ? h : 0.0;
+  }
+
+  // ---- 1. Lightweight +4 Draw-Call InstancedMesh Renderer (distinct radiant Gold/Amber Cloud Civilization look) ----
+  const root = new THREE.Group();
+  root.name = 'COLAB_CPU_OVERMIND_500';
+  root.visible = false;
+  scene.add(root);
+
+  const matBody = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.35 });
+  const matHead = new THREE.MeshStandardMaterial({ color: 0xf4cfb4, roughness: 0.65, metalness: 0.02 });
+  const matLegs = new THREE.MeshStandardMaterial({ color: 0x1e1b2e, roughness: 0.70, metalness: 0.15 });
+  const matHalo = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+  const meshBody = new THREE.InstancedMesh(new THREE.BoxGeometry(0.37, 0.58, 0.23), matBody, MAX_VIS_COLAB);
+  const meshHead = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.23, 0.22), matHead, MAX_VIS_COLAB);
+  const meshLegs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.28, 0.68, 0.19), matLegs, MAX_VIS_COLAB);
+  const meshHalo = new THREE.InstancedMesh(new THREE.BoxGeometry(0.25, 0.05, 0.25), matHalo, MAX_VIS_COLAB);
+
+  for (const m of [meshBody, meshHead, meshLegs, meshHalo]) {
+    m.frustumCulled = false;
+    m.count = 0;
+    root.add(m);
+  }
+
+  // ---- 2. Flat Zero-GC SoA State Arrays for ALL +500 Cloud Citizens ----
+  const curX = new Float32Array(COLAB_CLOUD_COUNT);
+  const curY = new Float32Array(COLAB_CLOUD_COUNT);
+  const curZ = new Float32Array(COLAB_CLOUD_COUNT);
+  const curYaw = new Float32Array(COLAB_CLOUD_COUNT);
+  const curSpd = new Float32Array(COLAB_CLOUD_COUNT);
+  const curPhase = new Float32Array(COLAB_CLOUD_COUNT);
+
+  const prevX = new Float32Array(COLAB_CLOUD_COUNT);
+  const prevY = new Float32Array(COLAB_CLOUD_COUNT);
+  const prevZ = new Float32Array(COLAB_CLOUD_COUNT);
+  const prevYaw = new Float32Array(COLAB_CLOUD_COUNT);
+  const prevPhase = new Float32Array(COLAB_CLOUD_COUNT);
+
+  const actId = new Uint8Array(COLAB_CLOUD_COUNT);
+  const roleArr = new Uint8Array(COLAB_CLOUD_COUNT);
+  const expArr = new Uint16Array(COLAB_CLOUD_COUNT);
+
+  const visSlots = new Int16Array(MAX_VIS_COLAB);
+  let visCount = 0;
+  let hasReceivedAnyPacket = false;
+
+  const tmpColor = new THREE.Color();
+  const CLOUD_COLORS = [0xf59e0b, 0xfbbf24, 0xfb923c, 0xeab308];
+  const dummy = new THREE.Object3D();
+
+  // ---- 3. WebSocket Cloud Client (Auto-reconnect safe, Binary + JSON) ----
+  let ws = null;
+  let connected = false;
+  let connecting = false;
+  let currentUrl = '';
+  try {
+    if (typeof localStorage !== 'undefined') currentUrl = localStorage.getItem(STORAGE_COLAB_URL_KEY) || '';
+  } catch { /* ignore */ }
+
+  let rttMs = 0;
+  let lastSyncSentAt = 0;
+  let lastPacketAt = 0;
+  let syncAccum = 0;
+  let packetsReceived = 0;
+  let latestEvent = null;
+  const recentEvents = [];
+
+  let nodeInfo = {
+    deviceName: 'Google Colab Pro CPU',
+    cpuCores: 0,
+    ramGb: 0,
+    modelTier: 'OVERMIND-1B',
+    totalParams: 0,
+    llmActive: false,
+    llmName: '',
+    activeCitizens: 0,
+    stepMs: 0,
+  };
+
+  const syncTxBuf = new ArrayBuffer(64);
+  const syncTxDv = new DataView(syncTxBuf);
+
+  function notify() {
+    if (typeof callbacks.onStatusChange === 'function') callbacks.onStatusChange(getStatus());
+  }
+
+  function handleIncoming(data) {
+    if (typeof data === 'string') {
+      try {
+        const msg = JSON.parse(data);
+        if (msg.type === 'COLAB_INFO') {
+          nodeInfo = { ...nodeInfo, ...msg };
+          notify();
+        } else if (msg.type === 'OVERMIND_EVENT') {
+          latestEvent = {
+            titleJp: String(msg.titleJp || '🌍 クラウド世界監督'),
+            textJp: String(msg.textJp || ''),
+            tone: String(msg.tone || 'info'),
+            at: Date.now(),
+          };
+          recentEvents.unshift(latestEvent);
+          if (recentEvents.length > 12) recentEvents.length = 12;
+          if (typeof callbacks.onOvermindEvent === 'function') callbacks.onOvermindEvent(latestEvent);
+          notify();
+        }
+      } catch { /* ignore */ }
+      return;
+    }
+
+    if (!(data instanceof ArrayBuffer) || data.byteLength < 8) return;
+    const dv = new DataView(data);
+    if (dv.getInt32(0, true) !== PKT_COLAB_CITIZENS) return;
+
+    const count = Math.min(COLAB_CLOUD_COUNT, dv.getInt32(4, true));
+    const now = performance.now();
+    if (lastSyncSentAt > 0) {
+      const sample = Math.max(1, now - lastSyncSentAt);
+      rttMs = rttMs > 0 ? (rttMs * 0.8 + sample * 0.2) : sample;
+    }
+    const stepDt = lastPacketAt > 0 ? Math.min(0.25, Math.max(0.02, (now - lastPacketAt) / 1000)) : 0.1;
+    lastPacketAt = now;
+    packetsReceived++;
+
+    let off = 8;
+    for (let i = 0; i < count && off + 16 <= data.byteLength; i++) {
+      const nx = dv.getFloat32(off, true);
+      const nz = dv.getFloat32(off + 4, true);
+      const nyaw = (dv.getInt16(off + 8, true) / 32767.0) * Math.PI;
+      const spd = dv.getUint8(off + 10) * 0.1;
+      const aid = dv.getUint8(off + 11);
+      const role = dv.getUint8(off + 12);
+      const eid = dv.getUint16(off + 14, true);
+      off += 16;
+
+      if (!hasReceivedAnyPacket) {
+        prevX[i] = nx; prevZ[i] = nz; prevYaw[i] = nyaw;
+        curY[i] = sampleH(nx, nz); prevY[i] = curY[i];
+      } else {
+        prevX[i] = curX[i]; prevY[i] = curY[i]; prevZ[i] = curZ[i];
+        prevYaw[i] = curYaw[i]; prevPhase[i] = curPhase[i];
+      }
+      curX[i] = Math.max(TERRENO_WORLD.playMinX + 50, Math.min(TERRENO_WORLD.playMaxX - 50, nx));
+      curZ[i] = Math.max(TERRENO_WORLD.playMinZ + 50, Math.min(TERRENO_WORLD.playMaxZ - 50, nz));
+      curYaw[i] = nyaw;
+      curSpd[i] = spd;
+      curPhase[i] = (curPhase[i] + stepDt * (2.5 + spd * 1.3)) % (Math.PI * 2);
+      actId[i] = aid;
+      roleArr[i] = role;
+      expArr[i] = eid;
+    }
+    hasReceivedAnyPacket = true;
+    nodeInfo.activeCitizens = count;
+    root.visible = connected && hasReceivedAnyPacket;
+  }
+
+  function connect(rawUrl) {
+    const wsUrl = normalizeColabWsUrl(rawUrl);
+    if (!wsUrl) throw new Error('Colab CPU の wss:// URL を入力してください');
+    disconnect();
+    currentUrl = wsUrl;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_COLAB_URL_KEY, wsUrl);
+    } catch { /* ignore */ }
+
+    connecting = true;
+    notify();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const sock = new WebSocket(wsUrl);
+      sock.binaryType = 'arraybuffer';
+      ws = sock;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          connecting = false;
+          try { sock.close(); } catch { /* ignore */ }
+          notify();
+          reject(new Error('Colab CPU ノード接続タイムアウト（セルが稼働中か確認してください）'));
+        }
+      }, 10000);
+
+      sock.onopen = () => {
+        clearTimeout(timer);
+        connected = true;
+        connecting = false;
+        notify();
+        if (!settled) { settled = true; resolve(true); }
+      };
+      sock.onerror = () => {
+        clearTimeout(timer);
+        connected = false;
+        connecting = false;
+        notify();
+        if (!settled) { settled = true; reject(new Error('Colab CPU WebSocket接続失敗（URLを確認してください）')); }
+      };
+      sock.onclose = () => {
+        clearTimeout(timer);
+        connected = false;
+        connecting = false;
+        root.visible = false;
+        notify();
+      };
+      sock.onmessage = (ev) => handleIncoming(ev.data);
+    });
+  }
+
+  function disconnect() {
+    connected = false;
+    connecting = false;
+    hasReceivedAnyPacket = false;
+    root.visible = false;
+    if (ws) { try { ws.close(); } catch { /* ignore */ } ws = null; }
+    nodeInfo.activeCitizens = 0;
+    notify();
+  }
+
+  function sendWorldSync(worldCtx) {
+    if (!connected || !ws || ws.readyState !== 1) return;
+    lastSyncSentAt = performance.now();
+    const nf = worldCtx?.nullFire;
+    const nfAct = Boolean(nf && nf.active);
+    syncTxDv.setInt32(0, PKT_WORLD_SYNC, true);
+    syncTxDv.setFloat32(4, Number(worldCtx?.playerX || 0), true);
+    syncTxDv.setFloat32(8, Number(worldCtx?.playerY || 0), true);
+    syncTxDv.setFloat32(12, Number(worldCtx?.playerZ || 0), true);
+    syncTxDv.setFloat32(16, Number(worldCtx?.stormInt || 0), true);
+    syncTxDv.setFloat32(20, Number(worldCtx?.nightFactor || 0), true);
+    syncTxDv.setInt32(24, nfAct ? 1 : 0, true);
+    syncTxDv.setFloat32(28, nfAct ? Number(nf.x || 0) : 0, true);
+    syncTxDv.setFloat32(32, nfAct ? Number(nf.y || 0) : 0, true);
+    syncTxDv.setFloat32(36, nfAct ? Number(nf.z || 0) : 0, true);
+    syncTxDv.setFloat32(40, Number(worldCtx?.playerVehicle?.cx ?? worldCtx?.playerX ?? 0), true);
+    syncTxDv.setFloat32(44, Number(worldCtx?.playerVehicle?.cz ?? worldCtx?.playerZ ?? 0), true);
+    try { ws.send(syncTxBuf); } catch { /* ignore */ }
+  }
+
+  function renderWithAlpha(alpha, elapsed, px, pz, rebuildVisible) {
+    if (!connected || !hasReceivedAnyPacket) {
+      root.visible = false;
+      return;
+    }
+    root.visible = true;
+
+    if (rebuildVisible) {
+      let vc = 0;
+      const maxD2 = 380 * 380;
+      for (let i = 0; i < COLAB_CLOUD_COUNT && vc < MAX_VIS_COLAB; i++) {
+        const dx = curX[i] - px;
+        const dz = curZ[i] - pz;
+        if (dx * dx + dz * dz <= maxD2) {
+          curY[i] = sampleH(curX[i], curZ[i]);
+          visSlots[vc++] = i;
+        }
+      }
+      visCount = vc;
+    }
+
+    const a = alpha < 0 ? 0 : (alpha > 1 ? 1 : alpha);
+    for (let k = 0; k < visCount; k++) {
+      const i = visSlots[k];
+      const wx = prevX[i] + (curX[i] - prevX[i]) * a;
+      const wy = prevY[i] + (curY[i] - prevY[i]) * a;
+      const wz = prevZ[i] + (curZ[i] - prevZ[i]) * a;
+      const wyaw = wrapPi(prevYaw[i] + wrapPi(curYaw[i] - prevYaw[i]) * a);
+      const ph = prevPhase[i] + wrapPi(curPhase[i] - prevPhase[i]) * a;
+      const bob = Math.abs(Math.sin(ph)) * 0.05 * Math.min(1, curSpd[i] * 0.35);
+
+      dummy.position.set(wx, wy + 0.34, wz);
+      dummy.rotation.set(0, wyaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      meshLegs.setMatrixAt(k, dummy.matrix);
+
+      dummy.position.set(wx, wy + 0.95 + bob, wz);
+      dummy.updateMatrix();
+      meshBody.setMatrixAt(k, dummy.matrix);
+      tmpColor.setHex(CLOUD_COLORS[roleArr[i] & 3]);
+      meshBody.setColorAt(k, tmpColor);
+
+      dummy.position.set(wx, wy + 1.40 + bob, wz);
+      dummy.updateMatrix();
+      meshHead.setMatrixAt(k, dummy.matrix);
+
+      // Floating Golden Cloud Crown/Halo above Cloud Citizens!
+      dummy.position.set(wx, wy + 1.66 + bob + Math.sin(elapsed * 2.5 + i) * 0.03, wz);
+      dummy.rotation.set(0, wyaw + elapsed * 1.2, 0);
+      dummy.updateMatrix();
+      meshHalo.setMatrixAt(k, dummy.matrix);
+    }
+
+    meshLegs.count = visCount;
+    meshBody.count = visCount;
+    meshHead.count = visCount;
+    meshHalo.count = visCount;
+    meshLegs.instanceMatrix.needsUpdate = true;
+    meshBody.instanceMatrix.needsUpdate = true;
+    if (meshBody.instanceColor) meshBody.instanceColor.needsUpdate = true;
+    meshHead.instanceMatrix.needsUpdate = true;
+    meshHalo.instanceMatrix.needsUpdate = true;
+  }
+
+  function update(dt, elapsed, worldCtx = null) {
+    syncAccum += dt;
+    if (connected && syncAccum >= 0.10) {
+      syncAccum = 0;
+      sendWorldSync(worldCtx);
+    }
+    if (!connected || !hasReceivedAnyPacket) return;
+    const alpha = lastPacketAt > 0 ? Math.min(1, (performance.now() - lastPacketAt) / 100.0) : 1.0;
+    renderWithAlpha(alpha, elapsed, worldCtx?.playerX ?? 0, worldCtx?.playerZ ?? 0, true);
+  }
+
+  function renderInterpolated(alpha, elapsed, worldCtx = null) {
+    if (!connected || !hasReceivedAnyPacket) return;
+    const pktAlpha = lastPacketAt > 0 ? Math.min(1, (performance.now() - lastPacketAt) / 100.0) : alpha;
+    renderWithAlpha(pktAlpha, elapsed, worldCtx?.playerX ?? 0, worldCtx?.playerZ ?? 0, false);
+  }
+
+  const mapDotsScratch = new Float32Array(COLAB_CLOUD_COUNT * 2);
+  function getMapDots() {
+    if (!connected || !hasReceivedAnyPacket) return null;
+    for (let i = 0; i < COLAB_CLOUD_COUNT; i++) {
+      mapDotsScratch[i * 2] = curX[i];
+      mapDotsScratch[i * 2 + 1] = curZ[i];
+    }
+    return mapDotsScratch;
+  }
+
+  function getStatus() {
+    return {
+      connected,
+      connecting,
+      url: currentUrl,
+      rttMs: Math.round(rttMs),
+      activeCitizens: connected && hasReceivedAnyPacket ? (nodeInfo.activeCitizens || COLAB_CLOUD_COUNT) : 0,
+      visibleCount: visCount,
+      packetsReceived,
+      latestEvent,
+      recentEvents: recentEvents.slice(0, 5),
+      nodeInfo: { ...nodeInfo },
+    };
+  }
+
+  return {
+    root,
+    connect,
+    disconnect,
+    update,
+    renderInterpolated,
+    getMapDots,
+    getStatus,
+    dispose: disconnect,
+    _injectIncomingForTest: handleIncoming,
+    _setConnectedMockForTest(info = {}) {
+      connected = true;
+      nodeInfo = { ...nodeInfo, ...info };
+      notify();
+    },
+  };
+}

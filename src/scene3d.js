@@ -52,6 +52,7 @@ import { createWildlife2500System } from './npc/wildlife2500System.js';
 import { createPartnerApexSystem } from './npc/partnerApexSystem.js';
 import { createRemoteAiBridge } from './npc/remoteAiBridge.js';
 import { createRenoLegionSystem } from './npc/renoLegionSystem.js';
+import { createColabOvermindSystem } from './npc/colabOvermindSystem.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -467,6 +468,16 @@ export class FirstPersonHouseExplorer {
       if (this.callbacks.onRenoLegionStatusChange) this.callbacks.onRenoLegionStatusChange(status);
     });
 
+    // 4th Node Cloud Offload (Google Colab Pro CPU -> +500 Cloud Citizens + 1B-4B Overmind + Optional Real LLM!)
+    this.colabOvermind = createColabOvermindSystem(this.scene, this.terreno, {
+      onStatusChange: (status) => {
+        if (this.callbacks.onColabOvermindStatusChange) this.callbacks.onColabOvermindStatusChange(status);
+      },
+      onOvermindEvent: (ev) => {
+        if (ev?.textJp) this._notifyStatus(`${ev.titleJp}: ${ev.textJp}`, ev.tone || 'info');
+      },
+    });
+
     // Sync ULTRA-MAX AI caps strictly with SD Frame-Interpolation mode (100% 30FPS AI budget!)
     const initialUltraMax = Boolean(this.adaptive && this.adaptive.isFrameInterpActive());
     if (this.crowd300?.setPerformanceProfile) this.crowd300.setPerformanceProfile({ ultraMax: initialUltraMax });
@@ -776,6 +787,9 @@ export class FirstPersonHouseExplorer {
     }
     if (this.renoLegion?.root && on) {
       this.renoLegion.root.visible = false;
+    }
+    if (this.colabOvermind?.root && on) {
+      this.colabOvermind.root.visible = false;
     }
     if (on && this.nullFire?.isActive && this.nullFire.isActive()) {
       this.nullFire.dismiss(false);
@@ -5647,6 +5661,7 @@ export class FirstPersonHouseExplorer {
       partner: this.partnerApex ? this.partnerApex.getSummary() : null,
       remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
       renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
+      colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
         destNameJp: this.npcChauffeur.destNameJp,
@@ -5770,6 +5785,24 @@ export class FirstPersonHouseExplorer {
     if (!this.renoLegion) return;
     this.renoLegion.disconnect();
     this._notifyStatus('OPPO Reno5 A ノードを切断しました', 'info');
+  }
+
+  // 4th-Node Cloud Offload (Google Colab Pro CPU — +500 Cloud Citizens + 1B-4B Overmind + Optional LLM!)
+  getColabOvermindStatus() {
+    return this.colabOvermind ? this.colabOvermind.getStatus() : { connected: false, activeCitizens: 0 };
+  }
+
+  async connectColabOvermind(wsUrl) {
+    if (!this.colabOvermind) throw new Error('Colab Overmind system unavailable');
+    const ok = await this.colabOvermind.connect(wsUrl);
+    this._notifyStatus('☁️ Google Colab Pro CPU (+500クラウド文明＆世界監督AI) へ接続完了！', 'ok');
+    return ok;
+  }
+
+  disconnectColabOvermind() {
+    if (!this.colabOvermind) return;
+    this.colabOvermind.disconnect();
+    this._notifyStatus('Google Colab Pro CPU ノードを切断しました', 'info');
   }
 
   joinNpcCommunity(commId) {
@@ -7186,6 +7219,7 @@ export class FirstPersonHouseExplorer {
     if (this.partnerApex?.dispose) this.partnerApex.dispose();
     if (this.remoteAiBridge?.disconnect) this.remoteAiBridge.disconnect();
     if (this.renoLegion?.dispose) this.renoLegion.dispose();
+    if (this.colabOvermind?.dispose) this.colabOvermind.dispose();
     if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
@@ -10627,11 +10661,13 @@ export class FirstPersonHouseExplorer {
             if (this.wildlife2500) this.wildlife2500.update(stepDt, elapsed, nctx);
             if (this.partnerApex) this.partnerApex.update(stepDt, elapsed, nctx);
             if (this.renoLegion) this.renoLegion.update(stepDt, elapsed, nctx);
+            if (this.colabOvermind) this.colabOvermind.update(stepDt, elapsed, nctx);
           } else {
             const alphaW = Math.max(0, Math.min(1, st.wildAccum / simInt));
             if (this.wildlife2500?.renderInterpolated) this.wildlife2500.renderInterpolated(alphaW, elapsed, nctx);
             if (this.partnerApex?.renderInterpolated) this.partnerApex.renderInterpolated(alphaW, elapsed, nctx);
             if (this.renoLegion?.renderInterpolated) this.renoLegion.renderInterpolated(alphaW, elapsed, nctx);
+            if (this.colabOvermind?.renderInterpolated) this.colabOvermind.renderInterpolated(alphaW, elapsed, nctx);
           }
 
           const dispFps = st.emaRawDtMs > 0.5 ? (1000 / st.emaRawDtMs) : 60;
@@ -10659,6 +10695,9 @@ export class FirstPersonHouseExplorer {
           }
           if (this.renoLegion) {
             this.renoLegion.update(dt, elapsed, nctx);
+          }
+          if (this.colabOvermind) {
+            this.colabOvermind.update(dt, elapsed, nctx);
           }
           if (this.adaptive?.setInterpTelemetry) {
             const dispFps = this._aiInterp && this._aiInterp.emaRawDtMs > 0.5 ? (1000 / this._aiInterp.emaRawDtMs) : 30;
@@ -11715,6 +11754,7 @@ export class FirstPersonHouseExplorer {
           wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
           partner: this.partnerApex ? this.partnerApex.getSummary() : null,
           renoLegionDots: this.renoLegion ? this.renoLegion.getMapDots() : null,
+          colabCloudDots: this.colabOvermind ? this.colabOvermind.getMapDots() : null,
           nullFire: this.getNullFireState(),
         };
       }
@@ -11765,6 +11805,7 @@ export class FirstPersonHouseExplorer {
             partner: this.partnerApex ? this.partnerApex.getSummary() : null,
             remoteAi: this.remoteAiBridge ? this.remoteAiBridge.getStatus() : null,
             renoLegion: this.renoLegion ? this.renoLegion.getStatus() : null,
+            colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
           });
         }
       }
