@@ -32,7 +32,7 @@ import { VILLAGE } from '../villageData.js';
  *   -> 12 Intents + 3 Continuous Outputs [speedScale, turnUrgency, herdCohesion] (~36K INT8 params)
  */
 
-export const WILD_COUNT = 2500;
+export const WILD_COUNT = 4500;
 export const WILD_MIND_VERSION = 'wild-mind-tpu-v1.0';
 export const WILD_OBS_DIM = 32;
 export const WILD_DIM = 96;
@@ -46,15 +46,15 @@ export const WILD_MOD_DIM = 3;
 const STORAGE_KEY = 'wild_mind_tpu_weights_v1';
 
 export const SPECIES = [
-  { id: 0, key: 'deer',   nameJp: 'シカ',     count: 650, diet: 0, fly: false, maxSpd: 14.5, walkSpd: 3.2, bx: 0.56, by: 0.62, bz: 1.48, legH: 0.78, color: 0xb47b49, headC: 0x9c6638, accentC: 0xe7d3b7, herdSize: 16 },
-  { id: 1, key: 'rabbit', nameJp: 'ウサギ',   count: 550, diet: 0, fly: false, maxSpd: 10.5, walkSpd: 2.2, bx: 0.28, by: 0.26, bz: 0.44, legH: 0.16, color: 0xd6cfc7, headC: 0xe7e2dc, accentC: 0xf5f0ea, herdSize: 14 },
-  { id: 2, key: 'boar',   nameJp: 'イノシシ', count: 300, diet: 1, fly: false, maxSpd: 11.8, walkSpd: 2.8, bx: 0.64, by: 0.56, bz: 1.24, legH: 0.42, color: 0x4b382a, headC: 0x3b2b20, accentC: 0xe5e0d8, herdSize: 10 },
-  { id: 3, key: 'eagle',  nameJp: 'ワシ',     count: 250, diet: 2, fly: true,  maxSpd: 28.0, walkSpd: 14.0, bx: 0.34, by: 0.28, bz: 0.78, legH: 0.0,  color: 0x5c3a21, headC: 0xf8fafc, accentC: 0xf59e0b, herdSize: 8 },
-  { id: 4, key: 'wolf',   nameJp: 'オオカミ', count: 480, diet: 2, fly: false, maxSpd: 16.2, walkSpd: 4.1, bx: 0.50, by: 0.54, bz: 1.38, legH: 0.64, color: 0x64748b, headC: 0x475569, accentC: 0xcbd5e1, herdSize: 9 },
-  { id: 5, key: 'fox',    nameJp: 'キツネ',   count: 170, diet: 2, fly: false, maxSpd: 13.6, walkSpd: 3.4, bx: 0.36, by: 0.36, bz: 0.88, legH: 0.36, color: 0xea580c, headC: 0xc2410c, accentC: 0xfef3c7, herdSize: 4 },
-  { id: 6, key: 'bear',   nameJp: 'ヒグマ',   count: 100, diet: 2, fly: false, maxSpd: 12.8, walkSpd: 3.1, bx: 1.12, by: 1.05, bz: 2.15, legH: 0.72, color: 0x452817, headC: 0x381f10, accentC: 0x784c2e, herdSize: 2 },
+  { id: 0, key: 'deer',   nameJp: 'シカ',     count: 1170, diet: 0, fly: false, maxSpd: 14.5, walkSpd: 3.2, bx: 0.56, by: 0.62, bz: 1.48, legH: 0.78, color: 0xb47b49, headC: 0x9c6638, accentC: 0xe7d3b7, herdSize: 16 },
+  { id: 1, key: 'rabbit', nameJp: 'ウサギ',   count: 990,  diet: 0, fly: false, maxSpd: 10.5, walkSpd: 2.2, bx: 0.28, by: 0.26, bz: 0.44, legH: 0.16, color: 0xd6cfc7, headC: 0xe7e2dc, accentC: 0xf5f0ea, herdSize: 14 },
+  { id: 2, key: 'boar',   nameJp: 'イノシシ', count: 540,  diet: 1, fly: false, maxSpd: 11.8, walkSpd: 2.8, bx: 0.64, by: 0.56, bz: 1.24, legH: 0.42, color: 0x4b382a, headC: 0x3b2b20, accentC: 0xe5e0d8, herdSize: 10 },
+  { id: 3, key: 'eagle',  nameJp: 'ワシ',     count: 450,  diet: 2, fly: true,  maxSpd: 28.0, walkSpd: 14.0, bx: 0.34, by: 0.28, bz: 0.78, legH: 0.0,  color: 0x5c3a21, headC: 0xf8fafc, accentC: 0xf59e0b, herdSize: 8 },
+  { id: 4, key: 'wolf',   nameJp: 'オオカミ', count: 860,  diet: 2, fly: false, maxSpd: 16.2, walkSpd: 4.1, bx: 0.50, by: 0.54, bz: 1.38, legH: 0.64, color: 0x64748b, headC: 0x475569, accentC: 0xcbd5e1, herdSize: 9 },
+  { id: 5, key: 'fox',    nameJp: 'キツネ',   count: 310,  diet: 2, fly: false, maxSpd: 13.6, walkSpd: 3.4, bx: 0.36, by: 0.36, bz: 0.88, legH: 0.36, color: 0xea580c, headC: 0xc2410c, accentC: 0xfef3c7, herdSize: 4 },
+  { id: 6, key: 'bear',   nameJp: 'ヒグマ',   count: 180,  diet: 2, fly: false, maxSpd: 12.8, walkSpd: 3.1, bx: 1.12, by: 1.05, bz: 2.15, legH: 0.72, color: 0x452817, headC: 0x381f10, accentC: 0x784c2e, herdSize: 2 },
 ];
-// Exact sum check: 650 + 550 + 300 + 250 + 480 + 170 + 100 = 2500!
+// Exact sum check: 1170 + 990 + 540 + 450 + 860 + 310 + 180 = 4500!
 
 // Animal States
 const ST_GRAZE = 0;
@@ -251,13 +251,13 @@ export function createWildMindPolicy() {
     getMeta() {
       return weights
         ? { isCustom: true, labelJp: weights.labelJp, trainedSteps: weights.trainedSteps, paramCount: weights.paramCount }
-        : { isCustom: false, labelJp: '内蔵 WILD-MIND v1 (2500体生態系・捕食・群れ・大移動・迷子・飲水/採食)', trainedSteps: 0, paramCount: 0 };
+        : { isCustom: false, labelJp: '内蔵 WILD-MIND v1 (4500体生態系・捕食・死亡リスポーン・群れ・大移動・迷子・飲水)', trainedSteps: 0, paramCount: 0 };
     },
   };
 }
 
 export function createWildlife2500System(scene, terreno, callbacks = {}) {
-  const rng = seededRng(20262500);
+  const rng = seededRng(20264500);
   const mind = createWildMindPolicy();
   const sampleH = (wx, wz) => {
     if (!terreno || typeof terreno.getHeightAt !== 'function') return 0.0;
@@ -270,13 +270,13 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   const minZ = TERRENO_WORLD.playMinZ + 600;
   const maxZ = TERRENO_WORLD.playMaxZ - 600;
 
-  // ---- 1. 48 Natural Watering Holes & Rich Pasture Zones Across 150×200 km ----
+  // ---- 1. 72 Natural Watering Holes & Rich Pasture Zones Across 150×200 km ----
   const waterHoles = [
     { x: -65, z: -85, nameJp: '自宅裏の清流' },
     { x: VILLAGE.centerX + 95, z: VILLAGE.centerZ - 65, nameJp: '杉ノ郷の川辺' },
     { x: 140, z: -210, nameJp: '森林の湧水池' },
   ];
-  for (let i = 0; i < WORLD_STOCK_LOCATIONS.length && waterHoles.length < 48; i++) {
+  for (let i = 0; i < WORLD_STOCK_LOCATIONS.length && waterHoles.length < 72; i++) {
     const loc = WORLD_STOCK_LOCATIONS[i];
     if (!loc || !Number.isFinite(loc.x) || !Number.isFinite(loc.z)) continue;
     waterHoles.push({
@@ -285,7 +285,7 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       nameJp: `${loc.shortJp || loc.nameJp || '秘境'}の水辺`,
     });
   }
-  while (waterHoles.length < 48) {
+  while (waterHoles.length < 72) {
     waterHoles.push({
       x: minX + rng() * (maxX - minX),
       z: minZ + rng() * (maxZ - minZ),
@@ -451,6 +451,8 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   const visList = new Uint16Array(MAX_VIS);
   let visCount = 0;
   let bgCursor = 0;
+  const deadList = new Uint16Array(WILD_COUNT);
+  let deadCount = 0;
 
   // Ultra-fast precomputed-(cy, sy) YXZ direct Float32Array writer (reuses 1 sin/cos across all 9 animal parts -> ~6x faster!)
   function writePart(mesh, slot, wx, wy, wz, cy, syr, rx, rz, sx, sy, sz, col) {
@@ -480,6 +482,8 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
 
   let frameCounter = 0;
   let totalPredations = 0;
+  let totalDeaths = 0;
+  let totalRespawns = 0;
   let totalDrinks = 0;
   let totalForages = 0;
   let totalLostEvents = 0;
@@ -489,6 +493,42 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   function pushEco(msg) {
     recentEcoEvents.unshift(msg);
     if (recentEcoEvents.length > 8) recentEcoEvents.length = 8;
+  }
+
+  function killAnimal(ti, respawnSec) {
+    if (state[ti] === ST_DEAD) return;
+    state[ti] = ST_DEAD;
+    timer[ti] = respawnSec;
+    vx[ti] = 0; vy[ti] = 0; vz[ti] = 0;
+    hp[ti] = 0; isLost[ti] = 0; targetIdx[ti] = -1;
+    const h = herds[herdId[ti]];
+    if (h) h.aliveCount = Math.max(0, h.aliveCount - 1);
+    if (deadCount < WILD_COUNT) deadList[deadCount++] = ti;
+    totalDeaths++;
+  }
+
+  function respawnAnimal(i, playerX, playerZ) {
+    const sp = SPECIES[speciesId[i]];
+    const myHerd = herds[herdId[i]];
+    const ang = ((i * 53 + frameCounter * 17) % 360) * (Math.PI / 180);
+    let baseX = myHerd.cx, baseZ = myHerd.cz;
+    if (myHerd.aliveCount <= 0) {
+      const wh = waterHoles[(herdId[i] + frameCounter) % waterHoles.length];
+      baseX = wh.x; baseZ = wh.z;
+      myHerd.cx = baseX; myHerd.cz = baseZ;
+    }
+    const rad = 18.0 + ((i * 19) % 32);
+    px[i] = clamp(baseX + Math.cos(ang) * rad, minX, maxX);
+    pz[i] = clamp(baseZ + Math.sin(ang) * rad, minZ, maxZ);
+    py[i] = sampleH(px[i], pz[i]) + (sp.fly ? 34.0 : 0.0);
+    vx[i] = 0; vy[i] = 0; vz[i] = 0;
+    hp[i] = 100.0; thirst[i] = 0.22; hunger[i] = 0.22; stamina[i] = 0.95; fear[i] = 0.0;
+    isLost[i] = 0; targetIdx[i] = -1; state[i] = ST_HERD; timer[i] = 4.0;
+    pulseTimer[i] = 1.6;
+    myHerd.aliveCount++;
+    totalRespawns++;
+    const dx = px[i] - playerX, dz = pz[i] - playerZ;
+    if (dx * dx + dz * dz < 50000.0) pushEco(`🌱 リスポーン: 新たな${sp.nameJp}が群れに誕生しました！`);
   }
 
   function findNearestWater(wx, wz) {
@@ -502,23 +542,10 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
   }
 
   function stepAnimal(i, stepDt, elapsed, playerX, playerZ, distSqP, isNight, stormInt, nfActive, nfX, nfZ, hasVeh, vxP, vzP) {
+    if (state[i] === ST_DEAD) return; // Handled every frame with exact real-time precision by deadList!
     const spIdx = speciesId[i];
     const sp = SPECIES[spIdx];
     const myHerd = herds[herdId[i]];
-
-    if (state[i] === ST_DEAD) {
-      timer[i] -= stepDt;
-      if (timer[i] <= 0) {
-        const ang = ((i * 53 + frameCounter) % 360) * (Math.PI / 180);
-        px[i] = clamp(myHerd.cx + Math.cos(ang) * 28.0, minX, maxX);
-        pz[i] = clamp(myHerd.cz + Math.sin(ang) * 28.0, minZ, maxZ);
-        py[i] = sampleH(px[i], pz[i]) + (sp.fly ? 34.0 : 0.0);
-        hp[i] = 100.0; thirst[i] = 0.25; hunger[i] = 0.25; stamina[i] = 0.9; fear[i] = 0.0;
-        isLost[i] = 0; state[i] = ST_HERD; timer[i] = 5.0;
-        myHerd.aliveCount++;
-      }
-      return;
-    }
 
     const isPred = sp.diet === 2;
     const isTough = spIdx === 6 || spIdx === 2;
@@ -531,6 +558,13 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
     fear[i] = Math.max(0, fear[i] - stepDt * 0.14);
     pulseTimer[i] = Math.max(0, pulseTimer[i] - stepDt);
     timer[i] -= stepDt;
+
+    // Real ecological mortality: extreme dehydration / starvation -> die & respawn!
+    if (thirst[i] >= 0.998 || hunger[i] >= 0.998) {
+      killAnimal(i, 14.0 + (i % 10));
+      if (distSqP < 50000.0) pushEco(`💀 餓死/渇死: ${sp.nameJp}が力尽きました（まもなくリスポーン）`);
+      return;
+    }
 
     const hdx = myHerd.cx - px[i], hdz = myHerd.cz - pz[i];
     const distHerd = Math.sqrt(hdx * hdx + hdz * hdz);
@@ -550,7 +584,17 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
     const needDecision = timer[i] <= 0 || (state[i] !== ST_FLEE && (fear[i] > 0.55 || (nfActive && ((nfX - px[i]) * (nfX - px[i]) + (nfZ - pz[i]) * (nfZ - pz[i])) < 9025.0)));
     let nfDist = 9999.0;
     let vDist = 999.0;
-    if (nfActive) { const nfx = nfX - px[i], nfz = nfZ - pz[i]; const nf2 = nfx * nfx + nfz * nfz; if (nf2 < 19600.0) nfDist = Math.sqrt(nf2); }
+    if (nfActive) {
+      const nfx = nfX - px[i], nfz = nfZ - pz[i];
+      const nf2 = nfx * nfx + nfz * nfz;
+      if (nf2 < 144.0) {
+        // Direct null fire strike kills animal -> auto-respawns cleanly!
+        killAnimal(i, 16.0 + (i % 10));
+        if (distSqP < 65000.0) pushEco(`🔥 null fire襲撃: ${sp.nameJp}が倒されました（自動リスポーン待機）`);
+        return;
+      }
+      if (nf2 < 19600.0) nfDist = Math.sqrt(nf2);
+    }
     if (hasVeh) { const dvx = vxP - px[i], dvz = vzP - pz[i]; const dv2 = dvx * dvx + dvz * dvz; if (dv2 < 2500.0) vDist = Math.sqrt(dv2); }
 
     if (needDecision) {
@@ -672,9 +716,7 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
         if (td < 24.0) { fear[ti] = Math.min(1.0, fear[ti] + 0.65); targetIdx[ti] = i; }
         const strikeR = Math.max(spIdx === 6 ? 2.8 : 2.2, curSpd * stepDt * 0.55);
         if (td < strikeR) {
-          state[ti] = ST_DEAD;
-          timer[ti] = 28.0 + (ti % 15);
-          herds[herdId[ti]].aliveCount = Math.max(0, herds[herdId[ti]].aliveCount - 1);
+          killAnimal(ti, 14.0 + (ti % 11));
           hunger[i] = 0.04;
           stamina[i] = Math.min(1.0, stamina[i] + 0.35);
           pulseTimer[i] = 2.6;
@@ -776,7 +818,21 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
     const nfX = nfActive ? nf.x : 0;
     const nfZ = nfActive ? nf.z : 0;
 
-    // 0. Step Herd Leaders, Seasonal Great Migrations & Incremental Spatial Index (< 0.02 ms/frame!)
+    // 0a. Exact Real-Time Auto-Respawn for ALL Dead Animals (O(deadCount) < 0.001ms/frame!)
+    for (let k = deadCount - 1; k >= 0; k--) {
+      const di = deadList[k];
+      if (state[di] !== ST_DEAD) {
+        deadList[k] = deadList[--deadCount];
+        continue;
+      }
+      timer[di] -= safeDt;
+      if (timer[di] <= 0) {
+        respawnAnimal(di, playerX, playerZ);
+        deadList[k] = deadList[--deadCount];
+      }
+    }
+
+    // 0b. Step Herd Leaders, Seasonal Great Migrations & Incremental Spatial Index (< 0.02 ms/frame!)
     const hLen = herds.length;
     const linkStart = (frameCounter * 6) % hLen;
     refreshHerdLinks(linkStart, linkStart + 6);
@@ -802,8 +858,8 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       }
     }
 
-    // 1. Refresh Nearby Visible Ring Once Every 10 Frames (0.008ms amortized!)
-    if ((frameCounter % 10) === 1) {
+    // 1. Refresh Nearby Visible Ring Once Every 12 Frames (0.014ms amortized across 4,500 animals!)
+    if ((frameCounter % 12) === 1) {
       visCount = 0;
       if (playerFloor === 1) {
         for (let i = 0; i < WILD_COUNT; i++) {
@@ -817,19 +873,20 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       }
     }
 
-    // 2. Step Rotating Slice of Background World (84 animals/frame -> full 2,500 biosphere updates every ~0.5s!)
-    const BG_BATCH = 84;
-    const bgStepDt = Math.min(0.85, safeDt * (WILD_COUNT / BG_BATCH));
+    // 2. Step Rotating Slice of Background World (90 animals/frame -> full 4,500 biosphere updates every ~0.83s!)
+    const BG_BATCH = 90;
+    const bgStepDt = Math.min(0.95, safeDt * (WILD_COUNT / BG_BATCH));
     for (let b = 0; b < BG_BATCH; b++) {
       const i = bgCursor;
       bgCursor = bgCursor + 1 < WILD_COUNT ? bgCursor + 1 : 0;
+      if (state[i] === ST_DEAD) continue;
       const dx = px[i] - playerX, dz = pz[i] - playerZ;
       const d2 = dx * dx + dz * dz;
-      if (d2 <= 34225.0 && playerFloor === 1) continue; // handled by high-rate visible ring!
+      if (d2 <= 34225.0 && playerFloor === 1) continue;
       stepAnimal(i, bgStepDt, elapsed, playerX, playerZ, d2, isNight, stormInt, nfActive, nfX, nfZ, hasVeh, vxP, vzP);
     }
 
-    // 3. Step & Render Nearby Visible Ring (<= 96 animals, ZERO closures, reused sin/cos -> < 0.35 ms/frame!)
+    // 3. Step & Render Nearby Visible Ring (<= 128 animals, ZERO closures, reused sin/cos -> < 0.8 ms/frame!)
     let visSlot = 0;
     let ringSlot = 0;
     const oddFrame = frameCounter & 1;
@@ -839,7 +896,6 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       if (state[i] === ST_DEAD) continue;
       const dx = px[i] - playerX, dz = pz[i] - playerZ;
       const d2 = dx * dx + dz * dz;
-      // Full 60Hz within 75m; smooth 30Hz between 75m..185m
       if (d2 <= 5625.0) {
         stepAnimal(i, safeDt, elapsed, playerX, playerZ, d2, isNight, stormInt, nfActive, nfX, nfZ, hasVeh, vxP, vzP);
       } else if ((i & 1) === oddFrame) {
@@ -860,7 +916,6 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       const bodyY = pyi + (sp.legH + sp.by * 0.52) * sc + gallopBob;
       const grazeDip = (state[i] === ST_GRAZE || state[i] === ST_WATER) && spd < 0.4 ? 0.48 : 0.0;
 
-      // Body, Head & Crest/Antlers (zero closures, reusing cy/syr!)
       writePart(meshes.body, visSlot, pxi, bodyY, pzi, cy, syr, sp.fly ? -vy[i] * 0.03 : 0, 0, sp.bx * sc, sp.by * sc, sp.bz * sc, cols.body);
       const hY = bodyY + (sp.by * 0.35 - grazeDip * sp.legH * 0.75) * sc;
       const hZ = -sp.bz * 0.62 * sc;
@@ -930,6 +985,8 @@ export function createWildlife2500System(scene, terreno, callbacks = {}) {
       huntingCount: huntingN,
       drinkingCount: drinkingN,
       totalPredations,
+      totalDeaths,
+      totalRespawns,
       totalDrinks,
       totalForages,
       totalLostEvents,

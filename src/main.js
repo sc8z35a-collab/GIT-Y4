@@ -1255,7 +1255,7 @@ function syncWildAiUi() {
     wildAiMetaEl.textContent = `${meta.labelJp || 'WILD-MIND v1.0'}${stepsTxt}`;
   }
   if (wildAiBadgeEl) {
-    wildAiBadgeEl.textContent = meta.isCustom ? 'TPU-WILD' : '2500 WILD';
+    wildAiBadgeEl.textContent = meta.isCustom ? 'TPU-WILD' : '4500 WILD';
     wildAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
   }
   if (btnWildAiReset) {
@@ -1646,7 +1646,7 @@ if (btnNpcAiImport && inputNpcAiWeights) {
       if (String(peek?.version || '').startsWith('wild-mind')) {
         const meta = explorer.loadWildMindWeights(text);
         syncWildAiUi();
-        showStatusToast(`WILD-ECOSYSTEM 2500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
+        showStatusToast(`WILD-ECOSYSTEM 4500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
       } else if (String(peek?.version || '').startsWith('citizen-mind')) {
         explorer.loadCitizenMindWeights(text);
         showStatusToast('300体文明・交易・集団行動AI（CITIZEN-MIND）を読み込みました！', 'ok');
@@ -1730,7 +1730,7 @@ if (btnWildAiImport && inputWildAiWeights) {
       const text = await file.text();
       const meta = explorer.loadWildMindWeights(text);
       syncWildAiUi();
-      showStatusToast(`WILD-ECOSYSTEM 2500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
+      showStatusToast(`WILD-ECOSYSTEM 4500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
     } catch (err) {
       showStatusToast(`動物生態系AI読込エラー：${err?.message || err}`, 'error');
     } finally {
@@ -1744,7 +1744,7 @@ if (btnWildAiReset) {
     try {
       explorer.resetWildMindWeights();
       syncWildAiUi();
-      showStatusToast('WILD-ECOSYSTEM 2500 AI を内蔵モデルに戻しました', 'info');
+      showStatusToast('WILD-ECOSYSTEM 4500 AI を内蔵モデルに戻しました', 'info');
     } catch (err) {
       showStatusToast(`動物生態系AIリセットエラー：${err?.message || err}`, 'error');
     }
@@ -2577,7 +2577,7 @@ function renderCommHub() {
       chips.push(
         `🐾 野生動物 ${wl.aliveAnimals}/${wl.totalAnimals}体`,
         `🦌 群れ ${wl.herdCount}（大移動${wl.migratingHerds}）`,
-        `🥩 捕食 ${wl.totalPredations}件`,
+        `🥩 捕食 ${wl.totalPredations} ・ 🌱復活 ${wl.totalRespawns || 0}`,
         `🐾 迷子 ${wl.lostCount}体（再会${wl.totalReunions}）`,
         `💧 飲水 ${wl.totalDrinks} ・ 🌿採食 ${wl.totalForages}`,
       );
@@ -2661,7 +2661,7 @@ function renderCommHub() {
       ...(Array.isArray(wl?.recentEcoEvents) ? wl.recentEcoEvents.slice(0, 4) : []),
       ...data.recentEvents,
     ].slice(0, 12);
-    const evs = merged.length > 0 ? merged : ['世界は平和に動いています…（人間300体＋野生動物2,500体が自律行動中）'];
+    const evs = merged.length > 0 ? merged : ['世界は平和に動いています…（人間300体＋野生動物4,500体が自律行動中）'];
     for (let i = 0; i < evs.length; i++) {
       const item = document.createElement('div');
       item.className = 'comm-feed-item';
