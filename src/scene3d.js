@@ -5897,6 +5897,106 @@ export class FirstPersonHouseExplorer {
     return true;
   }
 
+  // POCO F7 60-70% Edge Hybrid Telemetry (~300B JSON -> drives local 3D audio, 120Hz radar, GPU post-FX, haptics & vault!)
+  getCloudEdgeTelemetry() {
+    const px = Number(this.playerPos?.x || 0);
+    const py = Number(this.floorY || 0);
+    const pz = Number(this.playerPos?.z || 0);
+    const stormObj = this.terreno?.storm || null;
+    const stormInt = stormObj ? Number(stormObj.getIntensity?.() || 0) : 0;
+    const thunderFlash = stormObj && Number.isFinite(stormObj.lightningFlash) ? Number(stormObj.lightningFlash) : 0;
+    const nightFactor = Number(this._npcWorldCtx?.nightFactor || 0);
+    const hPod = this.house?.hyperPod || null;
+    const inPod = Boolean(this.ridingHyperPod || this.currentFloor === -60);
+    const podSpeedKmh = (inPod && hPod) ? Number(hPod.speedKmh || 0) : 0;
+
+    let vehObj = null;
+    if (this.drivingVehicle === 'camper') vehObj = this.house?.camper;
+    else if (this.drivingVehicle === 'kei') vehObj = this.house?.kei;
+    else if (this.drivingVehicle === 'armor') vehObj = this.house?.armorCamper;
+    const vehSpeedKmh = vehObj?.pose ? Math.abs(Number(vehObj.pose.speed || 0)) * 3.6 : 0;
+    const vehLatG = vehObj?.pose ? Number(vehObj.pose.latG || 0) : 0;
+    const vehLonG = vehObj?.pose ? Number(vehObj.pose.lonG || 0) : 0;
+
+    const nf = this.nullFire;
+    const nfActive = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive());
+    const nfPos = (nfActive && nf?.pos) ? nf.pos : null;
+    const nfDist = nfPos ? Math.hypot(nfPos.x - px, nfPos.z - pz) : 9999;
+
+    const pSum = this.partnerApex ? this.partnerApex.getSummary() : null;
+    const pState = this.partnerApex?.state || null;
+    const pFiring = Boolean(pState && pState.bolt && pState.bolt.active);
+
+    // Compact nearest 24 citizens relative to player for POCO's 120Hz native radar!
+    const radarCitizens = [];
+    const cloudDots = this.colabOvermind?.getMapDots ? this.colabOvermind.getMapDots() : null;
+    if (cloudDots && cloudDots.length >= 2) {
+      const n = Math.min(24, Math.floor(cloudDots.length / 2));
+      for (let i = 0; i < n; i++) {
+        const dx = cloudDots[i * 2] - px;
+        const dz = cloudDots[i * 2 + 1] - pz;
+        if (Math.hypot(dx, dz) <= 220) {
+          radarCitizens.push([Math.round(dx * 10) / 10, Math.round(dz * 10) / 10, i < 16 ? 4 : 0]);
+        }
+      }
+    }
+
+    return {
+      player: {
+        x: Math.round(px * 10) / 10,
+        y: Math.round(py * 10) / 10,
+        z: Math.round(pz * 10) / 10,
+        yaw: Number((this.yaw || 0).toFixed(3)),
+        pitch: Number((this.pitch || 0).toFixed(3)),
+        floor: this.currentFloor || 1,
+        inPod,
+        podSpeedKmh: Math.round(podSpeedKmh),
+      },
+      env: {
+        stormInt: Number(stormInt.toFixed(2)),
+        nightFactor: Number(nightFactor.toFixed(2)),
+        thunderFlash: Number(thunderFlash.toFixed(2)),
+      },
+      vehicle: {
+        key: this.drivingVehicle || '',
+        speedKmh: Math.round(vehSpeedKmh),
+        latG: Number(vehLatG.toFixed(2)),
+        lonG: Number(vehLonG.toFixed(2)),
+      },
+      partner: pSum ? {
+        ...pSum,
+        firing: pFiring,
+      } : null,
+      nullFire: {
+        active: nfActive,
+        x: nfPos ? Math.round(nfPos.x * 10) / 10 : 0,
+        y: nfPos ? Math.round(nfPos.y * 10) / 10 : 0,
+        z: nfPos ? Math.round(nfPos.z * 10) / 10 : 0,
+        dist: Math.round(nfDist),
+      },
+      radarCitizens,
+    };
+  }
+
+  // Restore POCO F7 IndexedDB Persistent Memory Vault into Partner + CPU #5 (14B/32B) + CPU #1!
+  restoreMemoryVault(vaultPayload) {
+    if (!vaultPayload || typeof vaultPayload !== 'object') return false;
+    if (this.partnerApex?.state && Number.isFinite(vaultPayload.partnerTrust)) {
+      this.partnerApex.state.trust = Math.max(0, Math.min(100, Number(vaultPayload.partnerTrust)));
+    }
+    if (vaultPayload.partnerCommandMode && this.partnerApex?.setCommandMode) {
+      this.partnerApex.setCommandMode(vaultPayload.partnerCommandMode);
+    }
+    const mems = Array.isArray(vaultPayload.episodicMemories) ? vaultPayload.episodicMemories : [];
+    let pushed = 0;
+    if (mems.length > 0) {
+      if (this.colabLlmBrain?.restoreMemories && this.colabLlmBrain.restoreMemories(mems)) pushed++;
+      if (this.remoteAiBridge?.restorePartnerMemories && this.remoteAiBridge.restorePartnerMemories(mems)) pushed++;
+    }
+    this._notifyStatus(`💾 POCO記憶Vault復元完了（エピソード${mems.length}件・クラウド同期${pushed}台）`, 'ok');
+    return { restoredMemories: mems.length, cloudNodesSynced: pushed };
+  }
+
   // AETHER-BUDDY MoE 20M/100M/200M/2.0B Partner ("アイラ・OMEGA") APIs
   async loadPartnerApexWeights(arrayBuffer) {
     if (!this.partnerApex) return null;

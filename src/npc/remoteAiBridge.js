@@ -398,6 +398,14 @@ export function createRemoteAiBridge(onStatusOrCallbacks = null) {
     }));
   }
 
+  function restorePartnerMemories(memories = []) {
+    if (!connected || !Array.isArray(memories) || memories.length === 0) return false;
+    return sendRaw(JSON.stringify({
+      type: 'RESTORE_MEMORIES',
+      memories: memories.slice(-120).map((s) => String(s || '').slice(0, 120)),
+    }));
+  }
+
   function queueCrowdObs(npcIdx, obs96) {
     if (!connected || !remoteNodeInfo.crowdLoaded) return;
     if (crowdQueueCount >= MAX_CROWD_BATCH) flushCrowdBatch();
@@ -455,6 +463,7 @@ export function createRemoteAiBridge(onStatusOrCallbacks = null) {
     sendPartnerCommand,
     sendPartnerDirective,
     sendPartnerChat,
+    restorePartnerMemories,
     getLatestPartnerResult: () => (connected && remoteNodeInfo.partnerLoaded ? latestPartnerResult : null),
     getLatestCloudFullPose: () => (connected && remoteNodeInfo.partnerLoaded ? latestCloudFullPose : null),
     isPartnerOffloadActive: () => connected && Boolean(remoteNodeInfo.partnerLoaded),

@@ -2978,12 +2978,21 @@ async function bootExplorer() {
           case 'partnerChat': return explorer.sendPartnerChat?.(String(arg || ''));
           case 'setZeroAi': return explorer.setPocoZeroAiMode?.(Boolean(arg), false);
           case 'connectCluster4': return explorer.connectAll4ColabNodes?.(arg || {});
+          case 'restoreMemoryVault': return explorer.restoreMemoryVault?.(arg || {});
+          case 'setCleanFeed': {
+            const hide = Boolean(arg);
+            for (const el of [hudTopEl, partnerMiniHud, statusToastEl, npcSocialCard]) {
+              if (el) el.style.opacity = hide ? '0' : '';
+            }
+            return hide;
+          }
           default: return null;
         }
       },
       getHudSnapshot() {
         if (!explorer) return null;
         const tel = explorer.adaptive?.getTelemetry ? explorer.adaptive.getTelemetry() : {};
+        const edge = explorer.getCloudEdgeTelemetry ? explorer.getCloudEdgeTelemetry() : {};
         return {
           fps: tel.fps || 0,
           frameMs: tel.frameMs || '0',
@@ -2991,9 +3000,13 @@ async function bootExplorer() {
           triangles: tel.triangles || 0,
           renderer: explorer.getWebGLRendererName ? explorer.getWebGLRendererName() : 'WebGL',
           driving: explorer.drivingVehicle || null,
-          partner: explorer.getPartnerApexSummary ? explorer.getPartnerApexSummary() : null,
+          partner: edge.partner || (explorer.getPartnerApexSummary ? explorer.getPartnerApexSummary() : null),
           cluster4: explorer.getCluster4Status ? explorer.getCluster4Status() : null,
-          nullFire: explorer.getNullFireState ? explorer.getNullFireState() : null,
+          nullFire: edge.nullFire || (explorer.getNullFireState ? explorer.getNullFireState() : null),
+          player: edge.player || null,
+          env: edge.env || null,
+          vehicle: edge.vehicle || null,
+          radarCitizens: edge.radarCitizens || [],
           aimPrompt: explorer._cachedAim?.prompt || '',
         };
       },

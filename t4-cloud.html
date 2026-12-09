@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>NVIDIA T4 Cloud GPU 受信クライアント — POCO F7 Zero-GPU Mode</title>
+  <title>NVIDIA T4 Cloud GPU × POCO F7 65% Edge Super-Enhancer</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
@@ -14,36 +14,39 @@
     }
     #stream-canvas {
       position: fixed; inset: 0; width: 100%; height: 100%;
-      object-fit: contain; background: #020610; display: block;
+      object-fit: cover; background: #020610; display: block;
     }
     #connect-overlay {
       position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
-      background: radial-gradient(circle at 50% 25%, rgba(14, 116, 144, 0.35), rgba(2, 6, 18, 0.96));
+      background: radial-gradient(circle at 50% 25%, rgba(14, 116, 144, 0.38), rgba(2, 6, 18, 0.96));
       padding: 16px; overflow-y: auto;
     }
     #connect-overlay.hidden { display: none; }
     .card {
-      width: 100%; max-width: 460px; background: rgba(11, 18, 34, 0.92);
+      width: 100%; max-width: 470px; background: rgba(11, 18, 34, 0.94);
       border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 18px;
       padding: 18px 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
     }
     h1 { margin: 0 0 6px; font-size: 18px; color: #38bdf8; }
-    .sub { margin: 0 0 14px; font-size: 12px; color: #94a3b8; line-height: 1.45; }
-    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .sub { margin: 0 0 12px; font-size: 12px; color: #94a3b8; line-height: 1.48; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
     .pill {
       font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
       background: rgba(14, 165, 233, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
     }
-    label { display: block; font-size: 11.5px; color: #cbd5e1; margin: 10px 0 4px; font-weight: 600; }
+    .pill.poco {
+      background: rgba(168, 85, 247, 0.22); color: #e9d5ff; border-color: rgba(192, 132, 252, 0.48);
+    }
+    label { display: block; font-size: 11.5px; color: #cbd5e1; margin: 9px 0 4px; font-weight: 600; }
     input[type="text"], select {
       width: 100%; background: rgba(2, 8, 22, 0.92); color: #f8fafc;
       border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 10px;
-      padding: 10px 11px; font-size: 12.5px; font-family: monospace; user-select: text;
+      padding: 9px 10px; font-size: 12px; font-family: monospace; user-select: text;
     }
-    .btn-row { display: flex; gap: 8px; margin-top: 14px; }
+    .btn-row { display: flex; gap: 8px; margin-top: 12px; }
     button, a.btn {
       flex: 1; text-align: center; text-decoration: none; border: none; border-radius: 10px;
-      padding: 11px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+      padding: 10px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer;
     }
     .btn-primary { background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff; }
     .btn-colab { background: rgba(245, 158, 11, 0.22); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.45); }
@@ -52,18 +55,35 @@
 
     /* Live Stream HUD */
     #hud-bar {
-      position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 20;
-      display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; white-space: nowrap;
-      background: rgba(6, 12, 24, 0.72); backdrop-filter: blur(8px);
-      border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 999px;
-      padding: 4px 12px; font-size: 11px; color: #e2e8f0;
+      position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 24;
+      display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; white-space: nowrap;
+      background: rgba(6, 12, 24, 0.78); backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.42); border-radius: 999px;
+      padding: 4px 11px; font-size: 10.5px; color: #e2e8f0; max-width: 98vw; overflow-x: auto;
     }
     #hud-bar.hidden { display: none; }
     .hud-tag { color: #38bdf8; font-weight: 700; }
+    .hud-poco { color: #e879f9; font-weight: 700; }
     .hud-mini-btn {
       background: rgba(30, 41, 59, 0.9); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.35);
-      border-radius: 999px; padding: 3px 9px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex: none;
+      border-radius: 999px; padding: 3px 8px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex: none;
     }
+
+    /* Native 120Hz Separated Tactical Radar & Subtitle */
+    #poco-radar-wrap {
+      position: fixed; left: 10px; top: 46px; z-index: 20; pointer-events: none;
+      width: 128px; height: 128px;
+    }
+    #poco-radar-wrap.hidden { display: none; }
+    #poco-radar-canvas { width: 128px; height: 128px; display: block; }
+    #poco-subtitle {
+      position: fixed; left: 50%; bottom: 108px; transform: translateX(-50%); z-index: 22;
+      max-width: min(440px, 86vw); padding: 7px 13px; border-radius: 12px;
+      background: rgba(6, 11, 24, 0.84); border: 1px solid rgba(192, 132, 252, 0.55);
+      backdrop-filter: blur(8px); font-size: 12px; line-height: 1.4; pointer-events: none;
+      text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    }
+    #poco-subtitle.hidden { display: none; }
 
     /* Touch Layer */
     #touch-ui { position: fixed; inset: 0; z-index: 15; pointer-events: none; }
@@ -80,41 +100,72 @@
       background: rgba(56, 189, 248, 0.72); transform: translate(-50%, -50%);
     }
     .action-dock {
-      position: fixed; right: 12px; bottom: 16px; z-index: 22; pointer-events: auto;
-      display: grid; grid-template-columns: repeat(3, 56px); gap: 7px;
+      position: fixed; right: 12px; bottom: 14px; z-index: 22; pointer-events: auto;
+      display: grid; grid-template-columns: repeat(3, 56px); gap: 6px;
     }
     .act-btn {
-      height: 44px; border-radius: 12px; background: rgba(10, 18, 34, 0.72);
+      height: 42px; border-radius: 12px; background: rgba(10, 18, 34, 0.74);
       border: 1px solid rgba(148, 163, 184, 0.38); color: #f8fafc;
-      font-size: 11px; font-weight: 700; cursor: pointer; backdrop-filter: blur(6px);
+      font-size: 10.5px; font-weight: 700; cursor: pointer; backdrop-filter: blur(6px);
     }
-    .act-btn.accent { border-color: rgba(56, 189, 248, 0.7); background: rgba(2, 132, 199, 0.52); }
+    .act-btn.accent { border-color: rgba(56, 189, 248, 0.7); background: rgba(2, 132, 199, 0.55); }
     #aim-pill {
-      position: fixed; left: 50%; bottom: 118px; transform: translateX(-50%); z-index: 21;
-      background: rgba(8, 15, 30, 0.78); border: 1px solid rgba(56, 189, 248, 0.55);
+      position: fixed; left: 50%; bottom: 162px; transform: translateX(-50%); z-index: 22;
+      background: rgba(8, 15, 30, 0.84); border: 1px solid rgba(56, 189, 248, 0.65);
       border-radius: 999px; padding: 5px 14px; font-size: 12px; font-weight: 700; color: #bae6fd;
       pointer-events: auto; cursor: pointer;
     }
     #aim-pill.hidden { display: none; }
+    #quick-cmd-bar {
+      position: fixed; left: 10px; bottom: 54px; z-index: 22; pointer-events: auto;
+      display: flex; gap: 4px; flex-wrap: wrap; max-width: 265px;
+    }
+    .qcmd-btn {
+      flex: none; padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 999px;
+      background: rgba(30, 16, 48, 0.84); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.45);
+      cursor: pointer; backdrop-filter: blur(4px);
+    }
     #chat-dock {
-      position: fixed; left: 10px; bottom: 14px; z-index: 22; pointer-events: auto;
-      display: flex; gap: 5px; width: 220px;
+      position: fixed; left: 10px; bottom: 12px; z-index: 22; pointer-events: auto;
+      display: flex; gap: 5px; width: 265px;
+    }
+    #btn-voice-mic {
+      flex: none; width: 38px; padding: 6px 0; font-size: 14px; border-radius: 9px;
+      background: linear-gradient(135deg, #db2777, #9333ea); color: #fff;
+      border: 1px solid rgba(244, 114, 182, 0.65);
+    }
+    #btn-voice-mic.listening {
+      background: #e11d48; box-shadow: 0 0 14px rgba(244, 63, 94, 0.85); animation: recPulse 0.8s infinite;
     }
     #chat-dock input {
       padding: 6px 8px; font-size: 11px; border-radius: 8px; flex: 1; min-width: 0;
-      background: rgba(10, 16, 32, 0.8); color: #f8fafc; border: 1px solid rgba(192, 132, 252, 0.45);
+      background: rgba(10, 16, 32, 0.84); color: #f8fafc; border: 1px solid rgba(192, 132, 252, 0.45);
       font-family: system-ui, sans-serif;
     }
-    #chat-dock button {
-      flex: none; padding: 6px 10px; font-size: 11px; border-radius: 8px;
-      background: rgba(147, 51, 234, 0.85); color: #fff;
+    #chat-send {
+      flex: none; padding: 6px 9px; font-size: 11px; border-radius: 8px;
+      background: rgba(147, 51, 234, 0.88); color: #fff;
     }
+
+    /* Settings Drawer */
     #drawer {
-      position: fixed; right: 10px; top: 46px; z-index: 35; width: min(350px, 94vw);
-      background: rgba(9, 15, 29, 0.95); border: 1px solid rgba(56, 189, 248, 0.45);
+      position: fixed; right: 10px; top: 46px; z-index: 35; width: min(365px, 94vw);
+      background: rgba(9, 15, 29, 0.96); border: 1px solid rgba(56, 189, 248, 0.48);
       border-radius: 14px; padding: 12px; font-size: 11.5px; max-height: 84vh; overflow-y: auto;
     }
     #drawer.hidden { display: none; }
+    .poco-box {
+      margin-top: 8px; padding: 9px 10px; border-radius: 10px;
+      background: rgba(34, 14, 54, 0.72); border: 1px solid rgba(192, 132, 252, 0.50);
+    }
+    .toggle-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px;
+    }
+    .tog-item {
+      display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #e2e8f0;
+      background: rgba(15, 23, 42, 0.75); padding: 5px 7px; border-radius: 8px; cursor: pointer;
+    }
+    .tog-item input { accent-color: #c084fc; margin: 0; }
     .rec-box {
       margin-top: 8px; padding: 9px 10px; border-radius: 10px;
       background: rgba(30, 12, 22, 0.72); border: 1px solid rgba(244, 63, 94, 0.45);
@@ -132,43 +183,67 @@
     .btn-rec.active { background: linear-gradient(135deg, #334155, #1e293b); border: 1px solid #f43f5e; color: #fda4af; }
     .hud-rec-pill {
       background: rgba(225, 29, 72, 0.25); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.65);
-      border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 700; cursor: pointer;
+      border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 700; cursor: pointer; flex: none;
     }
     .hud-rec-pill.live { background: rgba(225, 29, 72, 0.88); color: #fff; animation: recPulse 1.2s infinite; }
     @keyframes recPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
-    #quick-cmd-bar {
-      position: fixed; left: 10px; bottom: 52px; z-index: 22; pointer-events: auto;
-      display: flex; gap: 4px; flex-wrap: wrap; max-width: 250px;
-    }
-    .qcmd-btn {
-      flex: none; padding: 3px 7px; font-size: 9.5px; font-weight: 700; border-radius: 999px;
-      background: rgba(30, 16, 48, 0.82); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.45);
-      cursor: pointer; backdrop-filter: blur(4px);
-    }
   </style>
 </head>
 <body>
   <canvas id="stream-canvas"></canvas>
 
   <div id="hud-bar" class="hidden">
-    <span class="hud-tag">🎮 T4 GPU</span>
+    <span class="hud-tag">🎮 T4</span>
     <span id="hud-codec">--</span>
     <span id="hud-fps">-- fps</span>
     <span id="hud-rtt">-- ms</span>
-    <span style="color:#34d399;font-weight:700;">POCO GPU:0%</span>
+    <span id="hud-poco-budget" class="hud-poco">⚡POCO:65% (120Hz)</span>
     <button id="hud-rec-btn" class="hud-rec-pill" type="button">🔴 録画</button>
     <button id="btn-drawer" class="hud-mini-btn" type="button">⚙️</button>
     <button id="btn-fs" class="hud-mini-btn" type="button">⛶</button>
     <button id="btn-disc" class="hud-mini-btn" type="button" style="color:#fca5a5;">切断</button>
   </div>
 
+  <!-- Native 120Hz Retina Tactical Radar & Crisp Partner Subtitle (Decoupled from T4 Compression!) -->
+  <div id="poco-radar-wrap" class="hidden">
+    <canvas id="poco-radar-canvas"></canvas>
+  </div>
+  <div id="poco-subtitle" class="hidden"></div>
+
   <div id="drawer" class="hidden">
-    <strong style="color:#38bdf8;">🎮 T4 クラウド画質・録画 ＆ 5台CPU直結設定</strong>
+    <strong style="color:#38bdf8;">🎮 T4 クラウド描画 × 🔥 POCO F7 65% 超強化設定</strong>
     <div id="drawer-gpu-name" style="color:#94a3b8;font-size:10.5px;margin:4px 0 8px;">GPU: --</div>
 
+    <!-- POCO F7 60-70% Edge Super-Enhancer Panel -->
+    <div class="poco-box">
+      <strong style="color:#e9d5ff;">🔥 POCO F7 ローカル処理配分（予算 60〜70% 活用）</strong>
+      <div style="font-size:10px;color:#cbd5e1;margin-top:2px;">Adreno 825 WebGL2 4パス超解像・120Hz補間・0msタイムワープ・3D立体音響・音声会話・永続記憶Vault</div>
+      <label style="margin:5px 0 3px;font-size:10px;">POCO GPU パワー配分プリセット</label>
+      <select id="sel-poco-preset" style="padding:6px;font-size:11px;border-color:rgba(192,132,252,0.55);">
+        <option value="ULTRA_65" selected>🔥 65% ULTRA-MAX (120Hz補間+超解像+Bloom+ATW)</option>
+        <option value="BALANCED_45">⚡ 45% バランス (超解像+ATW+軽量補間)</option>
+        <option value="ECO_20">🔋 20% 省電力 (CAS鮮鋭化+ATWのみ)</option>
+      </select>
+      <div class="toggle-grid">
+        <label class="tog-item"><input id="chk-poco-audio" type="checkbox" checked /> 🔊 3D立体音響</label>
+        <label class="tog-item"><input id="chk-poco-tts" type="checkbox" checked /> 🗣️ 日本語フルボイス</label>
+        <label class="tog-item"><input id="chk-poco-gyro" type="checkbox" /> 🎯 ジャイロエイム</label>
+        <label class="tog-item"><input id="chk-poco-haptics" type="checkbox" checked /> 📳 物理ハプティクス</label>
+        <label class="tog-item"><input id="chk-poco-radar" type="checkbox" checked /> 🗺️ 120Hz分離HUD</label>
+        <label class="tog-item"><input id="chk-clean-feed" type="checkbox" checked /> 🎞️ T4クリーン映像</label>
+      </div>
+      <div id="poco-vault-status" style="font-size:10px;color:#ddd6fe;margin-top:7px;">💾 記憶Vault: 読込中...</div>
+      <div class="btn-row" style="margin-top:6px;">
+        <button id="btn-vault-save" class="btn-ghost" type="button" style="padding:5px;font-size:10.5px;">💾 今すぐ保存</button>
+        <button id="btn-vault-restore" class="btn-primary" type="button" style="padding:5px;font-size:10.5px;">♻️ Colabへ記憶復元</button>
+        <button id="btn-vault-export" class="btn-ghost" type="button" style="padding:5px;font-size:10.5px;">📤 JSON</button>
+      </div>
+    </div>
+
+    <!-- Mode ② Ultra-HQ Background Recording Panel -->
     <div class="rec-box">
       <strong style="color:#fda4af;">🎬 モード② 超高画質バックグラウンド録画</strong>
-      <div style="font-size:10px;color:#cbd5e1;margin-top:2px;">POCOはいつもの快適配信のまま、T4裏処理で超高画質MP4生成→Google Drive自動保存＆ローカル即削除</div>
+      <div style="font-size:10px;color:#cbd5e1;margin-top:2px;">POCOは快適120Hz表示のまま、T4裏処理でMP4生成→Google Drive自動保存＆即削除</div>
       <div class="rec-grid">
         <div>
           <label style="margin:2px 0;font-size:10px;">解像度</label>
@@ -203,13 +278,13 @@
       <div id="rec-files-list" class="rec-files"></div>
     </div>
 
-    <label>ライブ配信品質 (POCO閲覧用)</label>
+    <label>ライブ配信品質 (T4 → POCO 送信側)</label>
     <select id="sel-qual">
       <option value="85">高画質 (Q85 / 8Mbps)</option>
       <option value="72" selected>標準バランス (Q72 / 5Mbps)</option>
       <option value="55">超低遅延モバイル (Q55 / 3Mbps)</option>
     </select>
-    <label>T4内から 5台 Colab Pro CPU へGoogleデータセンター直結 (任意)</label>
+    <label>T4内から 5台 Colab Pro CPU へGoogleデータセンター直結 (自動記憶保存)</label>
     <input id="d-cpu1" type="text" placeholder="CPU #1 (相棒GOD) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
     <input id="d-cpu2" type="text" placeholder="CPU #2 (市民1500) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
     <input id="d-cpu3" type="text" placeholder="CPU #3 (動物6000) wss://..." style="margin-bottom:4px;padding:6px;font-size:10.5px;" />
@@ -241,7 +316,8 @@
       <button class="qcmd-btn" data-say="そこで待ってて" type="button">待機して</button>
     </div>
     <div id="chat-dock">
-      <input id="chat-input" type="text" placeholder="💬 言葉で指示（ここにきて等）" />
+      <button id="btn-voice-mic" type="button" title="声でNPCへ指示">🎤</button>
+      <input id="chat-input" type="text" placeholder="💬 声か文字で指示..." />
       <button id="chat-send" type="button">送信</button>
     </div>
     <div class="action-dock">
@@ -259,15 +335,16 @@
 
   <div id="connect-overlay">
     <div class="card">
-      <h1>🎮 NVIDIA Tesla T4 (16GB) クラウド描画＆超高画質録画</h1>
+      <h1>🎮 NVIDIA T4 × 🔥 POCO F7 65% ハイブリッド極限モード</h1>
       <p class="sub">
-        3D描画・シャドウ(4096px)・ライティングを Google Colab Pro の <strong>NVIDIA T4 GPU</strong> で処理し、POCO F7へ低遅延配信。さらに<strong>裏でFHD/2K(最大120fps)・4K(30fps)録画→10〜15分自動分割→Google Drive自動転送＆即削除</strong>します。
+        <strong>T4 GPU (16GB)</strong> が3D描画＆モード②超高画質録画を、<strong>CPU 5台 (255GB)</strong> が全AI＆大型日本語LLMを処理。さらに余剰の <strong>POCO F7（予算60〜70%）</strong> が <strong>Adreno 825 120Hz補間＋超解像＋0msタイムワープ＋3D立体音響＋声指示/フルボイス＋永続記憶Vault</strong> をフル稼働させます！
       </p>
       <div class="pill-row">
-        <span class="pill">NVIDIA T4 16GB</span>
-        <span class="pill">モード② 2K120 / 4K30 録画</span>
-        <span class="pill">Drive自動転送＆即削除</span>
-        <span class="pill">CPU#1〜#5 (14B/32B LLM) 直結</span>
+        <span class="pill">T4 16GB + モード②録画</span>
+        <span class="pill">CPU#1〜#5 (14B/32B LLM)</span>
+        <span class="pill poco">🔥 POCO 120Hz補間+超解像+ATW</span>
+        <span class="pill poco">🔊 3D立体音響 + 🎤声指示/ボイス</span>
+        <span class="pill poco">💾 永続記憶Vault + 📳振動/ジャイロ</span>
       </div>
       <label for="t4-url">Colab T4 ノードの公開 URL (`wss://xxxx.trycloudflare.com`)</label>
       <input id="t4-url" type="text" placeholder="wss://xxxx.trycloudflare.com" />
@@ -282,8 +359,14 @@
     </div>
   </div>
 
-  <script>
-  (() => {
+  <script type="module">
+    import { createPocoGpuPipeline } from './src/pocoEdge/pocoGpuPipeline.js';
+    import { createPocoSpatialAudio } from './src/pocoEdge/pocoSpatialAudio.js';
+    import { createPocoVoiceEngine } from './src/pocoEdge/pocoVoiceEngine.js';
+    import { createPocoMemoryVault } from './src/pocoEdge/pocoMemoryVault.js';
+    import { createPocoNativeHud } from './src/pocoEdge/pocoNativeHud.js';
+    import { createPocoHapticsGyro } from './src/pocoEdge/pocoHapticsGyro.js';
+
     const STORAGE_URL = 'terreno_colab_t4_gpu_ws_url_v1';
     const PKT_VIDEO_H264 = 61;
     const PKT_VIDEO_JPEG = 62;
@@ -291,11 +374,14 @@
     const PKT_IN_LOOK = 72;
 
     const canvas = document.getElementById('stream-canvas');
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
     const overlay = document.getElementById('connect-overlay');
     const hudBar = document.getElementById('hud-bar');
     const touchUi = document.getElementById('touch-ui');
     const drawer = document.getElementById('drawer');
+    const radarWrap = document.getElementById('poco-radar-wrap');
+    const radarCanvas = document.getElementById('poco-radar-canvas');
+    const subtitleEl = document.getElementById('poco-subtitle');
+    const budgetPill = document.getElementById('hud-poco-budget');
     const urlInput = document.getElementById('t4-url');
     const statusLog = document.getElementById('status-log');
     const hudCodec = document.getElementById('hud-codec');
@@ -303,8 +389,16 @@
     const hudRtt = document.getElementById('hud-rtt');
     const aimPill = document.getElementById('aim-pill');
     const drawerGpuName = document.getElementById('drawer-gpu-name');
+    const vaultStatusEl = document.getElementById('poco-vault-status');
+    const btnVoiceMic = document.getElementById('btn-voice-mic');
 
     try { urlInput.value = localStorage.getItem(STORAGE_URL) || ''; } catch (_) {}
+
+    // ---- Instantiate ALL 6 POCO F7 Edge Subsystems (60-70% Budget Super-Enhancer!) ----
+    const pocoGpu = createPocoGpuPipeline(canvas, 'ULTRA_65');
+    const pocoAudio = createPocoSpatialAudio();
+    const pocoVault = createPocoMemoryVault();
+    const pocoHud = createPocoNativeHud(radarCanvas, subtitleEl, budgetPill);
 
     let ws = null;
     let videoDecoder = null;
@@ -314,17 +408,11 @@
     let framesThisSec = 0;
     let lastFpsAt = performance.now();
     let pingSentAt = 0;
-    let rttMs = 0;
+    let rttMs = 40;
     let activeCodec = '--';
-
-    function normalizeWs(raw) {
-      let s = String(raw || '').trim();
-      if (!s) return '';
-      if (s.startsWith('https://')) s = 'wss://' + s.slice(8);
-      else if (s.startsWith('http://')) s = 'ws://' + s.slice(7);
-      else if (!s.startsWith('wss://') && !s.startsWith('ws://')) s = 'wss://' + s;
-      return s;
-    }
+    let curMoveMag = 0;
+    let curSprinting = false;
+    let lastSpokenPartnerLine = '';
 
     function sendJson(obj) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
@@ -333,6 +421,8 @@
     const moveBuf = new ArrayBuffer(16);
     const moveDv = new DataView(moveBuf);
     function sendMove(vx, vz, sprint) {
+      curMoveMag = Math.hypot(vx, vz);
+      curSprinting = Boolean(sprint);
       if (!ws || ws.readyState !== 1) return;
       moveDv.setInt32(0, PKT_IN_MOVE, true);
       moveDv.setFloat32(4, vx, true);
@@ -344,11 +434,71 @@
     const lookBuf = new ArrayBuffer(12);
     const lookDv = new DataView(lookBuf);
     function sendLook(dx, dy) {
+      // 0ms Asynchronous TimeWarp on POCO Adreno 825 BEFORE T4 even responds!
+      pocoGpu.addTimeWarpLook(dx, dy, rttMs);
       if (!ws || ws.readyState !== 1) return;
       lookDv.setInt32(0, PKT_IN_LOOK, true);
       lookDv.setFloat32(4, dx, true);
       lookDv.setFloat32(8, dy, true);
       ws.send(lookBuf);
+    }
+
+    const pocoHaptics = createPocoHapticsGyro((dx, dy) => sendLook(dx, dy));
+
+    function sendSpokenOrTypedCommand(txt) {
+      const clean = String(txt || '').trim();
+      if (!clean) return;
+      pocoAudio.unlock();
+      pocoAudio.playCommandChime('ack');
+      pocoHaptics.pulse([16], 80);
+      pocoVault.recordVoiceCommand(clean);
+      pocoHud.showInterimVoice(clean);
+      sendJson({ type: 'ACTION', name: 'partnerChat', arg: clean });
+      pocoVault.save().then(syncVaultUi).catch(() => {});
+    }
+
+    const pocoVoice = createPocoVoiceEngine({
+      onListeningChange: (on) => {
+        btnVoiceMic.classList.toggle('listening', on);
+        if (on) { pocoAudio.playCommandChime('mic'); pocoHaptics.pulse([22], 0); }
+      },
+      onInterim: (txt) => pocoHud.showInterimVoice(txt),
+      onFinalCommand: (txt) => sendSpokenOrTypedCommand(txt),
+      onError: (msg) => { statusLog.textContent = msg; },
+    });
+
+    function syncVaultUi() {
+      const vs = pocoVault.getStats();
+      const ts = vs.updatedAt ? new Date(vs.updatedAt).toLocaleTimeString('ja-JP') : '未保存';
+      vaultStatusEl.textContent = `💾 記憶Vault: エピソード${vs.memoryCount}件 / 好感度♥${Math.round(vs.trust)} / 最終保存:${ts}`;
+    }
+
+    // Load Persistent IndexedDB Vault immediately on boot & restore saved CPU #1-#5 URLs
+    pocoVault.load().then((v) => {
+      for (const k of ['cpu1', 'cpu2', 'cpu3', 'cpu4', 'cpu5']) {
+        const el = document.getElementById(`d-${k}`);
+        if (el && !el.value && v.clusterUrls?.[k]) el.value = v.clusterUrls[k];
+      }
+      syncVaultUi();
+    }).catch(() => {});
+
+    // Expose live diagnostic handle for automated Playwright verification!
+    window.__POCO_EDGE__ = {
+      getGpuStats: () => pocoGpu.getStats(),
+      getAudioStats: () => pocoAudio.getStats(),
+      getVoiceStats: () => pocoVoice.getStats(),
+      getVaultStats: () => pocoVault.getStats(),
+      getHapticsStats: () => pocoHaptics.getStats(),
+      setPreset: (id) => pocoGpu.setPreset(id),
+    };
+
+    function normalizeWs(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      if (s.startsWith('https://')) s = 'wss://' + s.slice(8);
+      else if (s.startsWith('http://')) s = 'ws://' + s.slice(7);
+      else if (!s.startsWith('wss://') && !s.startsWith('ws://')) s = 'wss://' + s;
+      return s;
     }
 
     function ensureH264Decoder(w, h) {
@@ -358,11 +508,7 @@
         if (videoDecoder) { try { videoDecoder.close(); } catch (_) {} }
         videoDecoder = new VideoDecoder({
           output(frame) {
-            if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-              canvas.width = frame.displayWidth;
-              canvas.height = frame.displayHeight;
-            }
-            ctx.drawImage(frame, 0, 0);
+            pocoGpu.pushVideoFrame(frame);
             frame.close();
             framesThisSec++;
           },
@@ -392,11 +538,7 @@
       try {
         const blob = new Blob([bytes], { type: 'image/jpeg' });
         const bmp = await createImageBitmap(blob);
-        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-          canvas.width = bmp.width;
-          canvas.height = bmp.height;
-        }
-        ctx.drawImage(bmp, 0, 0);
+        pocoGpu.pushVideoFrame(bmp);
         bmp.close();
         framesThisSec++;
       } catch (_) {}
@@ -408,42 +550,65 @@
       }
     }
 
+    // 1-second HUD telemetry + 15-second IndexedDB Vault auto-backup!
+    let autoSaveTicks = 0;
     setInterval(() => {
       const now = performance.now();
       const dt = (now - lastFpsAt) / 1000;
       if (dt >= 0.8) {
-        hudFps.textContent = `${Math.round(framesThisSec / dt)} fps`;
+        const gStats = pocoGpu.getStats();
+        hudFps.textContent = `${Math.round(framesThisSec / dt)}→${gStats.displayFps || 60}fps`;
         hudCodec.textContent = activeCodec;
+        pocoHud.updateBudgetBadge(gStats, pocoAudio.getStats(), pocoVault.getStats());
         framesThisSec = 0;
         lastFpsAt = now;
       }
       if (ws && ws.readyState === 1) {
         pingSentAt = performance.now();
         sendJson({ type: 'PING', t: pingSentAt });
+        autoSaveTicks++;
+        if (autoSaveTicks >= 15) {
+          autoSaveTicks = 0;
+          pocoVault.save().then(syncVaultUi).catch(() => {});
+        }
       }
     }, 1000);
+
+    // Unlock Web Audio on first user interaction cleanly
+    window.addEventListener('pointerdown', () => { pocoAudio.unlock(); }, { passive: true });
 
     function connect(rawUrl) {
       const wsUrl = normalizeWs(rawUrl);
       if (!wsUrl) { statusLog.textContent = 'wss:// URL を入力してください'; return; }
       try { localStorage.setItem(STORAGE_URL, wsUrl); } catch (_) {}
-      statusLog.textContent = '🎮 NVIDIA T4 GPU ノードへ接続中...';
+      pocoAudio.unlock();
+      statusLog.textContent = '🎮 NVIDIA T4 GPU × POCO F7 65% Edge 接続中...';
       if (ws) { try { ws.close(); } catch (_) {} }
       const sock = new WebSocket(wsUrl);
       sock.binaryType = 'arraybuffer';
       ws = sock;
 
       sock.onopen = () => {
-        statusLog.textContent = '🟢 T4 接続完了！映像受信開始...';
+        statusLog.textContent = '🟢 T4 × POCO F7 ハイブリッド稼働開始！';
         overlay.classList.add('hidden');
         hudBar.classList.remove('hidden');
         touchUi.classList.remove('hidden');
+        radarWrap.classList.toggle('hidden', !document.getElementById('chk-poco-radar').checked);
         sendJson({
           type: 'CLIENT_HELLO',
           webCodecs: typeof VideoDecoder !== 'undefined',
           viewportW: window.innerWidth,
           viewportH: window.innerHeight,
         });
+        // Enable T4 Clean-Feed if selected so T4 spends 100% bitrate on pure 3D visuals
+        if (document.getElementById('chk-clean-feed').checked) {
+          sendJson({ type: 'SET_CLEAN_FEED', enabled: true });
+        }
+        // Automatically restore persisted POCO IndexedDB AI Memories into fresh Colab session!
+        const restorePayload = pocoVault.buildRestorePayload();
+        if (restorePayload.episodicMemories.length > 0) {
+          sendJson({ type: 'RESTORE_VAULT', payload: restorePayload });
+        }
       };
       sock.onerror = () => {
         statusLog.textContent = '❌ 接続エラー：Colab T4 セルが稼働中か、URLを確認してください';
@@ -452,8 +617,11 @@
         overlay.classList.remove('hidden');
         hudBar.classList.add('hidden');
         touchUi.classList.add('hidden');
+        radarWrap.classList.add('hidden');
+        subtitleEl.classList.add('hidden');
         drawer.classList.add('hidden');
-        statusLog.textContent = '🔌 T4 ノードから切断されました';
+        statusLog.textContent = '🔌 T4 ノードから切断されました（記憶はPOCOに保存済）';
+        pocoVault.save().then(syncVaultUi).catch(() => {});
       };
       sock.onmessage = (ev) => {
         if (typeof ev.data === 'string') {
@@ -465,7 +633,7 @@
             } else if (msg.type === 'T4_INFO') {
               activeCodec = msg.codec || 'T4';
               hudCodec.textContent = activeCodec;
-              drawerGpuName.textContent = `GPU: ${msg.gpuName || 'NVIDIA Tesla T4'} (${msg.width}×${msg.height}) | WebGL: ${msg.webglRenderer || '--'}`;
+              drawerGpuName.textContent = `GPU: ${msg.gpuName || 'NVIDIA Tesla T4'} (${msg.width}×${msg.height}) | POCO WebGL2: ${pocoGpu.getStats().webglActive ? 'ON (4-Pass 120Hz)' : '2D'}`;
             } else if (msg.type === 'HUD_SNAPSHOT') {
               if (msg.aimPrompt) {
                 aimPill.textContent = msg.aimPrompt;
@@ -473,8 +641,31 @@
               } else {
                 aimPill.classList.add('hidden');
               }
+              // Feed ALL 6 POCO F7 Edge Subsystems at 15 Hz!
+              const env = msg.env || {};
+              const nf = msg.nullFire || {};
+              const pl = msg.player || {};
+              pocoGpu.updateFxState({
+                storm: Number(env.stormInt || 0),
+                lightning: Number(env.thunderFlash || 0),
+                podSpeedNorm: pl.inPod ? Math.min(1, Math.abs(Number(pl.podSpeedKmh || 0)) / 1000) : 0,
+                danger: nf.active && Number(nf.dist || 999) < 75 ? Math.max(0.2, 1.0 - Number(nf.dist) / 75) : 0,
+              });
+              pocoAudio.updateFromSnapshot(msg, curMoveMag, curSprinting, 0.066);
+              pocoHaptics.updateFromSnapshot(msg);
+              pocoHud.updateSnapshot(msg);
+              pocoVault.ingestHudSnapshot(msg);
+
+              // Speak new Partner「アイラ」Japanese voice line aloud via POCO TTS!
+              const sp = msg.partner?.speechJp;
+              if (sp && sp !== lastSpokenPartnerLine) {
+                lastSpokenPartnerLine = sp;
+                pocoVoice.speak(sp, 'partner');
+              }
             } else if (msg.type === 'REC_STATUS') {
               syncRecStatusUi(msg);
+            } else if (msg.type === 'VAULT_RESTORE_ACK') {
+              vaultStatusEl.textContent = `♻️ Colabへ記憶${msg.memories || 0}件を復元同期しました！`;
             }
           } catch (_) {}
           return;
@@ -507,7 +698,54 @@
       };
     }
 
-    // ---- Mode ② Ultra-HQ Background Recording Presets (Strict 4K = 30 FPS ONLY, Optimal Minimum Non-Degrading HEVC 10-bit Mbps!) ----
+    // ---- POCO F7 60-70% Edge Controls ----
+    document.getElementById('sel-poco-preset').addEventListener('change', (e) => {
+      pocoGpu.setPreset(e.target.value);
+      pocoHud.updateBudgetBadge(pocoGpu.getStats(), pocoAudio.getStats(), pocoVault.getStats());
+    });
+    document.getElementById('chk-poco-audio').addEventListener('change', (e) => {
+      pocoAudio.unlock();
+      pocoAudio.setEnabled(e.target.checked);
+    });
+    document.getElementById('chk-poco-tts').addEventListener('change', (e) => {
+      pocoVoice.setTtsEnabled(e.target.checked);
+    });
+    document.getElementById('chk-poco-gyro').addEventListener('change', async (e) => {
+      const ok = await pocoHaptics.setGyroEnabled(e.target.checked);
+      e.target.checked = ok;
+    });
+    document.getElementById('chk-poco-haptics').addEventListener('change', (e) => {
+      pocoHaptics.setHapticsEnabled(e.target.checked);
+    });
+    document.getElementById('chk-poco-radar').addEventListener('change', (e) => {
+      radarWrap.classList.toggle('hidden', !e.target.checked);
+    });
+    document.getElementById('chk-clean-feed').addEventListener('change', (e) => {
+      sendJson({ type: 'SET_CLEAN_FEED', enabled: e.target.checked });
+    });
+    document.getElementById('btn-vault-save').addEventListener('click', async () => {
+      await pocoVault.save();
+      syncVaultUi();
+      pocoHaptics.pulse([18], 0);
+    });
+    document.getElementById('btn-vault-restore').addEventListener('click', () => {
+      sendJson({ type: 'RESTORE_VAULT', payload: pocoVault.buildRestorePayload() });
+      pocoHaptics.pulse([18, 25, 18], 0);
+    });
+    document.getElementById('btn-vault-export').addEventListener('click', () => {
+      const blob = new Blob([pocoVault.exportJson()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `GIT_Y4_POCO_MemoryVault_${Date.now()}.json`;
+      a.click();
+    });
+    btnVoiceMic.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      pocoAudio.unlock();
+      pocoVoice.toggleListening();
+    });
+
+    // ---- Mode ② Ultra-HQ Background Recording Presets (Strict 4K = 30 FPS ONLY) ----
     const REC_BITRATE_TABLE = {
       FHD: { 30: 12, 60: 20, 120: 34 },
       '2K': { 30: 20, 60: 34, 120: 56 },
@@ -530,9 +768,7 @@
         const v = Number(opt.value);
         opt.disabled = is4k && v !== 30;
       }
-      if (is4k && Number(recFpsSel.value) !== 30) {
-        recFpsSel.value = '30';
-      }
+      if (is4k && Number(recFpsSel.value) !== 30) recFpsSel.value = '30';
       const fps = is4k ? 30 : (Number(recFpsSel.value) || 60);
       const mins = Number(recChunkSel.value) || 12;
       const mbps = (REC_BITRATE_TABLE[res] && REC_BITRATE_TABLE[res][fps]) || 20;
@@ -551,14 +787,10 @@
       if (u.startsWith('ws://')) return 'http://' + u.slice(5).replace(/\/+$/, '');
       return '';
     }
-
     function fmtDur(sec) {
       const s = Math.max(0, Math.floor(Number(sec) || 0));
-      const m = Math.floor(s / 60);
-      const r = s % 60;
-      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }
-
     function syncRecStatusUi(st) {
       if (!st) return;
       recActive = Boolean(st.recording);
@@ -572,10 +804,10 @@
       btnRecToggle.textContent = recActive
         ? `⏹ 録画停止してMP4出力 (${st.res} ${st.fps}fps / ${st.mbps}Mbps)`
         : '🔴 バックグラウンド録画開始';
-      const driveTxt = st.driveMounted ? '☁️ Google Drive自動転送ON (即削除)' : '💾 T4一時保存 (直接DL可)';
+      const driveTxt = st.driveMounted ? '☁️ Drive自動転送ON(即削除)' : '💾 T4一時保存(直接DL可)';
       recLiveStatus.textContent = recActive
-        ? `🔴 録画中 ${fmtDur(st.elapsedSec)} | Seg#${st.segmentIndex || 1} (${st.res} ${st.fps}fps ${st.mbps}Mbps) | 待機キュー:${qLen} | ${driveTxt}`
-        : `待機中 | 完了:${done.length}本 | 変換キュー:${qLen} | ${driveTxt}`;
+        ? `🔴 録画中 ${fmtDur(st.elapsedSec)} | Seg#${st.segmentIndex || 1} (${st.res} ${st.fps}fps ${st.mbps}Mbps) | キュー:${qLen} | ${driveTxt}`
+        : `待機中 | 完了:${done.length}本 | キュー:${qLen} | ${driveTxt}`;
       const httpBase = getHttpOriginFromWs();
       recFilesList.innerHTML = '';
       for (const f of done.slice(-8).reverse()) {
@@ -587,22 +819,17 @@
         row.appendChild(info);
         if (!f.movedToDrive && f.url && httpBase) {
           const a = document.createElement('a');
-          a.href = `${httpBase}${f.url}`;
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-          a.download = f.name;
-          a.textContent = '⬇ DL';
+          a.href = `${httpBase}${f.url}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          a.download = f.name; a.textContent = '⬇ DL';
           row.appendChild(a);
         }
         recFilesList.appendChild(row);
       }
     }
-
     function toggleRecording() {
       if (!ws || ws.readyState !== 1) return;
-      if (recActive) {
-        sendJson({ type: 'REC_STOP' });
-      } else {
+      if (recActive) sendJson({ type: 'REC_STOP' });
+      else {
         const cfg = enforceRecConstraints();
         sendJson({ type: 'REC_START', res: cfg.res, fps: cfg.fps, chunkMinutes: cfg.chunkMinutes });
       }
@@ -624,16 +851,16 @@
       sendJson({ type: 'SET_STREAM', quality: Number(e.target.value) || 72 });
     });
     document.getElementById('btn-push-4cpu').addEventListener('click', () => {
-      sendJson({
-        type: 'ACTION', name: 'connectCluster4',
-        arg: {
-          cpu1: document.getElementById('d-cpu1').value.trim(),
-          cpu2: document.getElementById('d-cpu2').value.trim(),
-          cpu3: document.getElementById('d-cpu3').value.trim(),
-          cpu4: document.getElementById('d-cpu4').value.trim(),
-          cpu5: document.getElementById('d-cpu5').value.trim(),
-        },
-      });
+      const urls = {
+        cpu1: document.getElementById('d-cpu1').value.trim(),
+        cpu2: document.getElementById('d-cpu2').value.trim(),
+        cpu3: document.getElementById('d-cpu3').value.trim(),
+        cpu4: document.getElementById('d-cpu4').value.trim(),
+        cpu5: document.getElementById('d-cpu5').value.trim(),
+      };
+      pocoVault.setClusterUrls(urls);
+      pocoVault.save().then(syncVaultUi).catch(() => {});
+      sendJson({ type: 'ACTION', name: 'connectCluster4', arg: urls });
       drawer.classList.add('hidden');
     });
     document.getElementById('btn-t4-local-ai').addEventListener('click', () => {
@@ -646,23 +873,28 @@
     document.querySelectorAll('.qcmd-btn').forEach((b) => {
       b.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
-        sendJson({ type: 'ACTION', name: 'partnerChat', arg: b.dataset.say });
+        sendSpokenOrTypedCommand(b.dataset.say);
       });
     });
     document.querySelectorAll('.act-btn').forEach((b) => {
       b.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
+        pocoHaptics.pulse([12], 60);
         sendJson({ type: 'ACTION', name: b.dataset.act });
       });
     });
-    aimPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); sendJson({ type: 'ACTION', name: 'interact' }); });
+    aimPill.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      pocoHaptics.pulse([14], 60);
+      sendJson({ type: 'ACTION', name: 'interact' });
+    });
 
     const chatIn = document.getElementById('chat-input');
     const sendChat = () => {
       const txt = chatIn.value.trim();
       if (!txt) return;
       chatIn.value = '';
-      sendJson({ type: 'ACTION', name: 'partnerChat', arg: txt });
+      sendSpokenOrTypedCommand(txt);
       chatIn.blur();
     };
     document.getElementById('chat-send').addEventListener('click', sendChat);
@@ -703,7 +935,7 @@
     zoneMove.addEventListener('pointerup', endMove);
     zoneMove.addEventListener('pointercancel', endMove);
 
-    // Right 1:1 Look Drag
+    // Right 1:1 Look Drag (feeds 0ms TimeWarp on POCO GPU + T4 server!)
     const zoneLook = document.getElementById('zone-look');
     let lookPid = null, lastLx = 0, lastLy = 0;
     zoneLook.addEventListener('pointerdown', (e) => {
@@ -734,7 +966,6 @@
     // Auto-connect if ?ws=... URL param provided
     const p = new URLSearchParams(window.location.search);
     if (p.get('ws')) { urlInput.value = p.get('ws'); connect(p.get('ws')); }
-  })();
   </script>
 </body>
 </html>

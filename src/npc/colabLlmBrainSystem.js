@@ -321,6 +321,19 @@ export function createColabLlmBrainSystem(callbacks = {}) {
     }
   }
 
+  function restoreMemories(memories = []) {
+    if (!connected || !ws || ws.readyState !== 1 || !Array.isArray(memories) || memories.length === 0) return false;
+    try {
+      ws.send(JSON.stringify({
+        type: 'RESTORE_MEMORIES',
+        memories: memories.slice(-120).map((s) => String(s || '').slice(0, 120)),
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function getStatus() {
     return {
       connected,
@@ -337,6 +350,7 @@ export function createColabLlmBrainSystem(callbacks = {}) {
     connect,
     disconnect,
     sendPlayerCommand,
+    restoreMemories,
     getStatus,
     dispose: disconnect,
     _injectIncomingForTest: handleIncoming,
