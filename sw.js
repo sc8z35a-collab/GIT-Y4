@@ -1,19 +1,19 @@
 /* NARROW-50 3-Story + Attic Offline PWA Service Worker */
-const CACHE_NAME = 'narrow50-tower-6432a4651c39f209';
+const CACHE_NAME = 'narrow50-tower-0a2ee98c788269f0';
 
 // Replaced automatically by scripts/postbuild.mjs during npm run build
 const BUILT_ASSETS = [
-  './assets/buildAirshipK113d-gWIMwwHZ.js',
-  './assets/buildDeepBasement3d-Dp9NSWSp.js',
-  './assets/buildNullErea3d-BV7xzeGU.js',
-  './assets/buildVillage3d-D9N5n-pi.js',
+  './assets/buildAirshipK113d-D3zKXJCO.js',
+  './assets/buildDeepBasement3d-_Xivlpt4.js',
+  './assets/buildNullErea3d-BTcbujob.js',
+  './assets/buildVillage3d-QKhd1Ef5.js',
+  './assets/dev-CCPSdNfj.js',
   './assets/dev-QT4CmsE9.css',
-  './assets/dev-RIdTTyU1.js',
   './assets/partnerApexWorker-CQqQQyMg.js',
   './assets/terrenoCacheIdb-BP7KVHEO.js',
   './assets/terrenoForestWorker-CrKD8KlV.js',
   './assets/terrenoGeomorphWorker-9H5DeKm8.js',
-  './assets/terrenoMap2d-iu8IwSdn.js',
+  './assets/terrenoMap2d-_l5uXZyL.js',
   './assets/three-vendor-npIoSQ2_.js',
 ];
 

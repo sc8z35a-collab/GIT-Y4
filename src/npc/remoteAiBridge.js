@@ -376,6 +376,18 @@ export function createRemoteAiBridge(onStatusOrCallbacks = null) {
     return sendRaw(JSON.stringify({ type: 'PARTNER_CMD', commandMode: String(mode || 'FOLLOW').toUpperCase() }));
   }
 
+  function sendPartnerDirective(dir) {
+    if (!connected || !dir) return false;
+    return sendRaw(JSON.stringify({
+      type: 'PARTNER_DIRECTIVE',
+      action: String(dir.action || 'FOLLOW_ME'),
+      commandMode: dir.commandMode ? String(dir.commandMode).toUpperCase() : null,
+      targetX: Number.isFinite(dir.targetX) ? dir.targetX : null,
+      targetZ: Number.isFinite(dir.targetZ) ? dir.targetZ : null,
+      landmark: dir.landmark || null,
+    }));
+  }
+
   function sendPartnerChat(textJp, worldSummary = {}) {
     const clean = String(textJp || '').trim();
     if (!clean || !connected) return false;
@@ -441,6 +453,7 @@ export function createRemoteAiBridge(onStatusOrCallbacks = null) {
     sendPartnerObs,
     sendPartnerWorldSync,
     sendPartnerCommand,
+    sendPartnerDirective,
     sendPartnerChat,
     getLatestPartnerResult: () => (connected && remoteNodeInfo.partnerLoaded ? latestPartnerResult : null),
     getLatestCloudFullPose: () => (connected && remoteNodeInfo.partnerLoaded ? latestCloudFullPose : null),

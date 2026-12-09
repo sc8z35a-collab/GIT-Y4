@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <title>NARROW-50</title>
-  <script type="module" crossorigin src="./assets/dev-RIdTTyU1.js"></script>
+  <script type="module" crossorigin src="./assets/dev-CCPSdNfj.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/three-vendor-npIoSQ2_.js">
   <link rel="stylesheet" crossorigin href="./assets/dev-QT4CmsE9.css">
 </head>
@@ -82,7 +82,7 @@
         <button class="partner-cmd-btn" data-pcmd="CAMP" type="button" style="flex:1;background:rgba(30,41,59,0.85);color:#e2e8f0;border:1px solid rgba(148,163,184,0.28);border-radius:6px;padding:3px 0;font-size:10px;cursor:pointer;">⛺待機</button>
       </div>
       <div style="display:flex;gap:4px;margin-top:5px;">
-        <input id="input-partner-chat" type="text" placeholder="💬 アイラに話しかける..." style="flex:1;min-width:0;background:rgba(15,23,42,0.88);color:#f8fafc;border:1px solid rgba(192,132,252,0.40);border-radius:6px;padding:4px 6px;font-size:10.5px;box-sizing:border-box;" />
+        <input id="input-partner-chat" type="text" placeholder="💬 言葉で指示（「ここにきて」「ついて来て」等）" style="flex:1;min-width:0;background:rgba(15,23,42,0.88);color:#f8fafc;border:1px solid rgba(192,132,252,0.40);border-radius:6px;padding:4px 6px;font-size:10.5px;box-sizing:border-box;" />
         <button id="btn-partner-chat-send" type="button" style="background:rgba(147,51,234,0.85);color:#fff;border:none;border-radius:6px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;">送信</button>
       </div>
     </aside>
@@ -423,6 +423,22 @@
             <button id="btn-colab-cpu4-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
           </div>
           <input id="input-colab-cpu4-url" type="text" placeholder="CPU#4 の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(6,20,34,0.82);color:#bae6fd;border:1px solid rgba(56,189,248,0.42);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
+        </div>
+
+        <div class="setting-ai-box">
+          <div class="setting-label-row">
+            <div class="setting-title-col">
+              <span>🧠 CPU #5: 大型日本語LLM司令塔 (Qwen2.5-14B / 32B ・ 51GB独占)</span>
+              <small id="colab-cpu5-meta">未接続 — 「ここにきて」「一緒について来い」等の言葉を全賢いNPCへ自律実行</small>
+            </div>
+            <span id="colab-cpu5-badge" class="ai-badge">OFFLINE</span>
+          </div>
+          <div class="setting-ai-btns">
+            <a class="setting-action-btn setting-action-colab" href="https://colab.research.google.com/github/sc8z35a-collab/GIT-Y4/blob/main/colab/COLAB_CPU5_LLM_BRAIN_32B_Node.ipynb" target="_blank" rel="noopener noreferrer">CPU#5起動</a>
+            <button id="btn-colab-cpu5-connect" class="setting-action-btn setting-action-accent" type="button">接続</button>
+            <button id="btn-colab-cpu5-disconnect" class="setting-action-btn setting-action-danger hidden" type="button">切断</button>
+          </div>
+          <input id="input-colab-cpu5-url" type="text" placeholder="CPU#5 (14B/32B LLM) の wss://xxxx.trycloudflare.com を貼付" style="width:100%;margin-top:6px;background:rgba(32,12,28,0.82);color:#fbcfe8;border:1px solid rgba(244,114,182,0.44);border-radius:8px;padding:7px 8px;font-size:11px;font-family:monospace;box-sizing:border-box;" />
         </div>
 
         <div class="settings-actions">

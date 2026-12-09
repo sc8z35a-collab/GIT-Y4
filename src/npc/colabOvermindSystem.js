@@ -411,12 +411,31 @@ export function createColabOvermindSystem(scene, terreno, callbacks = {}) {
     };
   }
 
+  function sendCitizenDirective(dir) {
+    if (!connected || !ws || ws.readyState !== 1 || !dir) return false;
+    try {
+      ws.send(JSON.stringify({
+        type: 'CITIZEN_DIRECTIVE',
+        action: String(dir.action || 'FOLLOW_ME'),
+        targetScope: String(dir.targetScope || 'PARTNER_AND_NEARBY'),
+        targetX: Number(dir.targetX || 0),
+        targetZ: Number(dir.targetZ || 0),
+        rallyCitizens: Boolean(dir.rallyCitizens),
+        squadSize: dir.targetScope === 'ALL_SMART' ? 24 : 8,
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     root,
     connect,
     disconnect,
     update,
     renderInterpolated,
+    sendCitizenDirective,
     getMapDots,
     getCivSnapshot: () => civSnapshot,
     getStatus,

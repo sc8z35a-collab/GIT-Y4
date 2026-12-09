@@ -55,6 +55,7 @@ import { createRenoLegionSystem } from './npc/renoLegionSystem.js';
 import { createColabOvermindSystem } from './npc/colabOvermindSystem.js';
 import { createColabWildlifeSystem } from './npc/colabWildlifeSystem.js';
 import { createColabVehiclesSystem } from './npc/colabVehiclesSystem.js';
+import { createColabLlmBrainSystem, parseJapaneseNpcDirective } from './npc/colabLlmBrainSystem.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -502,6 +503,16 @@ export class FirstPersonHouseExplorer {
       },
       onVehicleEvent: (ev) => {
         if (ev?.textJp) this._notifyStatus(`✈️ ${ev.textJp}`, ev.tone || 'info');
+      },
+    });
+
+    // CPU #5 Cloud Offload (Colab Pro High-RAM CPU #5 -> Dedicated 51 GB Qwen2.5-14B / 32B Japanese Natural-Language NPC Commander!)
+    this.colabLlmBrain = createColabLlmBrainSystem({
+      onStatusChange: (status) => {
+        if (this.callbacks.onColabLlmBrainStatusChange) this.callbacks.onColabLlmBrainStatusChange(status);
+      },
+      onDirective: (dir) => {
+        this.applyNaturalNpcDirective(dir);
       },
     });
 
@@ -5727,6 +5738,7 @@ export class FirstPersonHouseExplorer {
       colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
       colabWildlife: this.colabWildlife ? this.colabWildlife.getStatus() : null,
       colabVehicles: this.colabVehicles ? this.colabVehicles.getStatus() : null,
+      colabLlmBrain: this.colabLlmBrain ? this.colabLlmBrain.getStatus() : null,
       cluster4: this.getCluster4Status(),
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
@@ -5814,6 +5826,75 @@ export class FirstPersonHouseExplorer {
     } catch (_) {
       return 'WebGL';
     }
+  }
+
+  // Mode ② Replay-Based Ultra-HQ Recording (FHD/2K 30-120fps, 4K 30fps on NVIDIA T4)
+  captureReplayState() {
+    const c = this.camera;
+    const p = this.playerPos;
+    const cp = this.house?.camper?.pose;
+    const kp = this.house?.kei?.pose;
+    const ap = this.house?.armorCamper?.pose;
+    return {
+      t: Number((this._lastElapsedSec || 0).toFixed(4)),
+      cx: Number(c.position.x.toFixed(4)),
+      cy: Number(c.position.y.toFixed(4)),
+      cz: Number(c.position.z.toFixed(4)),
+      qx: Number(c.quaternion.x.toFixed(5)),
+      qy: Number(c.quaternion.y.toFixed(5)),
+      qz: Number(c.quaternion.z.toFixed(5)),
+      qw: Number(c.quaternion.w.toFixed(5)),
+      fov: Number(c.fov.toFixed(2)),
+      px: Number(p.x.toFixed(3)),
+      py: Number((this.floorY || 0).toFixed(3)),
+      pz: Number(p.z.toFixed(3)),
+      yaw: Number((this.yaw || 0).toFixed(4)),
+      pitch: Number((this.pitch || 0).toFixed(4)),
+      cm: cp ? [Number(cp.cx.toFixed(3)), Number(cp.y.toFixed(3)), Number(cp.cz.toFixed(3)), Number(cp.yaw.toFixed(4))] : null,
+      ki: kp ? [Number(kp.cx.toFixed(3)), Number(kp.y.toFixed(3)), Number(kp.cz.toFixed(3)), Number(kp.yaw.toFixed(4))] : null,
+      ar: ap ? [Number(ap.cx.toFixed(3)), Number(ap.y.toFixed(3)), Number(ap.cz.toFixed(3)), Number(ap.yaw.toFixed(4))] : null,
+    };
+  }
+
+  applyReplayState(st, width = 0, height = 0) {
+    if (!st || !this.camera || !this.renderer) return false;
+    if (width > 0 && height > 0) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      if (this.postfx?.resize) this.postfx.resize(width, height);
+    }
+    this.camera.position.set(st.cx, st.cy, st.cz);
+    this.camera.quaternion.set(st.qx, st.qy, st.qz, st.qw);
+    if (Number.isFinite(st.fov) && Math.abs(this.camera.fov - st.fov) > 0.05) {
+      this.camera.fov = st.fov;
+    }
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(true);
+    if (st.cm && this.house?.camper?.pose) {
+      this.house.camper.pose.cx = st.cm[0];
+      this.house.camper.pose.y = st.cm[1];
+      this.house.camper.pose.cz = st.cm[2];
+      this.house.camper.pose.yaw = st.cm[3];
+    }
+    if (st.ki && this.house?.kei?.pose) {
+      this.house.kei.pose.cx = st.ki[0];
+      this.house.kei.pose.y = st.ki[1];
+      this.house.kei.pose.cz = st.ki[2];
+      this.house.kei.pose.yaw = st.ki[3];
+    }
+    if (st.ar && this.house?.armorCamper?.pose) {
+      this.house.armorCamper.pose.cx = st.ar[0];
+      this.house.armorCamper.pose.y = st.ar[1];
+      this.house.armorCamper.pose.cz = st.ar[2];
+      this.house.armorCamper.pose.yaw = st.ar[3];
+    }
+    if (this.postfx?.render) {
+      this.postfx.render(this.scene, this.camera, st.t || 0, 1.05);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+    return true;
   }
 
   // AETHER-BUDDY MoE 20M/100M/200M/2.0B Partner ("アイラ・OMEGA") APIs
@@ -5912,38 +5993,104 @@ export class FirstPersonHouseExplorer {
     this._notifyStatus('Colab CPU #1（相棒GOD）を切断しました', 'info');
   }
 
+  applyNaturalNpcDirective(dir) {
+    if (!dir) return null;
+    const action = String(dir.action || 'CHAT_ONLY').toUpperCase();
+    const worldCtx = {
+      playerX: this.playerPos.x,
+      playerY: this.floorY,
+      playerZ: this.playerPos.z,
+      playerYaw: this.yaw,
+    };
+
+    // 1. Sole Partner「アイラ・GOD」: local physics/state + CPU #1 remote C-kernel directive!
+    if (this.partnerApex?.applyNaturalDirective) {
+      this.partnerApex.applyNaturalDirective(dir, worldCtx);
+    } else if (this.partnerApex?.receiveLlmDirective) {
+      this.partnerApex.receiveLlmDirective(dir);
+    }
+    if (action !== 'CHAT_ONLY' && this.remoteAiBridge?.sendPartnerDirective) {
+      this.remoteAiBridge.sendPartnerDirective(dir);
+    } else if (dir.commandMode && this.remoteAiBridge?.sendPartnerCommand) {
+      this.remoteAiBridge.sendPartnerCommand(dir.commandMode);
+    }
+
+    // 2. Smart Citizen Squad: CPU #2 remote C+OpenMP Overmind engine!
+    const affectCitizens = action !== 'CHAT_ONLY' && (dir.rallyCitizens || dir.targetScope === 'ALL_SMART' || dir.targetScope === 'PARTNER_AND_NEARBY');
+    if (affectCitizens && this.colabOvermind?.sendCitizenDirective) {
+      this.colabOvermind.sendCitizenDirective({
+        action,
+        targetScope: dir.targetScope || 'PARTNER_AND_NEARBY',
+        targetX: Number.isFinite(dir.targetX) ? dir.targetX : this.playerPos.x,
+        targetZ: Number.isFinite(dir.targetZ) ? dir.targetZ : this.playerPos.z,
+        rallyCitizens: Boolean(dir.rallyCitizens),
+        squadSize: dir.targetScope === 'ALL_SMART' ? 32 : 8,
+      });
+    }
+
+    // 3. Local crowd300 vehicle boarding / exiting & companion rally when running locally
+    if (!this.pocoZeroAiMode && this.crowd300) {
+      if (action === 'BOARD_VEHICLE') this.inviteNpcsToVehicle(false);
+      else if (action === 'EXIT_VEHICLE') this.ejectNpcPassengers();
+      else if ((action === 'COME_HERE' || action === 'FOLLOW_ME') && dir.rallyCitizens) {
+        this.crowd300.toggleCompanionNearest?.(this.playerPos.x, this.playerPos.z, this._lastElapsedSec || 0);
+      }
+    }
+
+    if (dir.speechJp) {
+      this._notifyStatus(`🗣️ アイラ: 「${String(dir.speechJp).slice(0, 100)}」`, 'ok');
+    }
+    return dir;
+  }
+
   sendPartnerChat(textJp) {
     const clean = String(textJp || '').trim();
     if (!clean) return false;
     const sum = this.partnerApex?.getSummary ? this.partnerApex.getSummary() : null;
     const nf = this.nullFire;
     const nfActive = Boolean(nf && typeof nf.isActive === 'function' && nf.isActive());
+    const nfPos = (nfActive && nf?.pos) ? nf.pos : null;
     const worldSummary = {
-      playerX: Math.round(this.playerPos.x),
-      playerY: Math.round(this.floorY),
-      playerZ: Math.round(this.playerPos.z),
+      playerX: Number(this.playerPos.x.toFixed(2)),
+      playerY: Number(this.floorY.toFixed(2)),
+      playerZ: Number(this.playerPos.z.toFixed(2)),
+      playerYaw: Number((this.yaw || 0).toFixed(3)),
       stormInt: Number((this.terreno?.storm ? this.terreno.storm.getIntensity() : 0).toFixed(2)),
       nightFactor: Number((this._npcWorldCtx?.nightFactor || 0).toFixed(2)),
       nullFireActive: nfActive,
+      nullFireX: nfPos ? Number(nfPos.x.toFixed(1)) : null,
+      nullFireZ: nfPos ? Number(nfPos.z.toFixed(1)) : null,
       drivingVehicle: this.drivingVehicle || '',
       commandMode: sum?.commandMode || 'FOLLOW',
+      activeCitizens: this.colabOvermind?.getStatus?.()?.activeCitizens || 0,
     };
-    const sent = Boolean(this.remoteAiBridge?.sendPartnerChat && this.remoteAiBridge.sendPartnerChat(clean, worldSummary));
-    if (sent) {
+
+    // Priority 1: Dedicated CPU #5 Large Japanese LLM (Qwen2.5-14B / 32B, 51 GB High-RAM)
+    const sentCpu5 = Boolean(this.colabLlmBrain?.sendPlayerCommand && this.colabLlmBrain.sendPlayerCommand(clean, worldSummary));
+    if (sentCpu5) {
+      // Immediately execute physical movement hint if command is unambiguous so NPCs respond in 0ms while 14B/32B crafts nuanced Japanese speech!
+      const instantDir = parseJapaneseNpcDirective(clean, worldSummary);
+      if (instantDir && instantDir.action !== 'CHAT_ONLY') {
+        this.applyNaturalNpcDirective({ ...instantDir, speechJp: null });
+      }
+      this._notifyStatus(`🧠 CPU #5 大型LLM思考中: 「${clean}」`, 'info');
+      return true;
+    }
+
+    // Priority 2: CPU #1 Partner LLM + instant physical directive dispatch to Partner & Smart Citizens!
+    const parsedDir = parseJapaneseNpcDirective(clean, worldSummary);
+    const sentCpu1 = Boolean(this.remoteAiBridge?.sendPartnerChat && this.remoteAiBridge.sendPartnerChat(clean, worldSummary));
+    if (sentCpu1) {
+      if (parsedDir && parsedDir.action !== 'CHAT_ONLY') {
+        this.applyNaturalNpcDirective({ ...parsedDir, speechJp: null });
+      }
       this._notifyStatus(`💬 送信: 「${clean}」→ CPU #1 LLM思考中...`, 'info');
       return true;
     }
-    // Instant helpful reply when CPU #1 is not connected yet
-    let nextMode = null;
-    let reply = `「${clean}」だね！CPU #1 を接続すれば本物の日本語LLM (Qwen2.5) でリアルタイム会話できるよ！`;
-    if (/偵察|先|探|見/.test(clean)) { nextMode = 'SCOUT'; reply = '了解！先行偵察モードに切り替えて周囲を確認するよ！'; }
-    else if (/守|護衛|危|敵|戦/.test(clean)) { nextMode = 'PROTECT'; reply = '任せて！密着護衛モードで絶対に守り抜くよ！'; }
-    else if (/休|待|キャンプ|止/.test(clean)) { nextMode = 'CAMP'; reply = 'わかった、ここでキャンプ待機して警戒してるね！'; }
-    else if (/ついて|一緒|同行|行こう/.test(clean)) { nextMode = 'FOLLOW'; reply = 'オッケー！いつでも同行サポートで行くよ！'; }
-    if (this.partnerApex?.receiveLlmDirective) {
-      this.partnerApex.receiveLlmDirective({ speechJp: reply, commandMode: nextMode });
-    }
-    return false;
+
+    // Priority 3: Built-in Zero-Latency Japanese Autonomous NPC Directive Engine (works immediately offline too!)
+    this.applyNaturalNpcDirective(parsedDir);
+    return parsedDir.action !== 'CHAT_ONLY';
   }
 
   async createRemoteAiOfferCode() {
@@ -6041,16 +6188,35 @@ export class FirstPersonHouseExplorer {
     this._notifyStatus('Colab CPU #4（乗り物・飛行船AI）を切断しました', 'info');
   }
 
-  async connectAll4ColabNodes({ cpu1, cpu2, cpu3, cpu4 } = {}) {
+  // CPU #5 Cloud Offload (Colab Pro High-RAM CPU #5 — Dedicated 51 GB Qwen2.5-14B / 32B Japanese Natural-Language NPC Commander!)
+  getColabLlmBrainStatus() {
+    return this.colabLlmBrain ? this.colabLlmBrain.getStatus() : { connected: false, totalReplies: 0 };
+  }
+
+  async connectColabLlmBrain(wsUrl) {
+    if (!this.colabLlmBrain) throw new Error('Colab CPU #5 LLM Brain unavailable');
+    const ok = await this.colabLlmBrain.connect(wsUrl);
+    this._notifyStatus('🧠 Colab CPU #5（専用51GB 大型日本語LLM司令塔 Qwen2.5-14B/32B）接続完了！', 'ok');
+    return ok;
+  }
+
+  disconnectColabLlmBrain() {
+    if (!this.colabLlmBrain) return;
+    this.colabLlmBrain.disconnect();
+    this._notifyStatus('Colab CPU #5（大型日本語LLM司令塔）を切断しました', 'info');
+  }
+
+  async connectAll4ColabNodes({ cpu1, cpu2, cpu3, cpu4, cpu5 } = {}) {
     const tasks = [];
     if (cpu1 && String(cpu1).trim()) tasks.push(this.connectPartnerColabCpu(cpu1).catch((e) => ({ err: `CPU#1: ${e.message}` })));
     if (cpu2 && String(cpu2).trim()) tasks.push(this.connectColabOvermind(cpu2).catch((e) => ({ err: `CPU#2: ${e.message}` })));
     if (cpu3 && String(cpu3).trim()) tasks.push(this.connectColabWildlife(cpu3).catch((e) => ({ err: `CPU#3: ${e.message}` })));
     if (cpu4 && String(cpu4).trim()) tasks.push(this.connectColabVehicles(cpu4).catch((e) => ({ err: `CPU#4: ${e.message}` })));
+    if (cpu5 && String(cpu5).trim()) tasks.push(this.connectColabLlmBrain(cpu5).catch((e) => ({ err: `CPU#5: ${e.message}` })));
     const results = await Promise.all(tasks);
     const errs = results.filter((r) => r && r.err).map((r) => r.err);
     if (errs.length > 0) this._notifyStatus(`一部接続エラー: ${errs.join(' / ')}`, 'warn');
-    else if (tasks.length > 0) this._notifyStatus(`⚡ 4台 Colab Pro High-RAM CPU クラスタ (${tasks.length}台) 一括接続完了！`, 'ok');
+    else if (tasks.length > 0) this._notifyStatus(`⚡ Colab Pro High-RAM CPU クラスタ (${tasks.length}台) 一括接続完了！`, 'ok');
     return this.getCluster4Status();
   }
 
@@ -6059,7 +6225,8 @@ export class FirstPersonHouseExplorer {
     if (this.colabOvermind) this.colabOvermind.disconnect();
     if (this.colabWildlife) this.colabWildlife.disconnect();
     if (this.colabVehicles) this.colabVehicles.disconnect();
-    this._notifyStatus('4台 Colab Pro CPU クラスタをすべて切断しました', 'info');
+    if (this.colabLlmBrain) this.colabLlmBrain.disconnect();
+    this._notifyStatus('Colab Pro CPU クラスタをすべて切断しました', 'info');
   }
 
   getCluster4Status() {
@@ -6067,8 +6234,9 @@ export class FirstPersonHouseExplorer {
     const c2 = this.getColabOvermindStatus();
     const c3 = this.getColabWildlifeStatus();
     const c4 = this.getColabVehiclesStatus();
-    const onlineCount = (c1.connected ? 1 : 0) + (c2.connected ? 1 : 0) + (c3.connected ? 1 : 0) + (c4.connected ? 1 : 0);
-    return { pocoZeroAiMode: Boolean(this.pocoZeroAiMode), onlineCount, cpu1: c1, cpu2: c2, cpu3: c3, cpu4: c4 };
+    const c5 = this.getColabLlmBrainStatus();
+    const onlineCount = (c1.connected ? 1 : 0) + (c2.connected ? 1 : 0) + (c3.connected ? 1 : 0) + (c4.connected ? 1 : 0) + (c5.connected ? 1 : 0);
+    return { pocoZeroAiMode: Boolean(this.pocoZeroAiMode), onlineCount, cpu1: c1, cpu2: c2, cpu3: c3, cpu4: c4, cpu5: c5 };
   }
 
   joinNpcCommunity(commId) {
@@ -7488,6 +7656,7 @@ export class FirstPersonHouseExplorer {
     if (this.colabOvermind?.dispose) this.colabOvermind.dispose();
     if (this.colabWildlife?.dispose) this.colabWildlife.dispose();
     if (this.colabVehicles?.dispose) this.colabVehicles.dispose();
+    if (this.colabLlmBrain?.dispose) this.colabLlmBrain.dispose();
     if (this.adaptive?.dispose) this.adaptive.dispose();
     if (this.nullFire?.dispose) this.nullFire.dispose();
     if (this.postfx?.dispose) this.postfx.dispose();
@@ -12108,6 +12277,7 @@ export class FirstPersonHouseExplorer {
             colabOvermind: this.colabOvermind ? this.colabOvermind.getStatus() : null,
             colabWildlife: this.colabWildlife ? this.colabWildlife.getStatus() : null,
             colabVehicles: this.colabVehicles ? this.colabVehicles.getStatus() : null,
+            colabLlmBrain: this.colabLlmBrain ? this.colabLlmBrain.getStatus() : null,
             cluster4: this.getCluster4Status(),
           });
         }

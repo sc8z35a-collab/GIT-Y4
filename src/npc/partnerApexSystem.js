@@ -223,6 +223,7 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     activeExperts: [0, 1],
     inferMs: 0,
     totalInferences: 0,
+    activeDirective: null, // { action, targetX, targetZ, landmark, forceBoard, forceExit, expiresAt }
   };
 
   // Dedicated Local Background Core #2 Web Worker (ZERO main-thread stall!)
@@ -616,7 +617,17 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
       return;
     }
 
-    if (pVeh && (pVeh.key === 'camper' || pVeh.key === 'armor' || pVeh.key === 'kei') && state.commandMode !== 'CAMP') {
+    const nowMs = performance.now();
+    if (state.activeDirective && state.activeDirective.expiresAt > 0 && nowMs > state.activeDirective.expiresAt) {
+      state.activeDirective = null;
+    }
+    const dir = state.activeDirective;
+    const allowCabin = Boolean(
+      pVeh && (pVeh.key === 'camper' || pVeh.key === 'armor' || pVeh.key === 'kei') &&
+      state.commandMode !== 'CAMP' &&
+      !(dir && (dir.action === 'EXIT_VEHICLE' || dir.action === 'WAIT_STAY' || dir.action === 'CAMP_REST'))
+    );
+    if (allowCabin) {
       state.inCabinKey = pVeh.key;
       const cy = Math.cos(pVeh.yaw || 0), sy = Math.sin(pVeh.yaw || 0);
       state.x = pVeh.cx + CABIN_PARTNER_SLOT.lx * cy + CABIN_PARTNER_SLOT.lz * sy;
@@ -640,12 +651,60 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     }
     rig.visible = true;
 
-    // 3. Tactical World Interaction: Intercept Null Fire, Scare Predators, Guide Lost Animals!
+    // 3. Tactical World Interaction + Autonomous Natural-Language Directive Execution!
     let combatOn = false;
     let tgtX = playerX - Math.sin(elapsed * 0.4) * 3.0;
     let tgtZ = playerZ - Math.cos(elapsed * 0.4) * 3.0;
+    let speedBoost = 1.0;
+    let arriveDist = 2.4;
 
-    if (state.commandMode === 'SCOUT') {
+    if (dir && dir.action === 'COME_HERE') {
+      tgtX = Number.isFinite(dir.targetX) ? dir.targetX : playerX;
+      tgtZ = Number.isFinite(dir.targetZ) ? dir.targetZ : playerZ;
+      speedBoost = 1.38;
+      arriveDist = 1.5;
+      state.stateJp = '🏃 指示実行: プレイヤーの元へ急行中';
+      if (Math.hypot(tgtX - state.x, tgtZ - state.z) < 2.2) {
+        state.activeDirective = { action: 'FOLLOW_ME', targetX: playerX, targetZ: playerZ, expiresAt: nowMs + 60000 };
+      }
+    } else if (dir && (dir.action === 'WAIT_STAY' || dir.action === 'CAMP_REST')) {
+      tgtX = Number.isFinite(dir.anchorX) ? dir.anchorX : state.x;
+      tgtZ = Number.isFinite(dir.anchorZ) ? dir.anchorZ : state.z;
+      arriveDist = 0.9;
+      state.stateJp = dir.action === 'CAMP_REST' ? '⛺ 指示実行: キャンプ休憩中' : '🛑 指示実行: その場で待機警戒中';
+    } else if (dir && dir.action === 'GOTO_LANDMARK') {
+      tgtX = Number.isFinite(dir.targetX) ? dir.targetX : playerX;
+      tgtZ = Number.isFinite(dir.targetZ) ? dir.targetZ : playerZ;
+      speedBoost = 1.28;
+      arriveDist = 3.0;
+      state.stateJp = dir.stateJp || '🧭 指示実行: 目的地へ先導中';
+    } else if (dir && dir.action === 'SCOUT_AHEAD') {
+      tgtX = Number.isFinite(dir.targetX) ? dir.targetX : (playerX - Math.sin(state.yaw) * 32.0);
+      tgtZ = Number.isFinite(dir.targetZ) ? dir.targetZ : (playerZ - Math.cos(state.yaw) * 32.0);
+      speedBoost = 1.32;
+      arriveDist = 2.5;
+      state.stateJp = '🧭 指示実行: 前方先行偵察中';
+    } else if (dir && dir.action === 'INTERCEPT_THREAT') {
+      tgtX = Number.isFinite(dir.targetX) ? dir.targetX : playerX;
+      tgtZ = Number.isFinite(dir.targetZ) ? dir.targetZ : playerZ;
+      speedBoost = 1.4;
+      combatOn = true;
+      state.stateJp = '⚔️ 指示実行: 脅威迎撃・排除中';
+    } else if (dir && dir.action === 'PROTECT_GUARD') {
+      tgtX = playerX + 1.6; tgtZ = playerZ + 1.2;
+      speedBoost = 1.25;
+      arriveDist = 1.5;
+      state.stateJp = '🛡️ 指示実行: 密着護衛陣形';
+    } else if (dir && dir.action === 'EXIT_VEHICLE') {
+      tgtX = Number.isFinite(dir.targetX) ? dir.targetX : (playerX + 3.2);
+      tgtZ = Number.isFinite(dir.targetZ) ? dir.targetZ : (playerZ + 2.2);
+      state.stateJp = '🚶 指示実行: 降車して周囲展開中';
+    } else if (dir && dir.action === 'BOARD_VEHICLE') {
+      tgtX = playerX; tgtZ = playerZ;
+      speedBoost = 1.35;
+      arriveDist = 1.4;
+      state.stateJp = '🚐 指示実行: 車両へ移動中';
+    } else if (state.commandMode === 'SCOUT') {
       tgtX = playerX - Math.sin(state.yaw) * 18.0 + Math.cos(elapsed * 0.35) * 14.0;
       tgtZ = playerZ - Math.cos(state.yaw) * 18.0 + Math.sin(elapsed * 0.35) * 14.0;
       state.stateJp = '🧭 先行偵察・安全確認中';
@@ -691,21 +750,22 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     // 4. Kinematics (with 20M/100M/200M neural nav steering blend + long-range catchup!)
     const dx = tgtX - state.x, dz = tgtZ - state.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 140.0 && state.commandMode !== 'CAMP') {
+    const keepAnchor = Boolean(dir && (dir.action === 'WAIT_STAY' || dir.action === 'CAMP_REST' || dir.action === 'GOTO_LANDMARK'));
+    if (dist > 140.0 && state.commandMode !== 'CAMP' && !keepAnchor) {
       // Smooth catchup warp if player fast-traveled or drove far ahead
       state.x = playerX + 3.2; state.z = playerZ + 3.2; state.y = sampleH(state.x, state.z);
       state.prevX = state.x; state.prevY = state.y; state.prevZ = state.z;
     } else {
-      let desSpd = dist < 2.4 ? 0.0 : clamp(1.2 + dist * 0.45, 1.4, 8.2);
+      let desSpd = dist < arriveDist ? 0.0 : clamp((1.2 + dist * 0.48) * speedBoost, 1.4, 9.6 * speedBoost);
       if (workerLoaded || useRemote) {
         desSpd *= (0.85 + 0.30 * (state.lastNav[7] * 0.5 + 0.5));
       }
-      if (!combatOn && dist > 0.8) {
+      if (!combatOn && dist > 0.6) {
         const desYaw = Math.atan2(-dx, -dz);
-        state.yaw = wrapPi(state.yaw + clamp(wrapPi(desYaw - state.yaw) * 6.0, -4.5, 4.5) * safeDt);
+        state.yaw = wrapPi(state.yaw + clamp(wrapPi(desYaw - state.yaw) * 6.5, -5.0, 5.0) * safeDt);
       }
       const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
-      const aL = Math.min(1.0, safeDt * 6.5);
+      const aL = Math.min(1.0, safeDt * 7.2);
       state.vx += (fx * desSpd - state.vx) * aL;
       state.vz += (fz * desSpd - state.vz) * aL;
       state.x = clamp(state.x + state.vx * safeDt, TERRENO_WORLD.playMinX + 200, TERRENO_WORLD.playMaxX - 200);
@@ -746,9 +806,38 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     const m = String(mode || 'FOLLOW').toUpperCase();
     if (!COMMAND_LABELS_JP[m]) return state.commandMode;
     state.commandMode = m;
+    state.activeDirective = null;
     state.speechJp = m === 'SCOUT' ? AETHER_UTTERANCES_JP[62] : (m === 'CAMP' ? AETHER_UTTERANCES_JP[63] : (m === 'PROTECT' ? AETHER_UTTERANCES_JP[34] : AETHER_UTTERANCES_JP[0]));
     state.speechTimer = 6.0;
     return state.commandMode;
+  }
+
+  function applyNaturalDirective(dir, worldCtx = null) {
+    if (!dir) return;
+    const action = String(dir.action || 'CHAT_ONLY').toUpperCase();
+    receiveLlmDirective(dir);
+    if (action === 'CHAT_ONLY') return;
+    if (action === 'DISPERSE_PATROL') {
+      state.activeDirective = null;
+      state.commandMode = 'FOLLOW';
+      return;
+    }
+    const nowMs = performance.now();
+    const px = Number.isFinite(dir.targetX) ? dir.targetX : (worldCtx?.playerX ?? state.x);
+    const pz = Number.isFinite(dir.targetZ) ? dir.targetZ : (worldCtx?.playerZ ?? state.z);
+    const anchorX = (action === 'WAIT_STAY' || action === 'CAMP_REST') ? state.x : px;
+    const anchorZ = (action === 'WAIT_STAY' || action === 'CAMP_REST') ? state.z : pz;
+    const ttlMs = (action === 'WAIT_STAY' || action === 'CAMP_REST' || action === 'GOTO_LANDMARK') ? 180000 : 75000;
+    state.activeDirective = {
+      action,
+      targetX: px,
+      targetZ: pz,
+      anchorX,
+      anchorZ,
+      landmark: dir.landmark || null,
+      stateJp: dir.stateJp || null,
+      expiresAt: nowMs + ttlMs,
+    };
   }
 
   function receiveLlmDirective(msg) {
@@ -782,6 +871,7 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
       source: meta.source,
       commandMode: state.commandMode,
       commandJp: COMMAND_LABELS_JP[state.commandMode] || state.commandMode,
+      activeDirectiveAction: state.activeDirective ? state.activeDirective.action : null,
       stateJp: state.stateJp,
       speechJp: state.speechJp,
       trust: Math.round(state.trust),
@@ -800,6 +890,6 @@ export function createPartnerApexSystem(scene, terreno, callbacks = {}) {
     update, renderInterpolated,
     setCloudZeroAiMode,
     loadWeightsFromArrayBuffer, resetWeights,
-    setCommandMode, receiveLlmDirective, getMeta, getSummary, dispose,
+    setCommandMode, applyNaturalDirective, receiveLlmDirective, getMeta, getSummary, dispose,
   };
 }

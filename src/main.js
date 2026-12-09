@@ -112,6 +112,11 @@ const colabCpu4BadgeEl = document.getElementById('colab-cpu4-badge');
 const btnColabCpu4Connect = document.getElementById('btn-colab-cpu4-connect');
 const btnColabCpu4Disconnect = document.getElementById('btn-colab-cpu4-disconnect');
 const inputColabCpu4Url = document.getElementById('input-colab-cpu4-url');
+const colabCpu5MetaEl = document.getElementById('colab-cpu5-meta');
+const colabCpu5BadgeEl = document.getElementById('colab-cpu5-badge');
+const btnColabCpu5Connect = document.getElementById('btn-colab-cpu5-connect');
+const btnColabCpu5Disconnect = document.getElementById('btn-colab-cpu5-disconnect');
+const inputColabCpu5Url = document.getElementById('input-colab-cpu5-url');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -1562,6 +1567,27 @@ function syncColabCpu4Ui(statusOverride = null) {
   if (btnColabCpu4Disconnect) btnColabCpu4Disconnect.classList.toggle('hidden', !on);
 }
 
+function syncColabCpu5Ui(statusOverride = null) {
+  const st = statusOverride || (explorer?.getColabLlmBrainStatus ? explorer.getColabLlmBrainStatus() : null);
+  const on = Boolean(st && st.connected);
+  if (inputColabCpu5Url && !inputColabCpu5Url.value && st?.url) inputColabCpu5Url.value = st.url;
+  if (colabCpu5MetaEl) {
+    if (on) {
+      const info = st.nodeInfo || {};
+      colabCpu5MetaEl.textContent = `🟢 稼働中 (${info.llmName || 'Qwen2.5-14B/32B'}・${info.ramGb || 51}GB独占 / 応答${st.totalReplies || 0}回 / RTT ${st.rttMs ?? 0}ms)`;
+    } else if (st && st.connecting) {
+      colabCpu5MetaEl.textContent = '接続中... CPU #5 (14B/32B 大型LLM) へハンドシェイク中';
+    } else {
+      colabCpu5MetaEl.textContent = '未接続 — 「ここにきて」「一緒について来い」等の言葉を全賢いNPCへ自律実行';
+    }
+  }
+  if (colabCpu5BadgeEl) {
+    colabCpu5BadgeEl.textContent = on ? '14B/32B LLM' : (st?.connecting ? 'CONNECTING' : 'OFFLINE');
+    colabCpu5BadgeEl.classList.toggle('custom', on);
+  }
+  if (btnColabCpu5Disconnect) btnColabCpu5Disconnect.classList.toggle('hidden', !on);
+}
+
 function syncCluster4Ui() {
   const cl = explorer?.getCluster4Status ? explorer.getCluster4Status() : null;
   if (togglePocoZeroAi && explorer?.isPocoZeroAiMode) {
@@ -1571,11 +1597,11 @@ function syncCluster4Ui() {
   const zero = Boolean(cl?.pocoZeroAiMode);
   if (cluster4MetaEl) {
     cluster4MetaEl.textContent = zero
-      ? `⚡ POCO AI処理 0.00ms（${n}/4台 クラウド稼働中 ・ 約${(n * 0.26).toFixed(2)} CU/h）`
-      : `📱 ローカルAI併用中（${n}/4台 クラウド稼働中）`;
+      ? `⚡ POCO AI処理 0.00ms（${n}/5台 クラウド稼働中 ・ 約${(n * 0.26).toFixed(2)} CU/h）`
+      : `📱 ローカルAI併用中（${n}/5台 クラウド稼働中）`;
   }
   if (cluster4BadgeEl) {
-    cluster4BadgeEl.textContent = `${n}/4 CLOUD`;
+    cluster4BadgeEl.textContent = `${n}/5 CLOUD`;
     cluster4BadgeEl.classList.toggle('custom', n > 0);
   }
 }
@@ -1594,6 +1620,7 @@ function syncAllSettingsUi() {
   syncColabCpuUi();
   syncColabCpu3Ui();
   syncColabCpu4Ui();
+  syncColabCpu5Ui();
   syncCluster4Ui();
   if (toggleDevLite) toggleDevLite.checked = explorer ? Boolean(explorer.devLiteMode) : isDevLiteActive();
   if (!explorer) return;
@@ -2225,7 +2252,7 @@ const _isolateInputKeys = (el) => {
     el.addEventListener(ev, (e) => e.stopPropagation());
   }
 };
-for (const inp of [inputPartnerChat, inputColabCpu1Url, inputColabCpuUrl, inputColabCpu3Url, inputColabCpu4Url]) {
+for (const inp of [inputPartnerChat, inputColabCpu1Url, inputColabCpuUrl, inputColabCpu3Url, inputColabCpu4Url, inputColabCpu5Url]) {
   _isolateInputKeys(inp);
 }
 
@@ -2265,12 +2292,13 @@ if (btnColabAllConnect) {
       cpu2: (inputColabCpuUrl?.value || '').trim(),
       cpu3: (inputColabCpu3Url?.value || '').trim(),
       cpu4: (inputColabCpu4Url?.value || '').trim(),
+      cpu5: (inputColabCpu5Url?.value || '').trim(),
     };
-    if (!urls.cpu1 && !urls.cpu2 && !urls.cpu3 && !urls.cpu4) {
-      showStatusToast('CPU #1〜#4 の wss:// URL を1つ以上入力してください', 'warn');
+    if (!urls.cpu1 && !urls.cpu2 && !urls.cpu3 && !urls.cpu4 && !urls.cpu5) {
+      showStatusToast('CPU #1〜#5 の wss:// URL を1つ以上入力してください', 'warn');
       return;
     }
-    showStatusToast('⚡ 4台 Colab Pro High-RAM CPU クラスタへ一括接続中...', 'info');
+    showStatusToast('⚡ Colab Pro High-RAM CPU クラスタへ一括接続中...', 'info');
     await explorer.connectAll4ColabNodes(urls);
     syncAllSettingsUi();
   });
@@ -2374,6 +2402,29 @@ if (btnColabCpu4Disconnect) {
   btnColabCpu4Disconnect.addEventListener('click', () => {
     if (!explorer || typeof explorer.disconnectColabVehicles !== 'function') return;
     explorer.disconnectColabVehicles();
+    syncAllSettingsUi();
+  });
+}
+
+if (btnColabCpu5Connect) {
+  btnColabCpu5Connect.addEventListener('click', async () => {
+    if (!explorer || typeof explorer.connectColabLlmBrain !== 'function') return;
+    const raw = (inputColabCpu5Url?.value || '').trim();
+    if (!raw) { showStatusToast('CPU #5 (大型LLM) の wss:// URL を貼ってください', 'warn'); return; }
+    try {
+      showStatusToast('🧠 Colab CPU #5（Qwen2.5-14B/32B 日本語LLM司令塔）接続中...', 'info');
+      await explorer.connectColabLlmBrain(raw);
+      syncAllSettingsUi();
+    } catch (err) {
+      showStatusToast(`CPU #5 接続エラー：${err?.message || err}`, 'error');
+      syncColabCpu5Ui();
+    }
+  });
+}
+if (btnColabCpu5Disconnect) {
+  btnColabCpu5Disconnect.addEventListener('click', () => {
+    if (!explorer || typeof explorer.disconnectColabLlmBrain !== 'function') return;
+    explorer.disconnectColabLlmBrain();
     syncAllSettingsUi();
   });
 }
@@ -2832,6 +2883,10 @@ async function bootExplorer() {
         syncColabCpu4Ui(st);
         syncCluster4Ui();
       },
+      onColabLlmBrainStatusChange: (st) => {
+        syncColabCpu5Ui(st);
+        syncCluster4Ui();
+      },
       onPocoZeroAiChange: () => {
         syncAllSettingsUi();
       },
@@ -2883,8 +2938,9 @@ async function bootExplorer() {
         cpu2: params.get('cpu2') || '',
         cpu3: params.get('cpu3') || '',
         cpu4: params.get('cpu4') || '',
+        cpu5: params.get('cpu5') || '',
       };
-      if ((cUrls.cpu1 || cUrls.cpu2 || cUrls.cpu3 || cUrls.cpu4) && typeof explorer.connectAll4ColabNodes === 'function') {
+      if ((cUrls.cpu1 || cUrls.cpu2 || cUrls.cpu3 || cUrls.cpu4 || cUrls.cpu5) && typeof explorer.connectAll4ColabNodes === 'function') {
         explorer.connectAll4ColabNodes(cUrls).then(() => syncAllSettingsUi()).catch(() => {});
       }
     }
@@ -2940,6 +2996,16 @@ async function bootExplorer() {
           nullFire: explorer.getNullFireState ? explorer.getNullFireState() : null,
           aimPrompt: explorer._cachedAim?.prompt || '',
         };
+      },
+    };
+
+    // Mode ② Deterministic Replay Capture & Frame-Perfect Offline Render Bridge (FHD/2K 30-120fps, 4K 30fps on T4!)
+    window.__CLOUD_REPLAY__ = {
+      captureState() {
+        return explorer?.captureReplayState ? explorer.captureReplayState() : null;
+      },
+      applyFrame(st, width = 0, height = 0) {
+        return explorer?.applyReplayState ? explorer.applyReplayState(st, width, height) : false;
       },
     };
 
