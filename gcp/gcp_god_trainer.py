@@ -1189,10 +1189,22 @@ def parse_args():
     p.add_argument("--weights-dir", default=os.environ.get("WEIGHTS_DIR", "/var/lib/gity4_weights"))
     p.add_argument("--gcs-uri", default=os.environ.get("GCS_WEIGHTS_URI", ""), help="e.g. gs://my-bucket/GIT_Y4_Trained_Weights")
     p.add_argument("--max-steps", type=int, default=int(os.environ.get("TRAIN_STEPS_OVERRIDE", "0")))
+    p.add_argument("--max-total-wall-sec", type=float, default=float(os.environ.get("MAX_TOTAL_WALL_SEC", "0")), help="Hard process wall-clock safety cap (sec) for clean final GCS flush before GCP budget auto-delete; 0=disabled")
+    p.add_argument("--budget-deadline-epoch", type=float, default=float(os.environ.get("BUDGET_DEADLINE_EPOCH", "0")), help="Absolute UTC Unix epoch deadline anchored to VM boot (survives restarts & includes bootstrap time); 0=disabled")
     p.add_argument("--no-resume", action="store_true")
     args = p.parse_args()
     args.auto_resume = not args.no_resume
+    args.proc_start_t = time.perf_counter()
     return args
+
+
+def _wall_budget_remaining(args) -> float:
+    rem = float("inf")
+    if getattr(args, "max_total_wall_sec", 0.0) > 0.0:
+        rem = min(rem, max(0.0, args.max_total_wall_sec - (time.perf_counter() - args.proc_start_t)))
+    if getattr(args, "budget_deadline_epoch", 0.0) > 0.0:
+        rem = min(rem, max(0.0, args.budget_deadline_epoch - time.time()))
+    return rem
 
 
 def main():
@@ -1219,11 +1231,14 @@ def main():
     target_sec = float("inf") if args.hours_per_node <= 0.0 else args.hours_per_node * 3600.0
     round_robin = (args.schedule == "ROUND_ROBIN") and (len(active_nodes) + (1 if train_cpu5 else 0) > 1)
 
+    init_rem = _wall_budget_remaining(args)
+    wall_disp = "無制限" if math.isinf(init_rem) else f"{init_rem/3600:.2f}h ({init_rem:.0f}s 予算セーフティ停止)"
     print("=" * 78, flush=True)
-    print(f"🚀 GIT-Y4 UNSTOPPABLE GCP TRAINER v2.1 起動!", flush=True)
+    print(f"🚀 GIT-Y4 UNSTOPPABLE GCP TRAINER v2.2 起動!", flush=True)
     print(f"⚡ バックエンド   : {backend}", flush=True)
     print(f"🎯 対象ノード     : {args.targets} ({len(active_nodes)} MoE + CPU#5={'ON' if train_cpu5 else 'OFF'})", flush=True)
     print(f"⏱️ 単体目標時間   : {'∞ 無制限' if math.isinf(target_sec) else f'{args.hours_per_node:.2f}h/台'} ({args.schedule})", flush=True)
+    print(f"💰 全体予算上限   : {wall_disp}", flush=True)
     print(f"🧠 スケール       : {args.scale} | 並列世界={args.batch_worlds} × 連続物理={args.rollout_steps}tick", flush=True)
     print(f"📁 保存先         : {args.weights_dir} | GCS={args.gcs_uri or '(ローカルのみ)'}", flush=True)
     print("=" * 78, flush=True)
@@ -1235,6 +1250,8 @@ def main():
     def finished() -> bool:
         if STOP_REQUESTED:
             return True
+        if _wall_budget_remaining(args) <= 1.0:
+            return True
         if args.max_steps > 0:
             return False
         if math.isinf(target_sec):
@@ -1245,11 +1262,13 @@ def main():
         return True
 
     def push_live(phase: str, round_idx: int):
+        rem_wall = _wall_budget_remaining(args)
         write_live_status(args.weights_dir, args.gcs_uri, {
             "updatedAt": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
             "backend": backend, "scale": args.scale, "phase": phase, "round": round_idx,
             "stopRequested": STOP_REQUESTED, "stopSignal": STOP_SIGNAL_NAME,
             "hoursPerNodeTarget": args.hours_per_node,
+            "wallBudgetRemainingSec": None if math.isinf(rem_wall) else round(rem_wall, 1),
             "nodes": {k: {fk: v[fk] for fk in ("totalSteps", "elapsedSec", "elo", "bestArenaScore", "diffLevel")} for k, v in league_state["nodes"].items()},
             "cpu5": league_state["cpu5"],
         })
@@ -1258,13 +1277,16 @@ def main():
     while not finished():
         round_idx += 1
         for sp in active_nodes:
-            if STOP_REQUESTED:
+            if STOP_REQUESTED or _wall_budget_remaining(args) <= 1.0:
                 break
             ns = get_node_state(league_state, sp["id"])
             rem = target_sec - ns["elapsedSec"]
             if args.max_steps <= 0 and rem <= 0:
                 continue
             slice_s = min(rem, args.slice_sec) if (round_robin and not math.isinf(rem)) else (args.slice_sec if round_robin else rem)
+            rem_wall = _wall_budget_remaining(args)
+            if not math.isinf(rem_wall):
+                slice_s = min(slice_s, max(1.0, rem_wall))
             push_live(f"TRAINING {sp['name']}", round_idx)
             try:
                 if has_jax:
@@ -1274,7 +1296,6 @@ def main():
                 results_map[sp["id"]] = res
                 save_league_state(args.weights_dir, args.gcs_uri, league_state)
             except Exception as e:
-                # Never die on a transient runtime error: log, save state, sleep 5s, and continue!
                 print(f"⚠️ [{sp['name']}] 一時エラー捕捉→自動復旧継続: {e}\n{traceback.format_exc()[-800:]}", flush=True)
                 save_league_state(args.weights_dir, args.gcs_uri, league_state)
                 time.sleep(5.0)
@@ -1287,18 +1308,20 @@ def main():
         if args.max_steps > 0:
             break
 
+    hit_budget = (_wall_budget_remaining(args) <= 1.0) and not STOP_REQUESTED
     summary = {
-        "trainerVersion": "2.1-gcp-unstoppable",
+        "trainerVersion": "2.2-gcp-unstoppable-budget",
         "backend": backend, "scale": args.scale, "hoursPerNode": args.hours_per_node,
-        "stoppedBySignal": STOP_SIGNAL_NAME or None,
+        "maxTotalWallSec": args.max_total_wall_sec,
+        "stoppedBySignal": STOP_SIGNAL_NAME or ("BUDGET_CAP_REACHED" if hit_budget else None),
         "clusterNodes": 5, "results": [results_map[k] for k in sorted(results_map.keys())],
     }
     sum_path = os.path.join(args.weights_dir, "training_summary.json")
     with open(sum_path, "w", encoding="utf-8") as sf:
         json.dump(summary, sf, ensure_ascii=False, indent=2)
     gcs_sync_up_file(sum_path, args.gcs_uri)
-    push_live("STOPPED_CLEANLY" if STOP_REQUESTED else "COMPLETED", round_idx)
-    print("✅ 全チェックポイント＆league_state.json のローカル＋GCS保存を安全に完了しました！", flush=True)
+    push_live("BUDGET_COMPLETED" if hit_budget else ("STOPPED_CLEANLY" if STOP_REQUESTED else "COMPLETED"), round_idx)
+    print("✅ 予算内での全チェックポイント＆league_state.json のローカル＋GCS保存を安全に完了しました！", flush=True)
 
 
 if __name__ == "__main__":
