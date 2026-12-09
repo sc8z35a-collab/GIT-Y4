@@ -41,6 +41,7 @@ import {
 } from './hyperPodData.js';
 import { createBioWalkerNpcSystem } from './npc/bioWalkerSim.js';
 import { createCrowd300System } from './npc/crowd300System.js';
+import { createWildlife2500System } from './npc/wildlife2500System.js';
 import { createAeroHunterPolicy, scanTerrainRadar24 } from './terreno/neuralAeroHunterPolicy.js';
 import { NullFireEntity, NULL_FIRE_CONFIG } from './nullFireEntity.js';
 import {
@@ -411,6 +412,9 @@ export class FirstPersonHouseExplorer {
     };
     this._vehKinPrev = { vx: 0, vy: 0, vz: 0, yaw: 0, key: null };
     this._lastElapsedSec = 0;
+
+    // WILD-ECOSYSTEM 2500 + WILD-MIND v1.0 — 2,500 SoA Living Animals (10 Draw Calls, < 0.6ms CPU!)
+    this.wildlife2500 = createWildlife2500System(this.scene, this.terreno);
 
     if (this.terreno && this.terreno.storm) {
       this.terreno.storm.setThunderCallback((distM) => this.audio.playThunder(distM));
@@ -5376,12 +5380,25 @@ export class FirstPersonHouseExplorer {
     if (!this.crowd300) return null;
     return {
       ...this.crowd300.getCommunitiesSnapshot(),
+      wildlife: this.wildlife2500 ? this.wildlife2500.getStats() : null,
       chauffeur: this.npcChauffeur.active ? {
         vehicleKey: this.npcChauffeur.vehicleKey,
         destNameJp: this.npcChauffeur.destNameJp,
         quirkJp: this.npcChauffeur.quirk?.nameJp || '',
       } : null,
     };
+  }
+
+  loadWildMindWeights(raw, persist = true) {
+    return this.wildlife2500 ? this.wildlife2500.loadMindWeightsFromJSON(raw, persist) : null;
+  }
+
+  resetWildMindWeights() {
+    return this.wildlife2500 ? this.wildlife2500.resetMindWeights() : null;
+  }
+
+  getWildlife2500Stats() {
+    return this.wildlife2500 ? this.wildlife2500.getStats() : null;
   }
 
   joinNpcCommunity(commId) {
@@ -10057,6 +10074,9 @@ export class FirstPersonHouseExplorer {
         if (this.crowd300) {
           this.crowd300.update(dt, elapsed, nctx);
         }
+        if (this.wildlife2500) {
+          this.wildlife2500.update(dt, elapsed, nctx);
+        }
       }
 
       const tod = this.terreno.getTimeOfDay();
@@ -11042,6 +11062,7 @@ export class FirstPersonHouseExplorer {
           crowdDots: this.crowd300 ? this.crowd300.getMapDots() : null,
           venues: this.crowd300 ? this.crowd300.getMapVenues() : null,
           communities: this.crowd300 ? this.crowd300.communities : null,
+          wildlifeMap: this.wildlife2500 ? this.wildlife2500.getMapData() : null,
           nullFire: this.getNullFireState(),
         };
       }

@@ -2542,6 +2542,72 @@ export function createTerrenoMap2D(geomorph, callbacks = {}, sharedRenderer = nu
       ctx.restore();
     }
 
+    // 2i-0. WILD-ECOSYSTEM 2500: 48 Watering Holes, ~230 Herds/Packs (with Migrations), & Zoomed-In Individual Animals + Lost Markers!
+    if (subLayer === 0 && state?.wildlifeMap) {
+      const wm = state.wildlifeMap;
+      ctx.save();
+      // Watering holes (when zoomed in enough)
+      if (zoom >= 8 && Array.isArray(wm.waterHoles)) {
+        const wr = (zoom >= 24 ? 3.2 : 2.1) * dpr;
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.72)';
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.85)';
+        ctx.lineWidth = 0.9 * dpr;
+        for (let wi = 0; wi < wm.waterHoles.length; wi++) {
+          const wh = wm.waterHoles[wi];
+          const p = worldToPx(wh.x, wh.z);
+          if (p.px < -10 * dpr || p.px > CW + 10 * dpr || p.py < -10 * dpr || p.py > CH + 10 * dpr) continue;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, wr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      // Herds & packs across the 150x200 km biosphere
+      if (Array.isArray(wm.herds)) {
+        const hr = (zoom >= 24 ? 2.6 : (zoom >= 8 ? 2.1 : 1.5)) * dpr;
+        for (let hi = 0; hi < wm.herds.length; hi++) {
+          const h = wm.herds[hi];
+          if (!h || h.aliveCount <= 0) continue;
+          const p = worldToPx(h.cx, h.cz);
+          if (p.px < -10 * dpr || p.px > CW + 10 * dpr || p.py < -10 * dpr || p.py > CH + 10 * dpr) continue;
+          const isPredHerd = h.species >= 3; // Eagle, Wolf, Fox, Bear
+          ctx.fillStyle = isPredHerd ? 'rgba(251, 146, 60, 0.86)' : 'rgba(74, 222, 128, 0.82)';
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, hr, 0, Math.PI * 2);
+          ctx.fill();
+          if (h.migrating && zoom >= 6) {
+            ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+            ctx.lineWidth = 1.0 * dpr;
+            ctx.beginPath();
+            ctx.arc(p.px, p.py, hr + 1.8 * dpr, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
+      // Individual animals & lost-call / hunting highlights when zoomed in closely
+      if (zoom >= 24 && wm.px && wm.pz && wm.state && wm.isLost && wm.speciesId) {
+        const n = wm.count || wm.px.length;
+        const ar = (zoom >= 50 ? 2.1 : 1.55) * dpr;
+        for (let i = 0; i < n; i++) {
+          const st = wm.state[i];
+          if (st === 10) continue; // ST_DEAD
+          const p = worldToPx(wm.px[i], wm.pz[i]);
+          if (p.px < -6 * dpr || p.px > CW + 6 * dpr || p.py < -6 * dpr || p.py > CH + 6 * dpr) continue;
+          if (wm.isLost[i]) {
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath(); ctx.arc(p.px, p.py, ar + 0.9 * dpr, 0, Math.PI * 2); ctx.fill();
+          } else if (st === 4 || st === 5) {
+            ctx.fillStyle = '#f87171';
+            ctx.beginPath(); ctx.arc(p.px, p.py, ar + 0.5 * dpr, 0, Math.PI * 2); ctx.fill();
+          } else {
+            ctx.fillStyle = wm.speciesId[i] >= 3 ? '#fb923c' : '#86efac';
+            ctx.fillRect(p.px - ar * 0.7, p.py - ar * 0.7, ar * 1.4, ar * 1.4);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 2i-a. BIO-WALKER CROWD-300: 66 Markets/Shops/Inns, 297 Living Citizens, Mini-Vehicles, Armed Airships & Communities!
     if (subLayer === 0 && Array.isArray(state?.venues) && state.venues.length > 0 && zoom >= 4) {
       ctx.save();

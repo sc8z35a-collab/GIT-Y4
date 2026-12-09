@@ -52,6 +52,11 @@ const aeroAiBadgeEl = document.getElementById('aero-ai-badge');
 const btnAeroAiImport = document.getElementById('btn-aero-ai-import');
 const btnAeroAiReset = document.getElementById('btn-aero-ai-reset');
 const inputAeroAiWeights = document.getElementById('input-aero-ai-weights');
+const wildAiMetaEl = document.getElementById('wild-ai-meta');
+const wildAiBadgeEl = document.getElementById('wild-ai-badge');
+const btnWildAiImport = document.getElementById('btn-wild-ai-import');
+const btnWildAiReset = document.getElementById('btn-wild-ai-reset');
+const inputWildAiWeights = document.getElementById('input-wild-ai-weights');
 
 const perfPanel = document.getElementById('perf-panel');
 const perfGrid = document.getElementById('perf-grid');
@@ -1293,11 +1298,33 @@ function syncAeroAiUi() {
   }
 }
 
+function syncWildAiUi() {
+  if (!explorer || !explorer.getWildlife2500Stats) return;
+  const st = explorer.getWildlife2500Stats();
+  const meta = st?.mindMeta;
+  if (!meta) return;
+  if (wildAiMetaEl) {
+    const steps = Number.isFinite(meta.trainedSteps) ? meta.trainedSteps : 0;
+    const stepsTxt = steps >= 1e9
+      ? ` • ${(steps / 1e9).toFixed(2)}B steps`
+      : (steps > 0 ? ` • ${(steps / 1e6).toFixed(1)}M steps` : '');
+    wildAiMetaEl.textContent = `${meta.labelJp || 'WILD-MIND v1.0'}${stepsTxt}`;
+  }
+  if (wildAiBadgeEl) {
+    wildAiBadgeEl.textContent = meta.isCustom ? 'TPU-WILD' : '2500 WILD';
+    wildAiBadgeEl.classList.toggle('custom', Boolean(meta.isCustom));
+  }
+  if (btnWildAiReset) {
+    btnWildAiReset.classList.toggle('hidden', !meta.isCustom);
+  }
+}
+
 function syncAllSettingsUi() {
   syncFullscreenUi();
   syncApexAiUi();
   syncNpcAiUi();
   syncAeroAiUi();
+  syncWildAiUi();
   if (!explorer) return;
   const wState = typeof explorer.getWeatherState === 'function'
     ? explorer.getWeatherState()
@@ -1667,7 +1694,11 @@ if (btnNpcAiImport && inputNpcAiWeights) {
     try {
       const text = await file.text();
       const peek = JSON.parse(text);
-      if (String(peek?.version || '').startsWith('citizen-mind')) {
+      if (String(peek?.version || '').startsWith('wild-mind')) {
+        const meta = explorer.loadWildMindWeights(text);
+        syncWildAiUi();
+        showStatusToast(`WILD-ECOSYSTEM 2500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
+      } else if (String(peek?.version || '').startsWith('citizen-mind')) {
         explorer.loadCitizenMindWeights(text);
         showStatusToast('300体文明・交易・集団行動AI（CITIZEN-MIND）を読み込みました！', 'ok');
       } else {
@@ -1728,6 +1759,45 @@ if (btnAeroAiReset) {
       syncAeroAiUi();
     } catch (err) {
       showStatusToast(`3D航空AIリセットエラー：${err?.message || err}`, 'error');
+    }
+  });
+}
+
+let wildAiImporting = false;
+if (btnWildAiImport && inputWildAiWeights) {
+  btnWildAiImport.addEventListener('click', () => {
+    if (!wildAiImporting) inputWildAiWeights.click();
+  });
+  inputWildAiWeights.addEventListener('change', async () => {
+    const file = inputWildAiWeights.files && inputWildAiWeights.files[0];
+    inputWildAiWeights.value = '';
+    if (!file || !explorer || wildAiImporting) return;
+    if (file.size > MAX_AI_WEIGHTS_BYTES) {
+      showStatusToast(`動物生態系AI重みファイルが大きすぎます（上限 ${Math.round(MAX_AI_WEIGHTS_BYTES / (1024 * 1024))}MB）`, 'error');
+      return;
+    }
+    wildAiImporting = true;
+    try {
+      const text = await file.text();
+      const meta = explorer.loadWildMindWeights(text);
+      syncWildAiUi();
+      showStatusToast(`WILD-ECOSYSTEM 2500 AI 読込完了（${meta?.labelJp || 'TPU v6e-1'}）`, 'ok');
+    } catch (err) {
+      showStatusToast(`動物生態系AI読込エラー：${err?.message || err}`, 'error');
+    } finally {
+      wildAiImporting = false;
+    }
+  });
+}
+if (btnWildAiReset) {
+  btnWildAiReset.addEventListener('click', () => {
+    if (!explorer) return;
+    try {
+      explorer.resetWildMindWeights();
+      syncWildAiUi();
+      showStatusToast('WILD-ECOSYSTEM 2500 AI を内蔵モデルに戻しました', 'info');
+    } catch (err) {
+      showStatusToast(`動物生態系AIリセットエラー：${err?.message || err}`, 'error');
     }
   });
 }
@@ -2360,9 +2430,11 @@ function renderCommHub() {
   const data = explorer.getCommunityHubState();
   if (!data) return;
   const st = data.stats || {};
+  const wl = data.wildlife || null;
   if (commHubSubEl) {
     const chTxt = data.chauffeur ? ` ｜ 🤖NPC運転中: ${data.chauffeur.quirkJp} → ${data.chauffeur.destNameJp}` : '';
-    commHubSubEl.textContent = `全${st.totalNpcsWithHeroes || 300}体（冒険家${st.professions?.adventurer || 238}・農家${st.professions?.farmer || 30}・見守り${st.professions?.guardian || 29}）｜ 市場/店/宿${st.venuesCount || 66}拠点${chTxt}`;
+    const wlTxt = wl ? ` ｜ 🐾野生動物 ${wl.aliveAnimals}/${wl.totalAnimals}体` : '';
+    commHubSubEl.textContent = `全${st.totalNpcsWithHeroes || 300}体（冒険家${st.professions?.adventurer || 238}・農家${st.professions?.farmer || 30}・見守り${st.professions?.guardian || 29}）｜ 市場/店/宿${st.venuesCount || 66}拠点${wlTxt}${chTxt}`;
   }
   if (commCivStatsEl) {
     commCivStatsEl.textContent = '';
@@ -2375,6 +2447,15 @@ function renderCommHub() {
       `🗣️ 噂拡散 ${st.totalRumorsShared || 0}件`,
       `👁️ 行動記憶 ${st.totalMemoriesRecorded || 0}件`,
     ];
+    if (wl) {
+      chips.push(
+        `🐾 野生動物 ${wl.aliveAnimals}/${wl.totalAnimals}体`,
+        `🦌 群れ ${wl.herdCount}（大移動${wl.migratingHerds}）`,
+        `🥩 捕食 ${wl.totalPredations}件`,
+        `🐾 迷子 ${wl.lostCount}体（再会${wl.totalReunions}）`,
+        `💧 飲水 ${wl.totalDrinks} ・ 🌿採食 ${wl.totalForages}`,
+      );
+    }
     for (let i = 0; i < chips.length; i++) {
       const sp = document.createElement('span');
       sp.className = 'comm-stat-chip';
@@ -2450,7 +2531,11 @@ function renderCommHub() {
   }
   if (commFeedEl && Array.isArray(data.recentEvents)) {
     commFeedEl.textContent = '';
-    const evs = data.recentEvents.length > 0 ? data.recentEvents : ['世界は平和に動いています…（NPCたちは交易・冒険・宿泊を自律実行中）'];
+    const merged = [
+      ...(Array.isArray(wl?.recentEcoEvents) ? wl.recentEcoEvents.slice(0, 4) : []),
+      ...data.recentEvents,
+    ].slice(0, 12);
+    const evs = merged.length > 0 ? merged : ['世界は平和に動いています…（人間300体＋野生動物2,500体が自律行動中）'];
     for (let i = 0; i < evs.length; i++) {
       const item = document.createElement('div');
       item.className = 'comm-feed-item';
