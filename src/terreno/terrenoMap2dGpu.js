@@ -1,3 +1,4 @@
+import { TERRENO_RELIEF_GLSL } from './terrenoReliefGlsl.js';
 import * as THREE from 'three';
 import { TERRENO_WORLD } from './terrenoConfig.js';
 
@@ -82,6 +83,8 @@ vec4 sampleDemBicubic(vec2 tc) {
 #endif
 }
 
+${TERRENO_RELIEF_GLSL}
+
 float contourMask(float val, float stepVal, float widthPx) {
   float scaled = val / stepVal;
   float dist = abs(fract(scaled + 0.5) - 0.5);
@@ -130,23 +133,9 @@ void main() {
   float skyViewAO = horz.b;
   float canopyDensity = horz.a;
 
-  // 1:1 CPU/GPU Bit-Identical Cliff & Strata Micro-Relief (matches evalSharedCliffAndStrataRelief in terrenoClipmap.js)
   vec4 m0 = texture(uMicroTex, (worldXZ * 0.024 + 0.5) / 256.0);
   vec4 m1 = texture(uMicroTex, (worldXZ * 0.056 + vec2(7.4, -3.9) + 0.5) / 256.0);
-  float cliffT = clamp((macroSlope - 0.34) * 1.66666667, 0.0, 1.0);
-  float cliffSmooth = cliffT * cliffT * (3.0 - 2.0 * cliffT);
-  float d1 = m1.r * 2.0 - 1.0;
-  float ridge1 = 1.0 - d1 * d1;
-  float d2 = m1.b * 2.0 - 1.0;
-  float ridge2 = 1.0 - d2 * d2;
-  float crag = (ridge1 * ridge1 - 0.50) * 6.0 + (ridge2 * ridge2 - 0.50) * 2.1;
-  float sp = fract(hMacro * 0.105 + (m0.r - 0.5) * 1.35);
-  float uTri = 1.0 - abs(sp * 2.0 - 1.0);
-  float sWave = uTri * uTri * (3.0 - 2.0 * uTri);
-  float bench = (sWave * sWave * 2.0 - 0.65) * 2.35;
-  float microRaw = (m0.r - 0.5) * 1.15 + (m0.g - 0.5) * 0.52 + (m0.b - 0.5) * 0.22
-    + (crag + bench) * cliffSmooth;
-  float microH = microRaw * (1.0 - sup) * smoothstep(4.0, 28.0, uZoom);
+  float microH = terrainRelief(uMicroTex, worldXZ, macroSlope, sup, hMacro) * smoothstep(4.0, 28.0, uZoom);
 
   float hLocal = clamp(hMacro + microH, uMinSurfaceASL - uBaseASL, uMaxSurfaceASL - uBaseASL);
   float asl = clamp(uBaseASL + hLocal, uMinSurfaceASL, uMaxSurfaceASL);
@@ -292,6 +281,8 @@ uniform float uSubLayer;
 
 in vec2 vUv;
 out vec4 outColor;
+
+${TERRENO_RELIEF_GLSL}
 
 float contourMask(float val, float stepVal, float widthPx) {
   float scaled = val / stepVal;

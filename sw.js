@@ -1,20 +1,26 @@
 /* NARROW-50 3-Story + Attic Offline PWA Service Worker */
-const CACHE_NAME = 'narrow50-tower-c7f386d0cf670319';
+const CACHE_NAME = 'narrow50-tower-87ed3e5f3c19cd4c';
 
 // Replaced automatically by scripts/postbuild.mjs during npm run build
 const BUILT_ASSETS = [
-  './assets/buildAirshipK113d-BKNG_TPJ.js',
-  './assets/buildDeepBasement3d-D2woR37e.js',
-  './assets/buildNullErea3d-BGCxJk7c.js',
-  './assets/buildVillage3d-CHghFCBC.js',
-  './assets/dev-Cib3hXbb.js',
+  './assets/bedrock-DCTTD4_n.webp',
+  './assets/buildAirshipK113d-DvJWyVIB.js',
+  './assets/buildDeepBasement3d-BGGIOLDW.js',
+  './assets/buildNullErea3d-CV40Mlzh.js',
+  './assets/buildVillage3d-BaqMtFqA.js',
+  './assets/dev-DAEojqQH.js',
   './assets/dev-QT4CmsE9.css',
+  './assets/forest-reflection-DofY_vGR.webp',
+  './assets/meadow-Ddpxwgo8.webp',
   './assets/partnerApexWorker-CQqQQyMg.js',
-  './assets/terrenoCacheIdb-BP7KVHEO.js',
+  './assets/riverbed-H5hCzN-v.webp',
+  './assets/snow-DT5_9f4G.webp',
+  './assets/terrenoCacheIdb-BNz038G2.js',
   './assets/terrenoForestWorker-CrKD8KlV.js',
-  './assets/terrenoGeomorphWorker-9H5DeKm8.js',
-  './assets/terrenoMap2d-CnkDIoH0.js',
-  './assets/three-vendor-npIoSQ2_.js',
+  './assets/terrenoGeomorphWorker-BL3T657C.js',
+  './assets/terrenoMap2d-DdlQ8EOl.js',
+  './assets/three-vendor-ClkNMSQq.js',
+  './assets/woodland-DTnUe2k2.webp',
 ];
 
 const CORE_PRECACHE = [

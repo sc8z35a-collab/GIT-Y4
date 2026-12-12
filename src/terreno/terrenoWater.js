@@ -88,6 +88,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
 precision highp float;
 
 uniform sampler2D uGeoMap;
+uniform sampler2D uRiverGravel;
 uniform vec2 uGeoAtlasSize;
 uniform vec2 uFords[8];
 uniform float uFlowPhase;
@@ -270,9 +271,9 @@ vec4 evalWaterWavesAtPhase(vec2 pMetric, float phaseVal, float midFade, float mi
   vec3 d1 = wNoiseDeriv(uvW1);
   vec3 d2 = midFade   > 0.01 ? wNoiseDeriv(uvW2) : vec3(0.5, 0.0, 0.0);
   vec3 d3 = microFade > 0.01 ? wNoiseDeriv(uvW3) : vec3(0.5, 0.0, 0.0);
-  vec2 gradBT = rotW1T * d1.yz * 0.14
-              + rotW2T * d2.yz * (0.12 * midFade)
-              + rotW3T * d3.yz * (0.085 * microFade);
+  vec2 gradBT = rotW1T * d1.yz * 0.086
+              + rotW2T * d2.yz * (0.068 * midFade)
+              + rotW3T * d3.yz * (0.046 * microFade);
   return vec4(d1.x, d2.x, gradBT.x, gradBT.y);
 }
 
@@ -348,18 +349,11 @@ void main() {
 
   if (bedFade > 0.01 && depth < 4.4) {
     vec2 refrXZ = vWorldPos.xz + N.xz * clamp(depth * 0.42, 0.03, 0.95);
-    float siltN = wFbm(refrXZ * 1.35);
-    vec3 substrate = mix(vec3(0.024, 0.030, 0.026), vec3(0.032, 0.056, 0.030), smoothstep(0.35, 0.78, siltN));
-
-    vec2 cobBig = wVoronoi(refrXZ * 4.6 + vec2(siltN * 0.35));
-    vec2 cobSm  = wVoronoi(refrXZ * 10.8 + vec2(11.3, -7.2));
-    float stoneMaskBig = 1.0 - smoothstep(0.14, 0.42, cobBig.x);
-    float stoneMaskSm  = 1.0 - smoothstep(0.16, 0.44, cobSm.x);
-    vec3 colBigStone = mix(vec3(0.055, 0.058, 0.055), vec3(0.165, 0.158, 0.142), cobBig.y) * (0.62 + 0.55 * stoneMaskBig);
-    vec3 colSmStone  = mix(vec3(0.048, 0.050, 0.048), vec3(0.135, 0.130, 0.118), cobSm.y) * (0.65 + 0.48 * stoneMaskSm);
-
-    vec3 pebbleBase = mix(substrate, colSmStone, stoneMaskSm * 0.72);
-    pebbleBase = mix(pebbleBase, colBigStone, stoneMaskBig * 0.82);
+    // Continue the bank material below the water, with the same physical
+    // scale. Refraction diminishes as the ripples reach the waterline.
+    vec3 gravel = texture2D(uRiverGravel, refrXZ * 0.5).rgb;
+    float silt = smoothstep(0.36, 0.81, wNoise(refrXZ * 0.18)) * smoothstep(0.05, 1.9, depth);
+    vec3 pebbleBase = mix(gravel * gravel * vec3(0.24, 0.29, 0.37), vec3(0.025, 0.034, 0.026), silt);
 
     vec2 cWarp = vec2(wNoise(pMetric * 1.45), wNoise(pMetric * 1.45 + vec2(9.2, -6.7))) * 0.58;
     float cVal;
@@ -379,10 +373,11 @@ void main() {
       cVal = clamp(mix(cv1s * 0.54 + cv2s * 0.46, cv1a * 0.54 + cv2a * 0.46, in6mW), 0.0, 1.0);
     }
     float causticNet = (cVal > 1e-4 ? pow(cVal, 3.6) : 0.0) * 4.8;
-    float causticDepthFade = smoothstep(0.03, 0.24, depth) * exp(-depth * 0.50);
+    float causticDepthFade = smoothstep(0.03, 0.24, depth) * exp(-depth * 0.92);
 
-    vec3 bedDirect = uSunColor * (uSunIntensity * horizonShadow * (0.50 + causticNet * causticDepthFade * 1.85));
-    bedColor = pebbleBase * (bedDirect + ambient * 0.90);
+    vec3 bedDirect = uSunColor * (uSunIntensity * horizonShadow * (0.34 + causticNet * causticDepthFade * 0.78));
+    vec3 bedLight = bedDirect + ambient * 0.70;
+    bedColor = mix(bedColor, pebbleBase, bedFade * (1.0 - smoothstep(2.7, 4.4, depth))) * bedLight;
   } else {
     bedColor *= (uSunColor * (uSunIntensity * horizonShadow * 0.35) + ambient);
   }
@@ -394,7 +389,7 @@ void main() {
   vec3 transmittance = exp(-extCoeff * opticalPath);
 
   float ndl = max(0.0, dot(N, sunDir));
-  vec3 calmScatter = vec3(0.006, 0.064, 0.058);
+  vec3 calmScatter = vec3(0.008, 0.032, 0.034);
   vec3 floodScatter = vec3(0.088, 0.066, 0.042);
   vec3 waterScatterAlbedo = mix(calmScatter, floodScatter, uFloodMud);
   vec3 volumeScatter = waterScatterAlbedo * (uSunColor * (uSunIntensity * horizonShadow * (0.28 + 0.58 * ndl)) + ambient * 1.25);
@@ -640,7 +635,7 @@ function buildUnifiedHydrologyGeometry(geomorph) {
   return geo;
 }
 
-export function createTerrenoWater(geomorph, atmoUniforms) {
+export function createTerrenoWater(geomorph, atmoUniforms, gravelUniform) {
   const group = new THREE.Group();
   group.name = 'TERRENO_Hydrology_150x200km';
 
@@ -655,6 +650,7 @@ export function createTerrenoWater(geomorph, atmoUniforms) {
     uniforms: {
       ...atmoUniforms,
       uGeoMap: { value: geomorph.geoTexture },
+      uRiverGravel: gravelUniform,
       uGeoAtlasSize: { value: new THREE.Vector2(geomorph.W, geomorph.H) },
       uFords: { value: fordsUniform },
       uFlowPhase: { value: 0.0 },

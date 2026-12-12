@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFleetFinish } from './vehicleExterior.js';
 import { NULL_FORCE } from './nullForceData.js';
 
 /**
@@ -472,6 +473,8 @@ export function buildNullForce3D(ctx) {
   });
 
   // ---- 1. Seamless Outer White Ellipsoid Shell + Inner 2-Person Cabin Shell + Sculpted Curved Bevel Rim ----
+  applyFleetFinish(scene, outerWhiteMat, curvedWindowMat, rimPearlMat);
+
   const rxIn = H.rx - H.wallThick;
   const ryIn = H.ry - H.wallThick;
   const rzIn = H.rz - H.wallThick;

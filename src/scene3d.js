@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateVehicleReflections } from './vehicleExterior.js';
 import { buildHouse3D } from './buildHouse3d.js';
 import { createVolumetricAtmosphere } from './volumetricAtmosphere.js';
 import { SinglePassPostFX } from './postfx.js';
@@ -747,6 +748,7 @@ export class FirstPersonHouseExplorer {
       this.scene.fog.color.setRGB(preset.aerialFogColor[0], preset.aerialFogColor[1], preset.aerialFogColor[2]);
     }
     this.scene.environmentIntensity = isNight ? 0.042 : (isDay ? 0.14 : 0.085);
+    updateVehicleReflections(this.scene);
 
     if (this.atmosphere && this.atmosphere.setAtmospherePreset) {
       this.atmosphere.setAtmospherePreset(preset);

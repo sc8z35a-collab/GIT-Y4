@@ -1,3 +1,4 @@
+import { receiveVehicleContact } from './vehicleContact.js';
 import * as THREE from 'three';
 import { FLOORS, HOUSE, ELEVATOR, getAtticCeilingY } from './planData.js';
 import { makeSurfaceMat, makeFrontMat, createSharedMaterials } from './textures.js';
@@ -2497,9 +2498,15 @@ export function buildHouse3D(scene, renderer = null, prebakedGeomorph = null) {
   // =========================================================================
   // 11. HYPER-BATCHED QUANTIZED STATIC ARCHITECTURE + EXTERIOR + FLOOR CELLS
   // =========================================================================
+  for (const mesh of exteriorGroup.children) {
+    if (mesh.material?.userData.batchTex?.name.startsWith('paver_')) {
+      receiveVehicleContact(mesh.material, terreno.realEngine.uniforms, terreno.clipmap.rockUniform);
+    }
+  }
   const { batchedGroup, cells: towerCells, stats: batchStats } = batchStaticGroupsByCell(
     [staticGroup, furnitureGroup, exteriorGroup],
-    (center) => (center.y < -0.1 ? 'b1f' : 'above'),
+    // The driveway, parking slabs and deck sit just below the indoor floor.
+    (center, mesh) => (mesh.parent !== exteriorGroup && center.y < -0.1 ? 'b1f' : 'above'),
     excludeBatch,
   );
   root.add(batchedGroup);

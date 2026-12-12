@@ -60,11 +60,11 @@ export function createTerrenoEngine(scene, initialTodId = 'day', renderer = null
   let currentTodId = ATMOSPHERE_PRESETS[initialTodId] ? initialTodId : 'day';
   const atmoUniforms = createSharedAtmosphereUniforms(currentTodId, geomorph);
 
-  const clipmap = createTerrenoClipmap(geomorph, atmoUniforms);
-  const water = createTerrenoWater(geomorph, atmoUniforms);
+  const clipmap = createTerrenoClipmap(geomorph, atmoUniforms, realEngine.uniforms);
+  const water = createTerrenoWater(geomorph, atmoUniforms, clipmap.gravelUniform);
   const naturalLocations = createTerrenoNaturalLocations(geomorph, atmoUniforms);
-  const forest = createTerrenoForest(geomorph, atmoUniforms, realEngine);
-  const ecosystems = createTerrenoEcosystems(geomorph, atmoUniforms);
+  const forest = createTerrenoForest(geomorph, atmoUniforms, realEngine, clipmap.rockUniform);
+  const ecosystems = createTerrenoEcosystems(geomorph, atmoUniforms, clipmap.rockUniform);
   const subterranean = createTerrenoSubterranean(geomorph, atmoUniforms);
   const storm = createTerrenoStorm(geomorph, water, atmoUniforms);
   const weather = createTerrenoWeatherClouds(geomorph, atmoUniforms, storm);

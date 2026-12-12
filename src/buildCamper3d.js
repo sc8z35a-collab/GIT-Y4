@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { applyFleetFinish, createWheelSet } from './vehicleExterior.js';
 import { CAMPER, CAMPER_1F, CAMPER_2F } from './camperData.js';
 import { makeSurfaceMat, makeFrontMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
@@ -49,8 +51,9 @@ export function buildCamper3D(ctx) {
     localCollidersByLevel[level].push({ minX, minZ, maxX, maxZ });
   };
 
-  function addCBox(parent, w, h, d, material, lx, y, lz, castShadow = true) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  function addCBox(parent, w, h, d, material, lx, y, lz, castShadow = true, radius = 0) {
+    const geometry = radius ? new RoundedBoxGeometry(w, h, d, 2, radius) : new THREE.BoxGeometry(w, h, d);
+    const m = new THREE.Mesh(geometry, material);
     m.position.set(rx(lx), y, rz(lz));
     m.castShadow = castShadow;
     m.receiveShadow = true;
@@ -202,7 +205,7 @@ export function buildCamper3D(ctx) {
   const solarMat = new THREE.MeshStandardMaterial({ color: 0x15253a, roughness: 0.22, metalness: 0.65 });
   const amberMat = new THREE.MeshStandardMaterial({ color: 0xffb84d, emissive: new THREE.Color(0xff9422), emissiveIntensity: 2.2, roughness: 0.25 });
   const tailMat = new THREE.MeshStandardMaterial({ color: 0xd92b2b, emissive: new THREE.Color(0xc41818), emissiveIntensity: 1.8, roughness: 0.28 });
-  const headLensMat = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, emissive: new THREE.Color(0xdbeeff), emissiveIntensity: 1.6, roughness: 0.15 });
+  const headLensMat = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, emissive: new THREE.Color(0xdbeeff), emissiveIntensity: 0.38, roughness: 0.15 });
 
   // Heavy steel chassis frame rails + underbody water/fuel tanks (strictly below 1F finished floor!)
   addCBox(camperStatic, 2.46, 0.16, 7.30, armorDarkMat, 1.35, y1 - 0.10, 3.75, true);
@@ -211,23 +214,50 @@ export function buildCamper3D(ctx) {
   addCBox(camperStatic, 0.06, 0.22, 2.40, armorDarkMat, 2.736, y1 + 0.01, 3.35, true);
 
   // Heavy Steel Expedition Front Bull-Bar Bumper & Rear Spare Tire Carrier (clean 6mm standoff!)
-  addCBox(camperStatic, 2.74, 0.34, 0.16, armorDarkMat, 1.35, y1 + 0.16, -0.088, true);
+  addCBox(camperStatic, 2.74, 0.34, 0.16, armorDarkMat, 1.35, y1 + 0.16, -0.088, true, 0.056);
   addCBox(camperStatic, 2.24, 0.06, 0.06, mat.darkIron, 1.35, y1 + 0.62, -0.15, false);
   addCBox(camperStatic, 0.06, 0.38, 0.06, mat.darkIron, 0.55, y1 + 0.40, -0.15, false);
   addCBox(camperStatic, 0.06, 0.38, 0.06, mat.darkIron, 2.15, y1 + 0.40, -0.15, false);
-  addCBox(camperStatic, 2.74, 0.28, 0.14, armorDarkMat, 1.35, y1 + 0.12, 7.578, true);
+  addCBox(camperStatic, 2.74, 0.28, 0.14, armorDarkMat, 1.35, y1 + 0.12, 7.578, true, 0.046);
 
   // Exterior Headlights (front), Brake Taillights (rear), Roof Amber Expedition Marker Bar (clean 6mm standoff!)
   [0.34, 2.36].forEach((hx) => {
-    addCBox(camperStatic, 0.36, 0.16, 0.04, headLensMat, hx, y1 + 0.46, -0.028, false);
+    addCBox(camperStatic, 0.37, 0.21, 0.064, armorDarkMat, hx, y1 + 0.476, -0.036, false, 0.027);
+    for (const dx of [-0.075, 0.075]) {
+      addCBox(camperStatic, 0.126, 0.082, 0.038, headLensMat, hx + dx, y1 + 0.46, -0.074, false, 0.019);
+    }
+    addCBox(camperStatic, 0.29, 0.018, 0.012, amberMat, hx, y1 + 0.538, -0.071, false);
     addCBox(camperStatic, 0.32, 0.14, 0.04, tailMat, hx, y1 + 0.48, 7.528, false);
     addCBox(camperStatic, 0.12, 0.08, 0.04, amberMat, hx, y2 + 0.96, -0.028, false);
   });
   addCBox(camperStatic, 0.95, 0.07, 0.07, headLensMat, 1.35, y2 + 1.02, -0.042, false); // Roof LED light bar
 
+  // Inset radiator and louvres behind the existing front guard.
+  addCBox(camperStatic, 1.45, 0.43, 0.045, tireMat, 1.35, y1 + 0.56, -0.026, false, 0.022);
+  for (let i = 0; i < 6; i++) {
+    addCBox(camperStatic, 1.36, 0.026, 0.03, rimMat, 1.35, y1 + 0.39 + i * 0.065, -0.055, false);
+  }
+  addCBox(camperStatic, 2.56, 0.075, 0.19, armorDarkMat, 1.35, y1 + 1.968, -0.072, true, 0.031);
+
+  // Keep the sill trim clear of the entrance and the lowest windows.
+  for (const side of [-1, 1]) {
+    const x = 1.35 + side * 1.362;
+    const sections = side < 0 ? [[0.06, 2.18], [2.80, 7.44]] : [[0.06, 7.44]];
+    for (const [start, end] of sections) {
+      addCBox(camperStatic, 0.016, 0.096, end - start, solarMat, x, y1 + 0.746, (start + end) / 2, false);
+      addCBox(camperStatic, 0.018, 0.021, end - start, rimMat, x, y1 + 0.826, (start + end) / 2, false);
+    }
+    // Vented equipment hatch between the axles.
+    addCBox(camperStatic, 0.03, 0.41, 1.26, armorDarkMat, x, y1 + 0.37, 3.65, false, 0.014);
+    for (let i = 0; i < 5; i++) {
+      addCBox(camperStatic, 0.022, 0.024, 0.56, rimMat, x + side * 0.017, y1 + 0.26 + i * 0.054, 3.47, false);
+    }
+    addCBox(camperStatic, 0.024, 0.047, 0.16, rimMat, x + side * 0.018, y1 + 0.42, 4.04, false);
+  }
+
   // Side Mirrors (Left & Right at front cab)
   [-0.18, 2.88].forEach((mx) => {
-    addCBox(camperStatic, 0.06, 0.28, 0.12, armorDarkMat, mx, y1 + 1.38, 0.35, false);
+    addCBox(camperStatic, 0.06, 0.28, 0.12, armorDarkMat, mx, y1 + 1.38, 0.35, false, 0.028);
     addCBox(camperStatic, 0.20, 0.03, 0.03, mat.darkIron, mx > 1 ? 2.81 : -0.11, y1 + 1.38, 0.35, false);
   });
 
@@ -243,7 +273,7 @@ export function buildCamper3D(ctx) {
     const wallX = lxSide < 1 ? -0.026 : 2.726;
     const flareX = lxSide < 1 ? -0.095 : 2.795;
     addCBox(camperStatic, 0.036, 0.62, spanZ, archBackMat, wallX, y1 + 0.27, zCenter, false);
-    addCBox(camperStatic, 0.18, 0.065, spanZ + 0.14, armorDarkMat, flareX, y1 + 0.60, zCenter, true);
+    addCBox(camperStatic, 0.18, 0.065, spanZ + 0.14, armorDarkMat, flareX, y1 + 0.60, zCenter, true, 0.03);
     addCBox(camperStatic, 0.17, 0.53, 0.06, armorDarkMat, flareX, y1 + 0.29, zCenter - spanZ / 2 - 0.04, false);
     addCBox(camperStatic, 0.17, 0.53, 0.06, armorDarkMat, flareX, y1 + 0.29, zCenter + spanZ / 2 + 0.04, false);
     addCBox(camperStatic, 0.03, 0.04, 0.10, amberMat, flareX + sign * 0.102, y1 + 0.60, zCenter, false);
@@ -257,24 +287,15 @@ export function buildCamper3D(ctx) {
   const wheelMeshes = [];
   const frontSteerPivots = [];
   const tireW = 0.24;
-  const tireGeo = new THREE.CylinderGeometry(CAMPER.wheelRadius, CAMPER.wheelRadius, tireW, 18);
-  tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(CAMPER.wheelRadius * 0.52, CAMPER.wheelRadius * 0.52, tireW + 0.018, 12);
-  rimGeo.rotateZ(Math.PI / 2);
-  const lugAGeo = new THREE.BoxGeometry(tireW + 0.028, 0.055, 0.28);
-  const lugBGeo = new THREE.BoxGeometry(tireW + 0.022, 0.28, 0.055);
+  applyFleetFinish(scene, armorDarkMat, rimMat, solarMat);
+  const makeWheel = createWheelSet(CAMPER.wheelRadius, tireW, tireMat, rimMat, 6);
 
   CAMPER.axlesZ.forEach((az, axleIdx) => {
     [-0.105, 2.805].forEach((wx) => {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(rx(wx), yGround + CAMPER.wheelRadius, rz(az));
       const spinGroup = new THREE.Group();
-      const tire = new THREE.Mesh(tireGeo, tireMat);
-      tire.castShadow = true;
-      const rim = new THREE.Mesh(rimGeo, rimMat);
-      const lugA = new THREE.Mesh(lugAGeo, mat.darkIron);
-      const lugB = new THREE.Mesh(lugBGeo, mat.darkIron);
-      spinGroup.add(tire, rim, lugA, lugB);
+      spinGroup.add(makeWheel(wx < 0 ? -1 : 1));
       steerPivot.add(spinGroup);
       camperDynamic.add(steerPivot);
       wheelMeshes.push(spinGroup);
@@ -283,8 +304,8 @@ export function buildCamper3D(ctx) {
   });
 
   // Mounted Rear Spare Expedition Wheel on back bumper (dedicated cloned geometry for static batching)
-  const spareTire = new THREE.Mesh(tireGeo.clone(), tireMat);
-  spareTire.rotation.y = Math.PI / 2;
+  const spareTire = makeWheel(1);
+  spareTire.rotation.y = 0;
   spareTire.position.set(rx(0.68), y1 + 0.85, rz(7.64));
   camperStatic.add(spareTire);
 

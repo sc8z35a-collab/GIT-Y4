@@ -489,6 +489,9 @@ function createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realU
       // Subtle high-frequency cellular leaf-cuticle variation when inspected up close (< 18m)
       float closeDetail = 1.0 + (sin(vUv.x * 680.0) * cos(vUv.y * 680.0)) * 0.045 * (1.0 - smoothstep(3.0, 18.0, vCamDist));
       vec3 albedo = texLinear * vColor * vAo * closeDetail;
+      // Shade leaf clusters as a whole and soften the saturated greens.
+      float leafValue = dot(albedo, vec3(0.28, 0.58, 0.14));
+      albedo = mix(albedo, vec3(leafValue), 0.21) * vec3(1.08, 0.94, 0.89);
 
       vec3 N = vWorldNormal / max(length(vWorldNormal), 1e-4);
       vec3 sunDir = uSunDir / max(length(uSunDir), 1e-4);
@@ -633,6 +636,7 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     precision highp float;
 
     uniform sampler2D uBarkFluted;
+    uniform sampler2D uRock;
     uniform sampler2D uBarkBirch;
     uniform sampler2D uBarkPine;
     uniform sampler2D uBarkBamboo;
@@ -669,10 +673,15 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
 
       vec3 albedo = vColor;
       if (uIsRock > 0.5) {
-        vec2 rUv = vWorldPos.xz * 0.42 + vec2(vWorldPos.y * 0.28);
-        vec4 rTex = texture2D(uBarkFluted, rUv);
-        float mossTop = smoothstep(0.38, 0.78, N.y + (rTex.a - 0.5) * 0.25);
-        albedo = mix(albedo * (0.58 + 0.65 * rTex.a), vec3(0.018, 0.048, 0.016) * (0.7 + 0.5 * rTex.a), mossTop * 0.80);
+        vec2 rUv = vWorldPos.xz * 0.58 + vWorldPos.y * vec2(0.36, 0.51);
+        vec4 stone = texture2D(uRock, rUv);
+        float exposed = smoothstep(0.26, 0.78, N.y + (stone.a - 0.5) * 0.65);
+        float moss = exposed * canopyDensity * (1.0 - smoothstep(630.0, 860.0, vWorldPos.y));
+        vec3 granite = albedo * (0.10 + stone.rgb * stone.rgb * vec3(2.3, 3.3, 5.0));
+        albedo = mix(granite, vec3(0.022, 0.037, 0.012) * (0.42 + stone.a), moss * 0.83);
+        float frost = max(uWeatherSnowAccum, smoothstep(925.0, 1070.0, vWorldPos.y));
+        albedo = mix(albedo, vec3(0.26, 0.31, 0.36), frost * exposed);
+        albedo *= mix(0.28, 1.0, smoothstep(0.16, 0.55, vLocalY));
       } else {
         vec2 bUv = vec2(vUv.x * 2.2, vLocalY * 6.5);
         vec4 bTex;
@@ -720,6 +729,7 @@ function createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, opts) {
     uniforms: {
       ...atmoUniforms,
       uBarkFluted: { value: barks.fluted },
+      uRock: opts.rockUniform || { value: barks.fluted },
       uBarkBirch: { value: barks.birch },
       uBarkPine: { value: barks.pine },
       uBarkBamboo: { value: barks.bamboo },
@@ -777,7 +787,7 @@ function attachInstanceAttr(geo, name, itemSize, cap, fillVal = null) {
   return attr;
 }
 
-export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
+export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null, rockUniform = null) {
   const group = new THREE.Group();
   group.name = 'TERRENO_v6_MegaBatchedEcologicalForest';
 
@@ -801,7 +811,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
 
   // Unified Materials (1 Bark + 1 Tree Foliage + 1 Understory + 1 Ground + 1 Rock + 1 Plush Mid Canopy)
   const matUnifiedBark = createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, { isRock: false, swayAmp: 0.004 });
-  const matUnifiedRock = createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, { isRock: true, swayAmp: 0.0 });
+  const matUnifiedRock = createUnifiedSolidMaterial(geomorph, atmoUniforms, barks, { isRock: true, swayAmp: 0.0, rockUniform });
   const matTreeFoliage = createUnifiedFoliageMaterial(geomorph, atmoUniforms, masterAtlas, realUniforms, {
     swayAmp: 0.016, flutterAmp: 0.012, sssStrength: 0.36, enableRealPhysics: true,
   });
@@ -874,7 +884,7 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
   const imUnderstory = makeFoliageInstanced(buildUnderstoryRosetteGeo(), matUnderstory, CAP_UNDERSTORY, 'ECO_v6_Understory_ShrubFern', true);
   const imGround = makeFoliageInstanced(buildGroundClumpUnitGeo(), matGroundCover, CAP_GROUND, 'ECO_v6_Ground_GrassSasa', true);
   const imBoulder = makeSolidInstanced(buildBoulderGeo(), matUnifiedRock, CAP_BOULDER, 'ECO_v6_Mossy_Boulders', true);
-  const imLog = makeSolidInstanced(buildNurseLogGeo(), matUnifiedRock, CAP_LOG, 'ECO_v6_Nurse_Logs', true);
+  const imLog = makeSolidInstanced(buildNurseLogGeo(), matUnifiedBark, CAP_LOG, 'ECO_v6_Nurse_Logs', true);
   const imMidCloud = makeFoliageInstanced(buildPlushCanopyCloudGeo(), matPlushMid, CAP_MID_CLOUD, 'ECO_v6_Plush_Mountain_Canopy', true);
 
   // Pre-sorted center-outward tile offsets across ALL 3 distance rings so nearest instances ALWAYS get priority!
@@ -1327,8 +1337,8 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
       const inYard = isInsideCompoundClearing(wx, wz, 1.5);
       if (isSasa && inYard) continue;
 
-      const scXZ = isSasa ? (0.80 + rng() * 0.85) : (inYard ? (0.45 + rng() * 0.40) : (0.76 + rng() * 0.96));
-      const scY = isSasa ? scXZ * (0.85 + rng() * 0.45) : (inYard ? (0.34 + rng() * 0.32) : (0.68 + rng() * 0.88));
+      const scXZ = isSasa ? (0.80 + rng() * 0.85) : (inYard ? (0.45 + rng() * 0.40) : (0.64 + rng() * 0.78));
+      const scY = isSasa ? scXZ * (0.85 + rng() * 0.45) : (inYard ? (0.34 + rng() * 0.32) : (0.36 + rng() * 0.62));
       dummyObj.position.set(wx, y - 0.05, wz);
       dummyObj.rotation.set(nrm.z * 0.34, rng() * Math.PI * 2.0, -nrm.x * 0.34, 'XZY');
       dummyObj.scale.set(scXZ, scY, scXZ);
@@ -1344,7 +1354,8 @@ export function createTerrenoForest(geomorph, atmoUniforms, realEngine = null) {
         pack.meta.push(1.0, 1.25, 0.35, 0.0);
         pack.nSasa++;
       } else {
-        pack.col.push(0.13 + v * 0.10, 0.17 + v * 0.10, 0.10 + v * 0.05);
+        const straw = Math.max(0, Math.min(1, (elevASL - 760) / 410 + (v - 0.5) * 0.8));
+        pack.col.push(0.17 + v * 0.09 + 0.19 * straw, 0.19 + v * 0.10, 0.12 + v * 0.04);
         pack.uv.push(UV_GRASS[0], UV_GRASS[1], UV_GRASS[2] - UV_GRASS[0], UV_GRASS[3] - UV_GRASS[1]);
         pack.meta.push(1.0, 1.55, 0.25, 0.0);
         pack.nGrass++;
