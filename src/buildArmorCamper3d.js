@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFleetFinish, createWheelSet } from './vehicleExterior.js';
 import {
   ARMOR_CAMPER, ARMOR_CAMPER_PLAN,
   TOW_CONTAINER, TOW_CONTAINER_PLAN,
@@ -157,11 +158,8 @@ export function buildArmorCamperAndContainer3D(ctx) {
   const frontSteerPivots = [];
   const wRad = ARMOR_CAMPER.wheelRadius; // 0.56m
   const wW = ARMOR_CAMPER.wheelWidth;    // 0.36m
-  const armorTireGeo = new THREE.CylinderGeometry(wRad, wRad, wW, 20);
-  armorTireGeo.rotateZ(Math.PI / 2);
-  const armorHubGeo = new THREE.CylinderGeometry(wRad * 0.54, wRad * 0.54, wW + 0.02, 12);
-  armorHubGeo.rotateZ(Math.PI / 2);
-  const armorLugGeo = new THREE.BoxGeometry(wW + 0.04, 0.08, wRad * 0.88);
+  applyFleetFinish(scene, darkArmorTrimMat, rimMat, heavyIronMat);
+  const makeWheel = createWheelSet(wRad, wW, tireMat, rimMat, 8);
   ARMOR_CAMPER.axlesZ.forEach((az, aIdx) => {
     // Heavy solid axle beam across chassis
     addABox(aStatic, W - 0.40, 0.18, 0.20, heavyIronMat, W / 2, yGround + wRad, az, false);
@@ -177,14 +175,7 @@ export function buildArmorCamperAndContainer3D(ctx) {
 
       const spinGrp = new THREE.Group();
       steerPivot.add(spinGrp);
-      const tire = new THREE.Mesh(armorTireGeo, tireMat);
-      tire.castShadow = true;
-      spinGrp.add(tire);
-      const hub = new THREE.Mesh(armorHubGeo, rimMat);
-      spinGrp.add(hub);
-      // Heavy lug spoke bar so rotation is crisp and visible
-      const lug = new THREE.Mesh(armorLugGeo, darkArmorTrimMat);
-      spinGrp.add(lug);
+      spinGrp.add(makeWheel(wx < W / 2 ? -1 : 1));
       wheelMeshes.push(spinGrp);
     });
   });
@@ -715,21 +706,14 @@ export function buildArmorCamperAndContainer3D(ctx) {
   const trailerWheelMeshes = [];
   const twR = TOW_CONTAINER.wheelRadius;
   const twW = TOW_CONTAINER.wheelWidth;
-  const trailerTireGeo = new THREE.CylinderGeometry(twR, twR, twW, 18);
-  trailerTireGeo.rotateZ(Math.PI / 2);
-  const trailerHubGeo = new THREE.CylinderGeometry(twR * 0.52, twR * 0.52, twW + 0.02, 10);
-  trailerHubGeo.rotateZ(Math.PI / 2);
+  const makeTrailerWheel = createWheelSet(twR, twW, tireMat, rimMat, 6);
   TOW_CONTAINER.axlesZ.forEach((az) => {
     addTBox(tStatic, TW - 0.24, 0.12, 0.12, heavyIronMat, TW / 2, tyGround + twR, az, false);
     [0.14, TW - 0.14].forEach((wx) => {
       const wGrp = new THREE.Group();
       wGrp.position.set(trx(wx), tyGround + twR, trz(az));
       tDynamic.add(wGrp);
-      const t = new THREE.Mesh(trailerTireGeo, tireMat);
-      t.castShadow = true;
-      wGrp.add(t);
-      const h = new THREE.Mesh(trailerHubGeo, rimMat);
-      wGrp.add(h);
+      wGrp.add(makeTrailerWheel(wx < TW / 2 ? -1 : 1));
       trailerWheelMeshes.push(wGrp);
     });
   });

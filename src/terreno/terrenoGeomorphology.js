@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   TERRENO_WORLD,
   OROGENIC_CHAINS,
+  MOUNTAIN_PEAKS,
   TRIBUTARIES,
   NATURAL_FORDS,
   SUBTERRANEAN_PORTALS,
@@ -91,7 +92,7 @@ const MICRO_B_F32 = new Float32Array(MICRO_LUT_SIZE * MICRO_LUT_SIZE);
   }
 }
 
-export function sampleSharedMicroLut(x, z) {
+export function sampleSharedMicroLut(x, z, values = MICRO_LUT_F32) {
   const xs = x + 65536.0;
   const zs = z + 65536.0;
   const xi = xs | 0;
@@ -104,10 +105,10 @@ export function sampleSharedMicroLut(x, z) {
   const z1 = (z0 + 1) & MICRO_LUT_MASK;
   const r0 = z0 << 8;
   const r1 = z1 << 8;
-  const a = MICRO_LUT_F32[r0 | x0];
-  const b = MICRO_LUT_F32[r0 | x1];
-  const c = MICRO_LUT_F32[r1 | x0];
-  const d = MICRO_LUT_F32[r1 | x1];
+  const a = values[r0 | x0];
+  const b = values[r0 | x1];
+  const c = values[r1 | x0];
+  const d = values[r1 | x1];
   return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
 }
 
@@ -137,6 +138,18 @@ export function evalSharedCliffAndStrataRelief(wx, wz, macroSlope, suppressFacto
   const fxz0 = fx0 * fz0;
   const la = MICRO_LOAM_F32[i00], lb = MICRO_LOAM_F32[i10], lc = MICRO_LOAM_F32[i01], ld = MICRO_LOAM_F32[i11];
   let micro = la + (lb - la) * fx0 + (lc - la) * fz0 + (la - lb - lc + ld) * fxz0;
+
+  // Match terrainRelief in terrenoReliefGlsl.js, including the quantized
+  // red channel that the GPU interpolates. Flat lowlands skip both samples.
+  if (macroSlope > 0.12 || macroH > 570.0) {
+    const t = Math.min(1, Math.max((macroSlope - 0.12) / 0.44, (macroH - 570) / 420));
+    const exposure = t * t * (3 - 2 * t);
+    const u = wx * 0.0064 + wz * 0.0048;
+    const v = wz * 0.004 - wx * 0.003;
+    const fold = sampleSharedMicroLut(u, v, MICRO_R_F32) - 0.5;
+    const spur = sampleSharedMicroLut(2.1 * u - 0.8 * v + 0.72 * fold, 1.8 * v + 0.65 * u, MICRO_R_F32) - 0.5;
+    micro += (13 - 58 * Math.abs(fold + 0.18 * spur) - 24 * Math.abs(spur)) * exposure;
+  }
 
   // Rugged yet C1-continuous cliff fracture & rock strata ledges on rocky cliffs/slopes (> 19 deg)!
   if (macroSlope > 0.34) {
@@ -1158,6 +1171,19 @@ export function bakeTerrenoAtlasesCore(W, H) {
         h += (upSculpt - dnSculpt) * settleRelief * rivClear;
       }
 
+      // Long rock spurs separated by narrower, winding drainage cuts. Sample at
+      // DEM resolution before carving tributaries so maps, water and contacts
+      // all use the finished relief. The main floodplain and pads stay graded.
+      const uplift = quinticSmoothstep(60, 720, macroBase + upEnv);
+      const bend = (fastNoiseLUT(wx * 0.00038, wz * 0.00038) - 0.5) * 1.7;
+      const across = (wx * 0.84 + wz * 0.54) * 0.00105 + bend;
+      const along = (wz * 0.84 - wx * 0.54) * 0.00036;
+      const fold = fastNoiseLUT(across, along) * 2 - 1;
+      const headwater = fastNoiseLUT(across * 1.83 + along * 0.42, along * 2.1 + 19);
+      const ravine = 1 - quinticSmoothstep(0.03, 0.44, Math.abs(fold + (headwater - 0.5) * 0.48));
+      const shoulder = quinticSmoothstep(0.16, 0.76, fold) * (0.50 + 0.50 * headwater);
+      h += (shoulder * (24 + 86 * uplift) - ravine * (18 + 64 * uplift)) * settleRelief * valleyFlank;
+
       if (dxRiv < rivHW + 150.0) {
         const riverBankEnv = quinticSmoothstep(rivHW * 0.90, rivHW + 150.0, dxRiv);
         const riverFloor = rivBed + quinticSmoothstep(0.0, rivHW * 1.25, dxRiv) * (rivWaterY - rivBed + 2.4);
@@ -1236,7 +1262,6 @@ export function bakeTerrenoAtlasesCore(W, H) {
   // PASS 3: Macro River Valley Corridor + Fords + Settlements + Smooth Rational Summit/Abyss Limiter
   const minLocalY = TERRENO_WORLD.minSurfaceASL - TERRENO_WORLD.baseElevationASL;
   const maxLocalY = TERRENO_WORLD.maxSurfaceASL - TERRENO_WORLD.baseElevationASL;
-  const softTopKnee = maxLocalY - 48.0;
   const softBotKnee = minLocalY + 42.0;
   // Braided gravel islands only form in wide river reaches (halfWidth >= 26m), strictly clear of all 8 NATURAL_FORDS,
   // and offset off the main thalweg so both braided channels remain open and navigable.
@@ -1318,6 +1343,64 @@ export function bakeTerrenoAtlasesCore(W, H) {
   flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, villX, villZ, villDemFlatR, villDemBlendR, villDemBlendR * villDemBlendR, TERRENO_WORLD.villageGroundY);
   flattenBoxTop(heights, W, H, minX, minZ, worldW, worldD, invWm1, invHm1, invWorldW, invWorldD, compX, compZ, compDemFlatR, compDemBlendR, compDemBlendR * compDemBlendR, TERRENO_WORLD.compoundGroundY);
 
+  // Compress only the upper flanks. Cut cirques into the compressed
+  // surface so that high-altitude ravines retain their full depth.
+  const shoulderHeight = 220;
+  const knee = maxLocalY - shoulderHeight;
+  for (let iz = 0; iz < H; iz++) {
+    const wz = minZ + iz * invHm1 * worldD;
+    for (let ix = 0; ix < W; ix++) {
+      const idx = iz * W + ix;
+      const raw = heights[idx];
+      if (raw < softBotKnee) {
+        const ex = softBotKnee - raw;
+        heights[idx] = softBotKnee - 42 * ex / (42 + ex);
+      } else if (raw > 390) {
+        const wx = minX + ix * invWm1 * worldW;
+        const summit = raw > knee ? maxLocalY - shoulderHeight * Math.exp((knee - raw) / shoulderHeight) : raw;
+        const u = (wx * 0.8 + wz * 0.6) / 920;
+        const v = (wz * 0.8 - wx * 0.6) / 680;
+        const crossFold = fastNoiseLUT(v * 0.53, u * 0.49) - 0.5;
+        const basin = fastNoiseLUT(u + 1.6 * crossFold, v) - 0.5;
+        const spur = fastNoiseLUT(u * 1.93 - v * 0.7, v * 1.6 + basin * 0.85) - 0.5;
+        const incision = Math.abs(basin + 0.25 * spur) * 670 + Math.abs(spur) * 275;
+        heights[idx] = summit - quinticSmoothstep(390, 1240, raw) * incision;
+      }
+    }
+  }
+
+  // Place the principal arêtes on the named summits. Two intersecting
+  // spurs with asymmetric slopes leave space for glacial bowls between them.
+  // Work only inside each peak's bounding box, before solving the lakes.
+  for (const peak of MOUNTAIN_PEAKS) {
+    if (peak.isAbyss || peak.height < 1200) continue;
+    const cx = (peak.x - minX) * invWorldW;
+    const cz = (peak.z - minZ) * invWorldD;
+    const reach = 1500;
+    const angle = fastNoiseLUT(peak.x / 7200, peak.z / 7200) * Math.PI;
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const peakY = peak.height - TERRENO_WORLD.baseElevationASL;
+    const nx = Math.ceil(reach / cellX), nz = Math.ceil(reach / cellZ);
+    for (let iz = Math.max(0, Math.floor(cz) - nz); iz <= Math.min(H - 1, cz + nz); iz++) {
+      for (let ix = Math.max(0, Math.floor(cx) - nx); ix <= Math.min(W - 1, cx + nx); ix++) {
+        const x = (ix - cx) * cellX, z = (iz - cz) * cellZ;
+        const r = Math.hypot(x, z);
+        if (r >= reach) continue;
+        const idx = iz * W + ix;
+        const envelope = 1 - quinticSmoothstep(450, reach, r);
+        const warp = (fastNoiseLUT(ix * 0.43, iz * 0.43) - 0.5) * Math.min(r, 310);
+        const u = x * ca + z * sa;
+        const v = z * ca - x * sa + warp;
+        const primary = Math.abs(u) * 0.22 + Math.abs(v) * 0.74;
+        const lateral = Math.abs(v) * 0.34 + Math.abs(u + 0.56 * v) * 0.78;
+        const ridge = Math.max(0, Math.min(primary, lateral) - 48);
+        const target = peakY - ridge;
+        const weight = envelope * (target > heights[idx] ? 1 : 0.48);
+        heights[idx] += (target - heights[idx]) * weight;
+      }
+    }
+  }
+
   // Smoothly flatten NULL EREA southRect directly into the macro DEM BEFORE Pass 4 so normalRGBA & perimeter slopes stay gentle!
   const srPass = TERRENO_WORLD.southRect;
   const srCx = (srPass.minX + srPass.maxX) * 0.5;
@@ -1329,16 +1412,9 @@ export function bakeTerrenoAtlasesCore(W, H) {
   const srFx = srU - srX0;
   const srFz = srV - srZ0;
   const srI00 = srZ0 * W + srX0;
-  let southRectY =
+  const southRectY =
     (heights[srI00] * (1.0 - srFx) + heights[srI00 + 1] * srFx) * (1.0 - srFz) +
     (heights[srI00 + W] * (1.0 - srFx) + heights[srI00 + W + 1] * srFx) * srFz;
-  if (southRectY > softTopKnee) {
-    const ex = southRectY - softTopKnee;
-    southRectY = Math.min(maxLocalY, softTopKnee + (48.0 * ex) / (48.0 + ex));
-  } else if (southRectY < softBotKnee) {
-    const ex = softBotKnee - southRectY;
-    southRectY = Math.max(minLocalY, softBotKnee - (42.0 * ex) / (42.0 + ex));
-  }
   const srDemBlend = Math.max(srPass.blend, cellX * 1.8);
   const srIz0 = Math.max(0, ((srPass.minZ - srDemBlend - minZ) * invWorldD) | 0);
   const srIz1 = Math.min(H - 1, Math.ceil((srPass.maxZ + srDemBlend - minZ) * invWorldD));
@@ -1357,22 +1433,6 @@ export function bakeTerrenoAtlasesCore(W, H) {
         const idx = row + ix;
         heights[idx] = heights[idx] * (1.0 - lockT) + southRectY * lockT;
       }
-    }
-  }
-
-  // Smooth C1 rational knee keeps +4,000 m peaks razor-sharp spires and -800 m abysses dramatic trenches (ZERO flat clipping!)
-  for (let i = 0; i < N; i++) {
-    let hh = heights[i];
-    if (hh > softTopKnee) {
-      const ex = hh - softTopKnee;
-      hh = softTopKnee + (48.0 * ex) / (48.0 + ex);
-      if (hh > maxLocalY) hh = maxLocalY;
-      heights[i] = hh;
-    } else if (hh < softBotKnee) {
-      const ex = softBotKnee - hh;
-      hh = softBotKnee - (42.0 * ex) / (42.0 + ex);
-      if (hh < minLocalY) hh = minLocalY;
-      heights[i] = hh;
     }
   }
 

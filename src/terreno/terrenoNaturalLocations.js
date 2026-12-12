@@ -1,3 +1,4 @@
+import { TERRENO_RELIEF_GLSL } from './terrenoReliefGlsl.js';
 import * as THREE from 'three';
 import { TERRENO_WORLD } from './terrenoConfig.js';
 import { GEOLOGY_PROCESS_CATALOG_230 } from './terrenoGeologyEngine.js';
@@ -85,26 +86,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
         return texture2D(uMicroNoiseTex, (p + 0.5) / 256.0).r;
       }
 
-      float evalSharedCliffAndStrataRelief(vec2 xz, float macroSlope, float suppressFactor, float macroH) {
-        if (suppressFactor >= 0.999) return 0.0;
-        vec4 m0 = texture2D(uMicroNoiseTex, (xz * 0.024 + 0.5) / 256.0);
-        float micro = (m0.r - 0.5) * 1.15 + (m0.g - 0.5) * 0.52 + (m0.b - 0.5) * 0.22;
-        if (macroSlope > 0.34) {
-          float cliffT = clamp((macroSlope - 0.34) * 1.66666667, 0.0, 1.0);
-          float cliffSmooth = cliffT * cliffT * (3.0 - 2.0 * cliffT);
-          vec4 m1 = texture2D(uMicroNoiseTex, (xz * 0.056 + vec2(7.4, -3.9) + 0.5) / 256.0);
-          float d1 = m1.r * 2.0 - 1.0;
-          float ridge1 = 1.0 - d1 * d1;
-          float d2 = m1.b * 2.0 - 1.0;
-          float ridge2 = 1.0 - d2 * d2;
-          float crag = (ridge1 * ridge1 - 0.50) * 6.0 + (ridge2 * ridge2 - 0.50) * 2.1;
-          float sp = fract(macroH * 0.105 + (m0.r - 0.5) * 1.35);
-          float uTri = 1.0 - abs(sp * 2.0 - 1.0);
-          float sWave = uTri * uTri * (3.0 - 2.0 * uTri);
-          micro += (crag + (sWave * sWave * 2.0 - 0.65) * 2.35) * cliffSmooth;
-        }
-        return micro * (1.0 - suppressFactor);
-      }
+      ${TERRENO_RELIEF_GLSL}
 
       // Samples bilinear terrain height + elevation-matched enclosed-basin containment mask (prevents overlapping double water sheets!)
       vec4 sampleGeoAndBasinMask(vec2 xz, float baseWaterY, out float basinMask) {
@@ -152,7 +134,7 @@ function createTerrainClippedBasinWaterMaterial(geomorph, atmoUniforms, opts = {
 
         vec2 atlasUv = clamp((((vWorldPos.xz - uWorldMin) / uWorldSize) * (uAtlasSize - 1.0) + 0.5) / uAtlasSize, 0.0005, 0.9995);
         float macroSlope = texture2D(uNormalMap, atlasUv).b / 0.45;
-        float terrainY = geo.r + evalSharedCliffAndStrataRelief(vWorldPos.xz, macroSlope, geo.a, geo.r);
+        float terrainY = geo.r + terrainRelief(uMicroNoiseTex, vWorldPos.xz, macroSlope, geo.a, geo.r);
         float depth = vWorldPos.y - terrainY;
         if (depth <= 0.01) discard;
 

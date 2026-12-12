@@ -687,17 +687,17 @@ function paintCellUnderstoryPack(ctx, ox, oy, size, rng) {
   // BR: Wild Mountain Grass & Sedge
   ctx.save();
   ctx.beginPath(); ctx.rect(half + 2, half + 2, half - 4, half - 4); ctx.clip();
-  for (let k = 0; k < 52; k++) {
-    const bx = half + 128 + (rng() - 0.5) * 184, by = 506;
-    const lean = ((bx - (half + 128)) / 92) * 0.58 + (rng() - 0.5) * 0.62;
-    const h = 110 + rng() * 136;
+  for (let k = 0; k < 76; k++) {
+    const bx = half + 128 + (rng() - 0.5) * 170, by = 506;
+    const lean = ((bx - (half + 128)) / 92) * 0.19 + (rng() - 0.5) * 0.58;
+    const h = 74 + rng() * 154;
     const tipX = bx + Math.sin(lean) * h * 0.95, tipY = by - Math.cos(lean * 0.65) * h;
     const ctrlX = bx + Math.sin(lean * 0.45) * h * 0.42, ctrlY = by - h * 0.56;
-    const bw = 4.5 + rng() * 4.4;
-    const isDry = rng() > 0.78;
+    const bw = 1.65 + rng() * 2.10;
+    const isDry = rng() > 0.67;
     const lum = 0.72 + rng() * 0.40;
-    const r = isDry ? Math.round(168 * lum) : Math.round((94 + rng() * 30) * lum);
-    const g = isDry ? Math.round(150 * lum) : Math.round((152 + rng() * 36) * lum);
+    const r = isDry ? Math.round(168 * lum) : Math.round((119 + rng() * 38) * lum);
+    const g = isDry ? Math.round(150 * lum) : Math.round((145 + rng() * 30) * lum);
     const b = isDry ? Math.round(86 * lum) : Math.round((66 + rng() * 22) * lum);
     ctx.fillStyle = `rgb(${Math.min(246, r)},${Math.min(248, g)},${Math.min(205, b)})`;
     ctx.beginPath();

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TERRENO_WORLD, SUBTERRANEAN_PORTALS, TRIBUTARIES, evalMainRiver, evalRegionWeights } from './terrenoConfig.js';
-import { evalClosestTributary, isInsideSouthRect, evalBiomeAt } from './terrenoGeomorphology.js';
+import { sampleSharedMicroLut, evalClosestTributary, isInsideSouthRect, evalBiomeAt } from './terrenoGeomorphology.js';
 import { isInsideVillageClearing } from '../villageData.js';
 import {
   TERRENO_ATMO_UNIFORMS_GLSL,
@@ -150,9 +150,9 @@ export const BIOME_SPECIALIST_CATALOG_64 = [
   { id: 'alp_map_lichen_rock',      nameJp: 'チズゴケ黄緑地衣岩塊',   zones: ['alpine_granite_scree', 'alpine_flower_tundra'], batch: 'geo', mode: 0, colBase: [0.42, 0.44, 0.48], colTip: [0.68, 0.76, 0.24], sx: 1.35, sy: 0.72, sz: 1.25 },
   { id: 'alp_frost_shattered_scree',nameJp: '凍結破砕花崗岩ガレ角礫', zones: ['alpine_granite_scree', 'nival_snowfield_glacier'], batch: 'geo', mode: 0, colBase: [0.48, 0.50, 0.54], colTip: [0.72, 0.74, 0.78], sx: 1.55, sy: 0.82, sz: 1.35 },
   { id: 'alp_soaring_eagle',        nameJp: '高山イヌワシ大鷲旋回',   zones: ['alpine_granite_scree', 'alpine_flower_tundra', 'nival_snowfield_glacier', 'extreme_summit_serac'], batch: 'wildlife', mode: 3, colBase: [0.22, 0.16, 0.12], colTip: [0.56, 0.42, 0.24], sx: 1.85, sy: 0.48, sz: 1.35 },
-  { id: 'niv_blue_ice_serac',       nameJp: '1500m級青氷セラック氷塔',zones: ['extreme_summit_serac', 'nival_snowfield_glacier'], batch: 'geo', mode: 2, colBase: [0.42, 0.74, 0.94], colTip: [0.92, 0.98, 1.00], sx: 1.85, sy: 4.80, sz: 1.65 },
-  { id: 'niv_penitente_blades',     nameJp: 'ペニテンテ太陽氷柱群',   zones: ['extreme_summit_serac', 'nival_snowfield_glacier'], batch: 'geo', mode: 2, colBase: [0.64, 0.84, 0.96], colTip: [0.96, 0.99, 1.00], sx: 0.72, sy: 2.30, sz: 0.55 },
-  { id: 'niv_sastrugi_drift',       nameJp: '強風サストルギ雪紋丘',   zones: ['nival_snowfield_glacier', 'extreme_summit_serac'], batch: 'geo', mode: 1, colBase: [0.78, 0.86, 0.94], colTip: [0.96, 0.98, 1.00], sx: 2.60, sy: 0.65, sz: 1.35 },
+  { id: 'niv_blue_ice_serac',       nameJp: '1500m級青氷セラック氷塔',zones: ['extreme_summit_serac', 'nival_snowfield_glacier'], batch: 'geo', mode: 2, colBase: [0.23, 0.38, 0.46], colTip: [0.74, 0.82, 0.92], sx: 2.65, sy: 1.95, sz: 1.38 },
+  { id: 'niv_penitente_blades',     nameJp: 'ペニテンテ太陽氷柱群',   zones: ['extreme_summit_serac', 'nival_snowfield_glacier'], batch: 'geo', mode: 2, colBase: [0.33, 0.42, 0.48], colTip: [0.81, 0.88, 0.93], sx: 0.79, sy: 0.98, sz: 0.45 },
+  { id: 'niv_sastrugi_drift',       nameJp: '強風サストルギ雪紋丘',   zones: ['nival_snowfield_glacier', 'extreme_summit_serac'], batch: 'geo', mode: 1, colBase: [0.78, 0.86, 0.94], colTip: [0.96, 0.98, 1.00], sx: 3.40, sy: 0.44, sz: 1.35 },
   { id: 'niv_glacial_moraine_boulder', nameJp: '氷河モレーン擦痕巨礫',zones: ['nival_snowfield_glacier', 'alpine_granite_scree'], batch: 'geo', mode: 0, colBase: [0.44, 0.48, 0.54], colTip: [0.84, 0.88, 0.94], sx: 2.10, sy: 1.45, sz: 1.85 },
 ];
 
@@ -245,12 +245,13 @@ function buildFloraClusterGeo() {
   let vBase = 0;
 
   for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2 + (i % 2) * 0.19;
+    const ang = i * 2.39996;
     const ca = Math.cos(ang), sa = Math.sin(ang);
     const rx = -sa, rz = ca;
-    const w0 = 0.075, w1 = 0.115, w2 = 0.068, w3 = 0.012;
-    const r1 = 0.22, r2 = 0.54, r3 = 0.82;
-    const h1 = 0.46, h2 = 0.86, h3 = 0.94; // Graceful outward botanical arch!
+    const w0 = 0.028, w1 = 0.061, w2 = 0.038, w3 = 0.003;
+    const spread = 0.32 + (i % 3) * 0.24;
+    const r1 = 0.16 * spread, r2 = 0.62 * spread, r3 = spread;
+    const h1 = 0.46 - 0.22 * spread, h2 = 0.88 - 0.46 * spread, h3 = h2 + 0.2 - spread * 0.44;
     const bIdx = (i / 8) * 0.65;
 
     positions.push(
@@ -314,16 +315,18 @@ function buildFloraClusterGeo() {
 }
 
 function buildMicroGeoFormationMesh() {
-  // Faceted multi-crystal / jagged rock / serac / driftwood prism cluster (~24 tris)
-  const g = new THREE.DodecahedronGeometry(0.58, 0);
+  // Fracture by position so neighbouring triangles keep a watertight edge.
+  const g = new THREE.IcosahedronGeometry(0.58, 1);
   const pos = g.attributes.position;
   const meta = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
-    const y = pos.getY(i) + 0.45; // Shift base cleanly onto ground!
+    const y = pos.getY(i);
     const z = pos.getZ(i);
-    pos.setXYZ(i, x, y, z);
-    const hFrac = Math.max(0, Math.min(1, y / 1.05));
+    const chip = 0.95 + Math.sin(x * 27 + y * 14 + z * 17) * 0.13;
+    const top = Math.min(y * chip, 0.42 - x * 0.27 + z * 0.10);
+    pos.setXYZ(i, x * chip, top + 0.30, z * chip);
+    const hFrac = Math.max(0, Math.min(1, (top + 0.40) / 0.86));
     meta[i * 3] = hFrac;
     meta[i * 3 + 1] = Math.hypot(x, z);
     meta[i * 3 + 2] = (i % 7) / 7;
@@ -585,7 +588,7 @@ void main() {
   if (uWeatherSnowAccum > 0.05 && aInstColB.a < 0.2) {
     baseC = mix(baseC, vec3(0.84, 0.89, 0.96), uWeatherSnowAccum * smoothstep(0.4, 0.95, h) * 0.62);
   }
-  vCol = baseC;
+  vCol = baseC * baseC * (0.36 + 0.64 * smoothstep(0.08, 0.92, h));
   vEmissive = aInstColB.a * (0.75 + 0.25 * sin(uTime * 2.2 + phase) * in6m);
 
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
@@ -626,7 +629,7 @@ void main() {
 
   if (mode > 1.5 && mode < 2.5) {
     // Tapered Spire / Blue-Ice Serac / Cave Stalagmite / Sulfur Chimney / Red-Rock Hoodoo
-    taperXZ = mix(1.15, 0.14, h * h);
+    taperXZ = mix(1.12, 0.32 + 0.55 * aInstColA.a, h * h);
     lp.xz *= taperXZ;
   } else if (mode > 2.5) {
     // Elongated Fallen Driftwood / Sunken Stump / Deadwood Snag
@@ -634,13 +637,15 @@ void main() {
     lp.xz *= taperXZ;
   }
 
+  float skew = (aInstColA.a - 0.5) * 0.68;
+  lp.x += skew * lp.y;
   vec3 effScale = max(abs(aInstScaleYaw.xyz * vec3(taperXZ, 1.0, taperXZ)), vec3(0.02));
   lp *= aInstScaleYaw.xyz;
   float cy = cos(yaw), sy = sin(yaw);
   vec3 rotP = vec3(lp.x * cy + lp.z * sy, lp.y, -lp.x * sy + lp.z * cy);
   vec3 wp = anchor + rotP;
   // Inverse-scale normal transform so tall spires stay crisp-sided and flat crusts get true +Y snow masks!
-  vec3 nLocal = normal / effScale;
+  vec3 nLocal = vec3(normal.x, normal.y - skew * normal.x, normal.z) / effScale;
   vec3 nRaw = vec3(nLocal.x * cy + nLocal.z * sy, nLocal.y, -nLocal.x * sy + nLocal.z * cy);
   vec3 n0 = nRaw / max(length(nRaw), 1e-4);
 
@@ -650,7 +655,8 @@ void main() {
   if (uWeatherSnowAccum > 0.05 && n0.y > 0.35 && aInstColB.a < 0.1) {
     baseC = mix(baseC, vec3(0.84, 0.89, 0.96), uWeatherSnowAccum * smoothstep(0.35, 0.85, n0.y) * 0.72);
   }
-  vCol = baseC;
+  // Species tints are authored in display RGB. Ground contact gets less sky light.
+  vCol = baseC * baseC * (0.22 + 0.78 * smoothstep(0.22, 0.92, h));
   vEmissive = aInstColB.a;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
@@ -663,6 +669,9 @@ void main() {
 
 const ECO_COMMON_FRAG = /* glsl */ `
 precision highp float;
+#ifdef ROCK_SURFACE
+uniform sampler2D uRock;
+#endif
 
 ${TERRENO_ATMO_UNIFORMS_GLSL}
 
@@ -682,9 +691,18 @@ void main() {
   vec3 direct = uSunColor * (uSunIntensity * ndl * 0.88);
   vec3 ambient = mix(uHemiGroundColor, uHemiSkyColor, N.y * 0.5 + 0.5) * (uHemiIntensity * 0.94);
 
-  vec3 lit = vCol * (direct + ambient) + vCol * (vEmissive * 1.45);
+  vec3 color = vCol;
+  #ifdef ROCK_SURFACE
+    // The same exposed grain continues from the cliff to its fallen blocks.
+    vec2 uv = vWorldPos.xz + (vWorldPos.y * vec2(0.42, 0.86));
+    vec3 grain = texture2D(uRock, uv * 0.63).rgb;
+    color *= 0.35 + grain * grain * 1.95;
+    direct *= 0.50;
+    ambient *= 0.72;
+  #endif
+  vec3 lit = color * (direct + ambient) + color * (vEmissive * 1.45);
   if (uFlashIntensity > 0.01) {
-    lit += evalTerrenoFlashlight(vWorldPos, N, vCol);
+    lit += evalTerrenoFlashlight(vWorldPos, N, color);
   }
   vec3 finalCol = applyTerrenoAtmosphere(lit, vWorldPos, cameraPosition);
   gl_FragColor = vec4(finalCol, 1.0);
@@ -750,7 +768,7 @@ function createSuperBatchMesh(baseGeo, mat, maxCount, name) {
   return { mesh, geo, maxCount, posMode, scaleYaw, colA, colB, attrPos, attrScl, attrCA, attrCB };
 }
 
-export function createTerrenoEcosystems(geomorph, atmoUniforms) {
+export function createTerrenoEcosystems(geomorph, atmoUniforms, rockUniform) {
   const group = new THREE.Group();
   group.name = 'TERRENO_Ecosystems_100Species';
 
@@ -771,6 +789,10 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
   const wildlifeMat = makeMat(ECO_WILDLIFE_VERT, true);
   const floraMat = makeMat(ECO_FLORA_VERT, true);
   const geoMat = makeMat(ECO_GEO_VERT, false);
+  if (rockUniform) {
+    geoMat.defines.ROCK_SURFACE = 1;
+    geoMat.uniforms.uRock = rockUniform;
+  }
 
   const wildlifeBatch = createSuperBatchMesh(wildlifeGeo, wildlifeMat, 380, 'ECO_Wildlife_Batch');
   const aquaticBatch  = createSuperBatchMesh(floraGeo,    floraMat,    900, 'ECO_AquaticFlora_Batch');
@@ -1079,12 +1101,24 @@ export function createTerrenoEcosystems(geomorph, atmoUniforms) {
       // Respect real ecology: wildflowers/cushions avoid sheer cliffs; rock spires/seracs/eagles thrive on steep alpine ridges!
       if (sp.batch === 'flora' && slope > 0.72) continue;
 
+      // Give soaring eagles room between territories.
+      if (sp.id === 'alp_soaring_eagle' && rng() > 0.06) continue;
+      // Broken ice appears in short wind-aligned bands. Open areas
+      // between them expose the snow surface instead of a field of spikes.
+      if (sp.id.startsWith('niv_')) {
+        const band = sampleSharedMicroLut(wx * 0.035 + wz * 0.052, wz * 0.015 - wx * 0.022);
+        if (band < (sp.mode === 2 ? 0.63 : 0.38)) continue;
+        const scale = 0.36 + rng() * 0.86;
+        pushItem(sp, wx, groundY - 0.04, wz, 0.52 + rng() * 0.55, scale);
+        continue;
+      }
       let py = groundY - 0.05;
       if (sp.batch === 'wildlife') {
         if (sp.mode === 3) py = groundY + 26.0 + rng() * 48.0; // Soaring alpine eagles & meadow larks!
         else py = groundY + 0.75 + rng() * 1.9;                // Forest butterflies & glowing fireflies!
       }
-      pushItem(sp, wx, py, wz, rng() * Math.PI * 2, 1.0);
+      const scale = sp.batch === 'geo' ? 0.32 + rng() * 0.98 : 1.0;
+      pushItem(sp, wx, py, wz, rng() * Math.PI * 2, scale);
     }
 
     return out;

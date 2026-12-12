@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { applyFleetFinish, createWheelSet } from './vehicleExterior.js';
 import { KEI, KEI_PLAN } from './keiData.js';
 import { makeSurfaceMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
@@ -49,8 +51,9 @@ export function buildKeiCar3D(ctx) {
     localColliders.push({ minX, minZ, maxX, maxZ });
   };
 
-  function addKBox(parent, w, h, d, material, kx, y, kz, castShadow = true) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  function addKBox(parent, w, h, d, material, kx, y, kz, castShadow = true, bevel = 0) {
+    const geometry = bevel ? new RoundedBoxGeometry(w, h, d, 2, bevel) : new THREE.BoxGeometry(w, h, d);
+    const m = new THREE.Mesh(geometry, material);
     m.position.set(rx(kx), y, rz(kz));
     m.castShadow = castShadow;
     m.receiveShadow = true;
@@ -175,14 +178,18 @@ export function buildKeiCar3D(ctx) {
   };
 
   // Automotive materials (Commercial Satin Ivory Kei Body + Matte Black Trim + Yellow Kei License Plate!)
-  const bodyPaintMat = new THREE.MeshStandardMaterial({ color: 0xd8ddd6, roughness: 0.36, metalness: 0.18 });
+  const vehicleGlass = new THREE.MeshStandardMaterial({
+    color: 0xaec7c9, roughness: 0.065, metalness: 0.15,
+    transparent: true, opacity: 0.26, depthWrite: false,
+  });
+  const bodyPaintMat = new THREE.MeshPhysicalMaterial({ color: 0xc4d3cc, roughness: 0.32, metalness: 0.28, clearcoat: 0.85, clearcoatRoughness: 0.17 });
   const intSteelMat = new THREE.MeshStandardMaterial({ color: 0xb4bab2, roughness: 0.58, metalness: 0.15 });
   const trimBlackMat = new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.72, metalness: 0.18 });
   const archBackMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.94, metalness: 0.05 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x151719, roughness: 0.92, metalness: 0.04 });
   const steelWheelMat = new THREE.MeshStandardMaterial({ color: 0x7a828c, roughness: 0.38, metalness: 0.65 });
   const plateYellowMat = makeKeiPlateMat();
-  const headLensMat = new THREE.MeshStandardMaterial({ color: 0xf6f9ff, emissive: new THREE.Color(0xddeeff), emissiveIntensity: 1.5, roughness: 0.14 });
+  const headLensMat = new THREE.MeshStandardMaterial({ color: 0xf6f9ff, emissive: new THREE.Color(0xddeeff), emissiveIntensity: 0.26, roughness: 0.12 });
   const amberMat = new THREE.MeshStandardMaterial({ color: 0xffa630, emissive: new THREE.Color(0xe68414), emissiveIntensity: 1.4, roughness: 0.25 });
   const tailRedMat = new THREE.MeshStandardMaterial({ color: 0xc92626, emissive: new THREE.Color(0xb81a1a), emissiveIntensity: 1.5, roughness: 0.25 });
   const dashMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.66, metalness: 0.15 });
@@ -200,7 +207,7 @@ export function buildKeiCar3D(ctx) {
   const crateMat = makeSurfaceMat('crate_wood', 0.45, 0.45);
 
   function addKWallBox(w, h, d, kx, y, kz, axis, extIsPos = true) {
-    const cap = trimBlackMat;
+    const cap = bodyPaintMat;
     const ext = bodyPaintMat;
     const inner = intSteelMat;
     let mats;
@@ -231,13 +238,13 @@ export function buildKeiCar3D(ctx) {
       addKBox(keiStatic, op.width, f, thick + 0.012, trimBlackMat, mid, yK + op.sill + op.height - f / 2, midO, false);
       addKBox(keiStatic, f, Math.max(0.02, op.height - f * 2), thick + 0.012, trimBlackMat, op.pos + f / 2, cy, midO, false);
       addKBox(keiStatic, f, Math.max(0.02, op.height - f * 2), thick + 0.012, trimBlackMat, op.pos + op.width - f / 2, cy, midO, false);
-      addKBox(keiStatic, op.width - f * 2, op.height - f * 2, 0.012, mat.glassClear, mid, cy, midO, false);
+      addKBox(keiStatic, op.width - f * 2, op.height - f * 2, 0.012, vehicleGlass, mid, cy, midO, false);
     } else {
       addKBox(keiStatic, thick + 0.012, f, op.width, trimBlackMat, midO, yK + op.sill + f / 2, mid, false);
       addKBox(keiStatic, thick + 0.012, f, op.width, trimBlackMat, midO, yK + op.sill + op.height - f / 2, mid, false);
       addKBox(keiStatic, thick + 0.012, Math.max(0.02, op.height - f * 2), f, trimBlackMat, midO, cy, op.pos + f / 2, false);
       addKBox(keiStatic, thick + 0.012, Math.max(0.02, op.height - f * 2), f, trimBlackMat, midO, cy, op.pos + op.width - f / 2, false);
-      addKBox(keiStatic, 0.012, op.height - f * 2, op.width - f * 2, mat.glassClear, midO, cy, mid, false);
+      addKBox(keiStatic, 0.012, op.height - f * 2, op.width - f * 2, vehicleGlass, midO, cy, mid, false);
     }
   }
 
@@ -293,7 +300,7 @@ export function buildKeiCar3D(ctx) {
       lPillar.position.set(-doorW / 2 + 0.045, -0.06 - winH / 2, 0);
       const rPillar = makePanel(0.07, winH, leafT);
       rPillar.position.set(doorW / 2 - 0.045, -0.06 - winH / 2, 0);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.16, winH, 0.014), mat.glassClear);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.16, winH, 0.014), vehicleGlass);
       glass.position.set(0, -0.06 - winH / 2, 0);
       glass.userData.doorId = op.id;
       // Rear yellow Kei-Car License Plate ("森 580 / わ 34-01") + black latch handle mounted on tailgate!
@@ -337,7 +344,7 @@ export function buildKeiCar3D(ctx) {
       fPillar.position.set(0, doorH / 2 - 0.06 - winH / 2, -doorW / 2 + 0.04);
       const bPillar = makePanel(leafT, winH, 0.06);
       bPillar.position.set(0, doorH / 2 - 0.06 - winH / 2, doorW / 2 - 0.04);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.012, winH, doorW - 0.14), mat.glassClear);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.012, winH, doorW - 0.14), vehicleGlass);
       glass.position.set(0, doorH / 2 - 0.06 - winH / 2, 0);
       // Matching lower black rub strip mounted directly on sliding door outer face!
       const doorStrip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.042, doorW - 0.04), trimBlackMat);
@@ -382,7 +389,7 @@ export function buildKeiCar3D(ctx) {
       fPillar.position.set(0, lowerH + winH / 2, 0.035);
       const bPillar = makePanel(leafT, winH, 0.055);
       bPillar.position.set(0, lowerH + winH / 2, doorW - 0.035);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.012, winH, doorW - 0.13), mat.glassClear);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.012, winH, doorW - 0.13), vehicleGlass);
       glass.position.set(0, lowerH + winH / 2, doorW / 2);
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.038, 0.11), trimBlackMat);
       handle.position.set(leafT / 2 + 0.012, 0.62, doorW - 0.14);
@@ -424,20 +431,42 @@ export function buildKeiCar3D(ctx) {
   addKBox(keiStatic, 1.36, 0.012, 3.28, plyMat, 0.74, yK + 0.006, 1.70, false);
   addKBox(keiStatic, 1.32, 0.008, 2.12, rubberMat, 0.74, yK + 0.017, 2.25, false);
 
+  const lowerPaint = new THREE.MeshPhysicalMaterial({
+    color: 0x405d58, roughness: 0.34, metalness: 0.30, clearcoat: 0.72, clearcoatRoughness: 0.2,
+  });
+  // Pressed front apron, bonnet crease and lower cooling opening.
+  addKBox(keiStatic, 1.45, 0.31, 0.095, lowerPaint, 0.74, yK + 0.235, -0.002, true, 0.045);
+  addKBox(keiStatic, 1.37, 0.11, 0.105, bodyPaintMat, 0.74, yK + 0.57, -0.016, true, 0.048);
+
   // Rugged Matte-Black Commercial Kei Bumpers (Front & Rear)
-  addKBox(keiStatic, 1.50, 0.28, 0.10, trimBlackMat, 0.74, yK + 0.09, -0.05, true);
-  addKBox(keiStatic, 1.50, 0.24, 0.09, trimBlackMat, 0.74, yK + 0.08, 3.445, true);
+  addKBox(keiStatic, 1.50, 0.28, 0.10, trimBlackMat, 0.74, yK + 0.09, -0.05, true, 0.044);
+  addKBox(keiStatic, 1.50, 0.24, 0.09, trimBlackMat, 0.74, yK + 0.08, 3.445, true, 0.038);
   // Front intake grille slats & Yellow Kei License Plate ("森 580 / わ 34-01")
-  addKBox(keiStatic, 0.86, 0.12, 0.03, archBackMat, 0.74, yK + 0.34, -0.015, false);
+  addKBox(keiStatic, 0.84, 0.12, 0.054, archBackMat, 0.74, yK + 0.34, -0.041, false, 0.025);
+  for (let row = 0; row < 3; row++) {
+    addKBox(keiStatic, 0.81, 0.009, 0.018, intSteelMat, 0.74, yK + 0.303 + row * 0.036, -0.070, false);
+  }
   const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.165, 0.016), plateYellowMat);
   frontPlate.position.set(rx(0.74), yK + 0.11, rz(-0.104));
   frontPlate.rotation.y = Math.PI;
   frontPlate.userData.noBatch = true;
   keiDynamic.add(frontPlate);
 
+  const lensCover = new THREE.MeshPhysicalMaterial({
+    color: 0xd6e4ec, transparent: true, opacity: 0.26, depthWrite: false,
+    roughness: 0.09, clearcoat: 1.0, clearcoatRoughness: 0.08,
+  });
   // Front Headlights + Amber Turn Indicators + Windshield Wipers
   [0.24, 1.24].forEach((hx) => {
-    addKBox(keiStatic, 0.24, 0.14, 0.03, headLensMat, hx, yK + 0.44, -0.015, false);
+    addKBox(keiStatic, 0.29, 0.155, 0.048, trimBlackMat, hx, yK + 0.44, -0.024, false, 0.021);
+    addKBox(keiStatic, 0.255, 0.118, 0.030, steelWheelMat, hx, yK + 0.44, -0.044, false, 0.014);
+    addKBox(keiStatic, 0.270, 0.130, 0.040, lensCover, hx, yK + 0.44, -0.060, false, 0.018);
+    for (const dx of [-0.064, 0.045]) {
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), headLensMat);
+      lens.scale.set(0.042, 0.043, 0.014);
+      lens.position.set(rx(hx + dx), yK + 0.44, rz(-0.059));
+      keiStatic.add(lens);
+    }
     addKBox(keiStatic, 0.08, 0.14, 0.03, amberMat, hx < 0.74 ? 0.08 : 1.40, yK + 0.44, -0.015, false);
     addKBox(keiStatic, 0.10, 0.33, 0.03, tailRedMat, hx < 0.74 ? 0.08 : 1.40, yK + 0.335, 3.415, false);
     addKBox(keiStatic, 0.10, 0.10, 0.03, amberMat, hx < 0.74 ? 0.08 : 1.40, yK + 0.56, 3.415, false);
@@ -458,12 +487,13 @@ export function buildKeiCar3D(ctx) {
 
   // Folding Black Kei Side Mirrors (Left & Right at A-pillars)
   [-0.10, 1.58].forEach((mx) => {
-    addKBox(keiStatic, 0.04, 0.18, 0.09, trimBlackMat, mx, yK + 0.90, 0.34, false);
+    addKBox(keiStatic, 0.13, 0.15, 0.11, trimBlackMat, mx, yK + 0.90, 0.34, false, 0.043);
+    addKBox(keiStatic, 0.106, 0.112, 0.012, steelWheelMat, mx, yK + 0.90, 0.396, false, 0.005);
     addKBox(keiStatic, 0.12, 0.025, 0.025, trimBlackMat, mx < 0.5 ? -0.04 : 1.52, yK + 0.86, 0.34, false);
   });
 
   // Insulated High-Roof Shell
-  addKBox(keiStatic, 1.50, KEI.roofThick, 3.42, bodyPaintMat, 0.74, yRoofSoffit + KEI.roofThick / 2, 1.70, true);
+  addKBox(keiStatic, 1.50, KEI.roofThick, 3.42, bodyPaintMat, 0.74, yRoofSoffit + KEI.roofThick / 2, 1.70, true, 0.038);
   [0.08, 1.40].forEach((rxBar) => {
     addKBox(keiStatic, 0.03, 0.025, 3.12, trimBlackMat, rxBar, yRoofSoffit + KEI.roofThick + 0.014, 1.72, false);
   });
@@ -473,41 +503,36 @@ export function buildKeiCar3D(ctx) {
   addKBox(keiStatic, 0.12, 0.022, 0.42, domeLedMat, 0.74, yRoofSoffit - 0.012, 1.90, false);
 
   // Recessed Matte-Black Wheel-Well Arches + Flush Kei Fender Lips (clears outboard DK-L sliding door!)
-  const buildKeiFender = (sideX, zCenter) => {
-    const isLeft = sideX < 0.5;
-    const wallX = isLeft ? -0.004 : 1.484;
-    const lipX = isLeft ? -0.012 : 1.492;
-    addKBox(keiStatic, 0.014, 0.36, 0.64, archBackMat, wallX, yK + 0.10, zCenter, false);
-    addKBox(keiStatic, 0.026, 0.036, 0.70, trimBlackMat, lipX, yK + 0.29, zCenter, false);
-    addKBox(keiStatic, 0.026, 0.28, 0.032, trimBlackMat, lipX, yK + 0.12, zCenter - 0.34, false);
-    addKBox(keiStatic, 0.026, 0.28, 0.032, trimBlackMat, lipX, yK + 0.12, zCenter + 0.34, false);
-  };
+  const archShape = new THREE.Shape();
+  const outerRadius = KEI.wheelRadius + 0.065;
+  const innerRadius = KEI.wheelRadius + 0.026;
+  archShape.absarc(0, 0, outerRadius, 0, Math.PI, false);
+  archShape.absarc(0, 0, innerRadius, Math.PI, 0, true);
+  archShape.closePath();
+  const archGeometry = new THREE.ExtrudeGeometry(archShape, {
+    depth: 0.022, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 1, curveSegments: 12,
+  });
   KEI.axlesZ.forEach((az) => {
-    buildKeiFender(0, az);
-    buildKeiFender(1.48, az);
+    for (const side of [-1, 1]) {
+      const lip = new THREE.Mesh(archGeometry, trimBlackMat);
+      lip.rotation.y = side * Math.PI / 2;
+      lip.position.set(side * (KEI.width / 2 + 0.003), yG + KEI.wheelRadius, rz(az));
+      keiStatic.add(lip);
+    }
   });
 
   // 4 Rotating 145/80R12 Kei-Van Tires (shifted outboard so inboard sidewalls strictly clear interior cabin walls 0.06..1.42!)
   const wheelMeshes = [];
   const frontSteerPivots = [];
-  const tireGeo = new THREE.CylinderGeometry(KEI.wheelRadius, KEI.wheelRadius, KEI.wheelWidth, 16);
-  tireGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(KEI.wheelRadius * 0.55, KEI.wheelRadius * 0.55, KEI.wheelWidth + 0.016, 12);
-  rimGeo.rotateZ(Math.PI / 2);
-  const lugAGeo = new THREE.BoxGeometry(KEI.wheelWidth + 0.024, 0.035, 0.18);
-  const lugBGeo = new THREE.BoxGeometry(KEI.wheelWidth + 0.019, 0.18, 0.035);
+  applyFleetFinish(scene, bodyPaintMat, lowerPaint, steelWheelMat, vehicleGlass, lensCover, headLensMat);
+  const makeWheel = createWheelSet(KEI.wheelRadius, KEI.wheelWidth, tireMat, steelWheelMat, 4);
 
   KEI.axlesZ.forEach((az, axleIdx) => {
     [-0.025, 1.505].forEach((wx) => {
       const steerPivot = new THREE.Group();
       steerPivot.position.set(rx(wx), yG + KEI.wheelRadius, rz(az));
       const spinGroup = new THREE.Group();
-      const tire = new THREE.Mesh(tireGeo, tireMat);
-      tire.castShadow = true;
-      const rim = new THREE.Mesh(rimGeo, steelWheelMat);
-      const lugA = new THREE.Mesh(lugAGeo, trimBlackMat);
-      const lugB = new THREE.Mesh(lugBGeo, trimBlackMat);
-      spinGroup.add(tire, rim, lugA, lugB);
+      spinGroup.add(makeWheel(wx < 0 ? -1 : 1));
       steerPivot.add(spinGroup);
       keiDynamic.add(steerPivot);
       wheelMeshes.push(spinGroup);
@@ -689,6 +714,40 @@ export function buildKeiCar3D(ctx) {
   // =========================================================================
   // 6. INTERNAL UV-BAKED STATIC BATCHING INSIDE MOVABLE KEI ROOT
   // =========================================================================
+  // Set back the A-pillars, windshield, cowl and front edge of the roof as a
+  // continuous stamping. The rake ends ahead of the door hinge and the seat.
+  keiStatic.updateMatrixWorld(true);
+  const point = new THREE.Vector3();
+  const local = new THREE.Matrix4();
+  keiStatic.traverse((part) => {
+    if (!part.isMesh) return;
+    const geom = part.geometry;
+    geom.computeBoundingBox();
+    if (geom.boundingBox.clone().applyMatrix4(part.matrixWorld).min.z >= rz(0.34)) return;
+    local.copy(part.matrixWorld).invert();
+    const positions = geom.getAttribute('position');
+    const normals = geom.getAttribute('normal');
+    const normal = new THREE.Vector3();
+    const worldNormal = new THREE.Matrix3().getNormalMatrix(part.matrixWorld);
+    const inverseNormal = worldNormal.clone().invert();
+    for (let i = 0; i < positions.count; i++) {
+      point.fromBufferAttribute(positions, i).applyMatrix4(part.matrixWorld);
+      const t = THREE.MathUtils.clamp((rz(0.34) - point.z) / 0.28, 0, 1);
+      if (t === 0 || point.y <= yK) continue;
+      const height = point.y - yK;
+      const dz = t < 1 ? 1 - height * 0.165 / 0.28 : 1;
+      normal.fromBufferAttribute(normals, i).applyMatrix3(worldNormal);
+      normal.z /= dz;
+      normal.y -= normal.z * 0.165 * t;
+      normal.applyMatrix3(inverseNormal).normalize();
+      normals.setXYZ(i, normal.x, normal.y, normal.z);
+      point.z += height * 0.165 * t;
+      point.applyMatrix4(local);
+      positions.setXYZ(i, point.x, point.y, point.z);
+    }
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
+  });
   const { batchedGroup: keiBatched, stats: keiBatchStats } = batchStaticGroups([keiStatic]);
   keiRoot.add(keiBatched);
 

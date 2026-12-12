@@ -11,6 +11,58 @@ import {
 import { TERRENO_WORLD } from './terreno/terrenoConfig.js';
 import { batchStaticGroups } from './mobileBatcher.js';
 
+// Elliptical sections loft the rectangular passenger cabin into a dropped nose.
+// The canopy and marker lights share the skin, following its curvature.
+function createPodNose(width, height) {
+  const sections = [
+    // distance from bulkhead, half-width fraction, half-height, centre height, roundness
+    [0.08, 0.994, height * 0.53, height * 0.51, 0.22],
+    [0.28, 0.990, height * 0.52, height * 0.50, 0.28],
+    [0.62, 0.958, 1.12, 1.10, 0.38],
+    [1.04, 0.902, 0.97, 0.99, 0.55],
+    [1.50, 0.814, 0.78, 0.86, 0.68],
+    [1.92, 0.682, 0.59, 0.72, 0.76],
+    [2.20, 0.554, 0.45, 0.62, 0.85],
+    [2.44, 0.410, 0.32, 0.54, 0.93],
+    [2.62, 0.267, 0.21, 0.48, 1.0],
+    [2.73, 0.128, 0.10, 0.46, 1.0],
+    [2.77, 0, 0, 0.45, 1.0],
+  ];
+  const segments = 40;
+  const positions = [];
+  const faces = [[], [], []]; // shell, glazing, light blades
+  for (const [z, radius, ry, cy, exponent] of sections) {
+    for (let i = 0; i < segments; i++) {
+      const angle = i * 2 * Math.PI / segments;
+      const x = Math.cos(angle), y = Math.sin(angle);
+      positions.push(Math.sign(x) * Math.pow(Math.abs(x), exponent) * width * radius / 2,
+        cy + Math.sign(y) * Math.pow(Math.abs(y), exponent) * ry, z);
+    }
+  }
+  for (let row = 0; row < sections.length - 1; row++) {
+    for (let i = 0; i < segments; i++) {
+      const a = row * segments + i;
+      const b = row * segments + (i + 1) % segments;
+      const angle = (i + 0.5) * 2 * Math.PI / segments;
+      const upper = Math.sin(angle);
+      const glass = row >= 1 && row <= 4 && upper > (row === 4 ? 0.72 : 0.48);
+      const lamp = row >= 4 && row <= 7 && upper > 0 && upper < 0.14;
+      faces[glass ? 1 : (lamp ? 2 : 0)].push(a, b, a + segments);
+      if (row < sections.length - 2) faces[glass ? 1 : (lamp ? 2 : 0)].push(b, b + segments, a + segments);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  let start = 0;
+  for (let material = 0; material < faces.length; material++) {
+    geometry.addGroup(start, faces[material].length, material);
+    start += faces[material].length;
+  }
+  geometry.setIndex(faces.flat());
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 /**
  * Builds the complete Home <-> NULL EREA 100m High-Speed Underground Maglev Network:
  *  1. HOME Terminal Surface Pavilion (near NARROW-50) + 60m High-Speed Elevator (86 km/h) + B60F White Station
@@ -924,8 +976,8 @@ export function buildHyperPod3D(ctx) {
   addBox(podStatic, 0.16, 0.04, cabLen - 0.6, iceGlowMat, -0.68, floorY0 + cabH - 0.02, 0);
   addBox(podStatic, 0.16, 0.04, cabLen - 0.6, iceGlowMat, +0.68, floorY0 + cabH - 0.02, 0);
   // Exterior sleek glowing cyan trim blades running down both flanks
-  addBox(podStatic, 0.05, 0.08, cabLen + 3.2, cyanGlowMat, -outerW * 0.5 - 0.01, floorY0 + 0.48, 0);
-  addBox(podStatic, 0.05, 0.08, cabLen + 3.2, cyanGlowMat, +outerW * 0.5 + 0.01, floorY0 + 0.48, 0);
+  addBox(podStatic, 0.05, 0.08, cabLen + 0.20, cyanGlowMat, -outerW * 0.5 - 0.01, floorY0 + 0.48, 0);
+  addBox(podStatic, 0.05, 0.08, cabLen + 0.20, cyanGlowMat, +outerW * 0.5 + 0.01, floorY0 + 0.48, 0);
 
   // East Wall (solid lower pure-white skirt + wide panoramic curved window band!)
   addBox(podStatic, 0.18, 0.92, cabLen + 0.2, pearlWhiteMat, outerW * 0.5 - 0.09, floorY0 + 0.46, 0);
@@ -949,24 +1001,16 @@ export function buildHyperPod3D(ctx) {
   addBox(podStatic, 0.18, cabH - PD.height, PD.width + 0.16, pearlWhiteMat, -outerW * 0.5 + 0.09, floorY0 + PD.height + (cabH - PD.height) * 0.5, 0);
 
   // North & South End Bulkheads + Sculpted Aerodynamic Streamlined White Nose Cones!
+  const noseGeometry = createPodNose(outerW, cabH);
   [-1, 1].forEach((endSign) => {
     const endZ = endSign * (cabLen * 0.5);
     // Interior curved bulkhead framing the cockpit monitor wall
     addBox(podStatic, outerW - 0.18, cabH, 0.20, pearlWhiteMat, 0, floorY0 + cabH * 0.5, endZ + endSign * 0.10);
-    // Multi-stepped aerodynamic bullet nosecone (white composite shell tapering sleekly to a razor aero tip!)
-    const steps = [
-      { dz: 0.55, w: 2.86, h: 2.20, yOff: 1.02 },
-      { dz: 1.25, w: 2.38, h: 1.72, yOff: 0.84 },
-      { dz: 1.92, w: 1.66, h: 1.18, yOff: 0.64 },
-      { dz: 2.42, w: 0.88, h: 0.68, yOff: 0.48 },
-    ];
-    steps.forEach((st) => {
-      addBox(podStatic, st.w, st.h, 0.72, pearlWhiteMat, 0, floorY0 + st.yOff, endZ + endSign * st.dz);
-    });
-    // Glowing cyan wrap-around aero headlight blade on nose tip!
-    addBox(podStatic, 1.72, 0.14, 0.16, cyanGlowMat, 0, floorY0 + 0.72, endZ + endSign * 2.18);
-    // Sleek tinted aero canopy strip on upper nose
-    addBox(podStatic, 1.95, 0.42, 1.15, darkTrimMat, 0, floorY0 + 1.72, endZ + endSign * 0.92);
+    const nose = new THREE.Mesh(noseGeometry, [pearlWhiteMat, darkTrimMat, cyanGlowMat]);
+    nose.rotation.y = endSign < 0 ? Math.PI : 0;
+    nose.position.set(0, floorY0, endZ);
+    nose.castShadow = nose.receiveShadow = true;
+    podStatic.add(nose);
   });
 
   // Animated West-Facing Synchronized Airlock Sliding Doors + Auto-Extend Boarding Ramp Bridge!

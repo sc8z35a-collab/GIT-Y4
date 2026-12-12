@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFleetFinish } from './vehicleExterior.js';
 import { AIRSHIP_K11, NULL_EREA } from './airshipData.js';
 import { makeSurfaceMat } from './textures.js';
 import { batchStaticGroups } from './mobileBatcher.js';
@@ -164,6 +165,8 @@ export function buildAirshipK113D(ctx) {
   // =========================================================================
   // 1. SLEEK 34.0m AERODYNAMIC RIGID COMPOSITE LIFTING ENVELOPE (SEARS-HAACK)
   // =========================================================================
+  applyFleetFinish(scene, hullDarkMat, brushedTiMat, goldTrimMat, canopyGlassMat);
+
   const envCx = OW * 0.5; // 2.40
   const envCz = OL * 0.5; // 7.80
   const envCy = HULL.envelopeCenterY; // 7.10
@@ -171,18 +174,18 @@ export function buildAirshipK113D(ctx) {
 
   // LatheGeometry along Y then rotateX(PI/2) -> aligns cleanly along Z axis!
   const lathePts = [];
-  const segsZ = 28;
+  const envelopeRadius = (u) => {
+    const station = u < 0.42 ? u / 0.42 : (1 - u) / 0.58;
+    return Math.max(0.02, HULL.envelopeRadiusX * Math.pow(Math.sin(station * Math.PI / 2), u < 0.42 ? 0.72 : 0.85));
+  };
+  const segsZ = 56;
   for (let i = 0; i <= segsZ; i++) {
-    const u = i / segsZ; // 0 (nose) .. 1 (tail)
+    const u = i / segsZ;
     const yLathe = -halfLen + u * HULL.overallLength;
-    // Sleek low-drag aerodynamic teardrop/Sears-Haack radius envelope (widest at 40% back from nose!)
-    const shaped = u < 0.42
-      ? Math.pow(Math.sin((u / 0.42) * Math.PI * 0.5), 0.72)
-      : Math.pow(Math.sin(((1.0 - u) / 0.58) * Math.PI * 0.5), 0.85);
-    const rad = Math.max(0.02, shaped * HULL.envelopeRadiusX);
+    const rad = envelopeRadius(u);
     lathePts.push(new THREE.Vector2(rad, yLathe));
   }
-  const envGeo = new THREE.LatheGeometry(lathePts, 28);
+  const envGeo = new THREE.LatheGeometry(lathePts, 48);
   envGeo.rotateX(Math.PI * 0.5);
   // Subtle aerodynamic flattening (Width 9.20m × Height 7.80m elliptical lifting-body cross-section!)
   envGeo.scale(1.0, HULL.envelopeRadiusY / HULL.envelopeRadiusX, 1.0);
@@ -202,23 +205,38 @@ export function buildAirshipK113D(ctx) {
   pitot.position.set(envCx, envCy, envCz - halfLen - 0.8);
   staticGrp.add(pitot);
 
-  // Geodesic Carbon-Titanium Accent Spine Ribs & Side Livery Stripes
-  addBox(staticGrp, 0.42, 0.34, 24.5, hullDarkMat, envCx, envCy + HULL.envelopeRadiusY - 0.08, envCz + 0.5, false);
-  addBox(staticGrp, 0.16, 0.12, 22.0, cyanGlowMat, envCx, envCy + HULL.envelopeRadiusY + 0.12, envCz + 0.5, false);
+  // The insignia and pinstripes are thin curved patches on the envelope.
+  function addHullPanel(start, end, angle, halfAngle, material, clearance = 0.012) {
+    const geometry = new THREE.PlaneGeometry(1, 1, 24, 4);
+    const pos = geometry.attributes.position;
+    const uv = geometry.attributes.uv;
+    const side = Math.cos(angle) >= 0 ? 1 : -1;
+    for (let i = 0; i < pos.count; i++) {
+      const t = side > 0 ? 1 - uv.getX(i) : uv.getX(i);
+      const z = start + (end - start) * t;
+      const phi = angle + side * halfAngle * (uv.getY(i) * 2 - 1);
+      const radius = envelopeRadius((z + halfLen) / HULL.overallLength);
+      pos.setXYZ(i, (radius + clearance) * Math.cos(phi),
+        (radius * HULL.envelopeRadiusY / HULL.envelopeRadiusX + clearance) * Math.sin(phi), z);
+    }
+    geometry.computeVertexNormals();
+    const panel = new THREE.Mesh(geometry, material);
+    panel.position.copy(envMesh.position);
+    staticGrp.add(panel);
+  }
+  addHullPanel(-12, 12.5, Math.PI / 2, 0.052, hullDarkMat);
+  addHullPanel(-10.5, 11.5, Math.PI / 2, 0.019, cyanGlowMat, 0.032);
 
   // Port & Starboard Glowing "K-11 // TECNICA FORCES" Livery Emblems
   const hullBadgeMat = makePanelMat([
     { text: 'K-11', font: '900 96px sans-serif', color: '#38bdf8' },
     { text: 'TECNICA FORCES  •  250 KM/H CLASS', font: '800 28px monospace', color: '#fde68a' },
   ], '#111824', '#d4a954', 640, 224);
-  [-1, 1].forEach((side) => {
-    const badge = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 2.2), hullBadgeMat);
-    badge.rotation.y = side * Math.PI * 0.5;
-    badge.position.set(envCx + side * (HULL.envelopeRadiusX + 0.04), envCy + 0.35, envCz - 4.2);
-    staticGrp.add(badge);
-    // Champagne gold accent stripe along flank
-    addBox(staticGrp, 0.12, 0.22, 18.5, goldTrimMat, envCx + side * (HULL.envelopeRadiusX - 0.18), envCy - 0.95, envCz - 0.5, false);
-  });
+  for (const side of [-1, 1]) {
+    const angle = side > 0 ? 0 : Math.PI;
+    addHullPanel(-7.6, -0.8, angle + side * 0.09, 0.29, hullBadgeMat);
+    addHullPanel(-12.2, 12.8, angle - side * 0.27, 0.028, goldTrimMat);
+  }
 
   // Seamless Structural Pylon Fairings bonding Envelope (Bottom Y=4.10) to Gondola Cabin Roof (Top Y=4.03)!
   addBox(staticGrp, OW + 0.26, 0.96, OL + 1.8, hullDarkMat, envCx, CY + 0.56, envCz, false);
@@ -227,15 +245,24 @@ export function buildAirshipK113D(ctx) {
   // ---- CRUCIFORM X-TAIL AERODYNAMIC STABILIZERS (lz = 18.5..24.4) ----
   const tailZ = envCz + halfLen - 3.2; // 21.6
   const finAngles = [Math.PI * 0.25, -Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.75];
-  finAngles.forEach((ang, idx) => {
-    const fin = new THREE.Group();
-    fin.position.set(envCx, envCy, tailZ);
-    fin.rotation.z = ang;
-    addBox(fin, 4.8, 0.22, 4.6, hullDarkMat, 3.2, 0, 0.6, false);
-    addBox(fin, 4.6, 0.26, 0.55, goldTrimMat, 3.1, 0, -1.65, false);
-    addBox(fin, 0.16, 0.16, 3.6, cyanGlowMat, 5.5, 0, 0.6, false);
-    staticGrp.add(fin);
+  const finPlan = new THREE.Shape();
+  finPlan.moveTo(0.7, 2.2);
+  finPlan.lineTo(2.0, 2.45);
+  finPlan.lineTo(5.58, -0.82);
+  finPlan.quadraticCurveTo(5.67, -1.25, 5.48, -2.25);
+  finPlan.lineTo(1.05, -2.76);
+  finPlan.closePath();
+  const finGeometry = new THREE.ExtrudeGeometry(finPlan, {
+    depth: 0.12, bevelEnabled: true, bevelSize: 0.075, bevelThickness: 0.045, bevelSegments: 2,
   });
+  finGeometry.translate(0, 0, -0.06).rotateX(-Math.PI / 2);
+  for (const angle of finAngles) {
+    const fin = new THREE.Mesh(finGeometry, hullDarkMat);
+    fin.position.set(envCx, envCy, tailZ);
+    fin.rotation.z = angle;
+    fin.castShadow = true;
+    staticGrp.add(fin);
+  }
   // Dorsal/tail strobe light (allocated once — no leaked orphan geometry)
   const tailStrobe = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), whiteStrobeMat);
   tailStrobe.position.set(envCx, envCy + 3.85, tailZ + 2.6);
